@@ -1,0 +1,16 @@
+/target
+/.sonvel_data/
+**/*.rs.bk
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+
+# 本地构建脚本产物
+dev.log
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
