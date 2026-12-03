@@ -14,3 +14,6 @@ dev.log
 .idea/
 .vscode/
 *.swp
+
+# 本地 Agent 工作数据
+/.workbuddy/

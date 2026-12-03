@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::Context;
+use gpui_kit::{Context, RenderImage};
 
 use crate::application::{LibraryError, LibraryService};
 use crate::base::id::TrackId;
@@ -30,6 +30,7 @@ mod tests {
             id: TrackId::from_raw(id),
             title: format!("Track {id}"),
             artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
             duration: Duration::from_secs(60),
         }
     }
@@ -118,6 +119,102 @@ impl PanelKind {
     }
 }
 
+/// 右侧「正在播放」面板的独立状态。
+///
+/// 只保存当前曲目的展示字段与已解码封面句柄。封面字节在后台任务里提取、
+/// 解码后以 `Arc<RenderImage>` 交回，**不进入 [`UiState`]**，因此换封面只
+/// 刷新本 Entity，不会触发整页重绘。
+#[derive(Default)]
+pub struct NowPlayingState {
+    track_id: Option<TrackId>,
+    title: String,
+    artist: String,
+    album: String,
+    cover: Option<Arc<RenderImage>>,
+    generation: u64,
+}
+
+impl NowPlayingState {
+    pub fn track_id(&self) -> Option<TrackId> {
+        self.track_id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn artist(&self) -> &str {
+        &self.artist
+    }
+
+    pub fn album(&self) -> &str {
+        &self.album
+    }
+
+    pub fn cover(&self) -> Option<Arc<RenderImage>> {
+        self.cover.clone()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.track_id.is_none()
+    }
+
+    /// 切歌时先落文字信息并清空旧封面，返回本次加载的 generation。
+    pub(crate) fn begin_track(
+        &mut self,
+        id: TrackId,
+        title: String,
+        artist: String,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let same_track = self.track_id == Some(id);
+        self.track_id = Some(id);
+        self.title = title;
+        self.artist = artist;
+        if !same_track {
+            self.album.clear();
+            self.cover = None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        cx.notify();
+        self.generation
+    }
+
+    /// 异步详情/封面返回。generation 不匹配说明用户已切歌，直接丢弃。
+    pub(crate) fn apply_details(
+        &mut self,
+        generation: u64,
+        artist: String,
+        album: String,
+        cover: Option<Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+
+        let mut changed = false;
+        if self.artist != artist {
+            self.artist = artist;
+            changed = true;
+        }
+        if self.album != album {
+            self.album = album;
+            changed = true;
+        }
+        if let Some(cover) = cover
+            && self.cover.is_none()
+        {
+            self.cover = Some(cover);
+            changed = true;
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarItem {
     LocalMusic,
@@ -152,6 +249,9 @@ impl SidebarItem {
 #[derive(Clone)]
 pub struct UiState {
     pub right_panel: PanelKind,
+    pub show_left_sidebar: bool,
+    pub show_right_panel: bool,
+    pub is_immersive: bool,
     pub sidebar_selection: SidebarItem,
     pub search_query: String,
     pub(crate) current_search_query: String,
@@ -179,6 +279,9 @@ impl std::fmt::Debug for UiState {
         formatter
             .debug_struct("UiState")
             .field("right_panel", &self.right_panel)
+            .field("show_left_sidebar", &self.show_left_sidebar)
+            .field("show_right_panel", &self.show_right_panel)
+            .field("is_immersive", &self.is_immersive)
             .field("sidebar_selection", &self.sidebar_selection)
             .field("search_query", &self.search_query)
             .field("current_search_query", &self.current_search_query)
@@ -199,6 +302,9 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             right_panel: PanelKind::NowPlaying,
+            show_left_sidebar: true,
+            show_right_panel: true,
+            is_immersive: false,
             sidebar_selection: SidebarItem::LocalMusic,
             search_query: String::new(),
             current_search_query: String::new(),
@@ -408,6 +514,40 @@ impl UiState {
 
     pub fn set_right_panel(&mut self, panel: PanelKind) {
         self.right_panel = panel;
+    }
+
+    pub fn toggle_left_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.show_left_sidebar = !self.show_left_sidebar;
+        cx.notify();
+    }
+
+    pub fn toggle_right_panel_visible(&mut self, cx: &mut Context<Self>) {
+        self.show_right_panel = !self.show_right_panel;
+        cx.notify();
+    }
+
+    pub fn hide_right_panel(&mut self, cx: &mut Context<Self>) {
+        if self.show_right_panel {
+            self.show_right_panel = false;
+            cx.notify();
+        }
+    }
+
+    /// 右侧面板头部的视图切换：正在播放 ↔ 播放队列。
+    pub fn toggle_right_panel_view(&mut self, cx: &mut Context<Self>) {
+        self.right_panel = match self.right_panel {
+            PanelKind::Queue => PanelKind::NowPlaying,
+            PanelKind::NowPlaying | PanelKind::Hidden => PanelKind::Queue,
+        };
+        self.show_right_panel = true;
+        cx.notify();
+    }
+
+    pub fn set_immersive(&mut self, immersive: bool, cx: &mut Context<Self>) {
+        if self.is_immersive != immersive {
+            self.is_immersive = immersive;
+            cx.notify();
+        }
     }
 
     pub fn select_sidebar(&mut self, item: SidebarItem) {

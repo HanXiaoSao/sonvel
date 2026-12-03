@@ -1,12 +1,58 @@
 use std::fs;
 use std::io::ErrorKind;
 
-use gpui_kit::component::Colorize;
-use gpui_kit::component::{Theme, ThemeRegistry};
-use gpui_kit::{App, Hsla, Pixels, SharedString, px, rgb};
+use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::{App, Pixels, px};
 use serde::{Deserialize, Serialize};
 
 use crate::base::config::Config;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl ThemeChoice {
+    pub const ALL: [Self; 2] = [Self::Dark, Self::Light];
+
+    pub fn parse(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("light") {
+            Self::Light
+        } else {
+            Self::Dark
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "深色（Dark）",
+            Self::Light => "浅色（Light）",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Dark => "默认暗色外观，适合夜间与长时间使用。",
+            Self::Light => "浅色外观，适合明亮环境与日间使用。",
+        }
+    }
+
+    pub fn mode(self) -> ThemeMode {
+        match self {
+            Self::Dark => ThemeMode::Dark,
+            Self::Light => ThemeMode::Light,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,13 +143,6 @@ impl Default for AppTheme {
     }
 }
 
-pub fn color_from_hex(hex: &str) -> Hsla {
-    match Hsla::parse_hex(hex) {
-        Ok(color) => color,
-        Err(_) => rgb(0x17181B).into(),
-    }
-}
-
 pub fn control_radius(style: ControlStyle) -> Pixels {
     match style {
         ControlStyle::Rounded => px(6.0),
@@ -140,20 +179,24 @@ pub fn load_overlay() -> AppTheme {
     }
 }
 
-pub fn init_kit_theme(cx: &mut App, theme_name: String) {
+pub fn init_kit_theme(cx: &mut App, choice: ThemeChoice) {
     ensure_dirs();
-    let name = SharedString::from(theme_name);
     let dir = Config::kit_themes_dir();
 
-    if let Err(error) = ThemeRegistry::watch_dir(dir, cx, move |cx| {
-        if let Some(theme) = ThemeRegistry::global(cx)
-            .themes()
-            .get(name.as_ref())
-            .cloned()
-        {
-            Theme::update(cx, |current| current.apply_config(&theme));
-        }
+    if let Err(error) = ThemeRegistry::watch_dir(dir, cx, |cx| {
+        // 主题文件热更新后沿用当前模式重新加载，避免把用户刚切换的 Light 顶回 Dark。
+        let mode = Theme::global(cx).mode;
+        Theme::change(mode, None, cx);
     }) {
         tracing::warn!("failed to watch theme directory: {}", error);
     }
+    apply_theme(cx, choice);
+}
+
+/// 切换 gpui-kit 的全局主题并刷新所有窗口。
+///
+/// `Theme::change` 会加载 `ThemeRegistry` 中注册的对应模式主题，并重建
+/// `ThemeTokens` 所依赖的全局颜色；Root 下一帧即可读到新 Tokens。
+pub fn apply_theme(cx: &mut App, choice: ThemeChoice) {
+    Theme::change(choice.mode(), None, cx);
 }

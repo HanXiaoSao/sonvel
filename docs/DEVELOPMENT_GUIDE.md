@@ -1,8 +1,8 @@
 # 本地音乐播放器 — 项目开发文档
 
 > **文档约定**：本文是活文档；每次确认项目状态后，覆盖为最新完整版本，不保留旧版本文件。文末「变更记录」只保留一行摘要。  
-> **当前状态**：P0 / P1、P1.3、P2 播放闭环、P3 系统集成与 P4 双轨快捷键已完成；已处理按键长按重复，并支持全局默认组合及注册失败提示。  
-> **版本说明**：当前 `Cargo.toml` 仍为 `0.1.0`；版本号调整到 `0.0.1` 属于下一步发布准备，本次尚未修改。  
+> **当前状态**：P0 / P1、P1.3、P2 播放闭环、P3 系统集成、P4 界面与交互精修已完成；包含双轨快捷键、正在播放封面、浅色/深色主题、左右栏折叠与沉浸式全屏。
+> **版本说明**：当前 `Cargo.toml` 为 `0.0.1`。
 > **文档位置**：`docs/DEVELOPMENT_GUIDE.md`（项目内，随项目一起版本管理）。
 
 ---
@@ -31,9 +31,9 @@
 
 - 项目代号：`sonvel`（全小写）；最终名称如有变化，须先完成商标与名称检索。
 - 避免使用现有知名软件或商标名称。
-- 下一步计划创建新的公开 GitHub 仓库，公开全部项目源代码，首个公开版本目标为 `0.0.1`。
-- 上传前确认项目许可证并添加 `LICENSE`；同时检查 README、依赖许可证、`.gitignore`、凭据、个人路径和其他不应公开的内容。
-- 当前发布许可证及仓库创建尚未执行，不代表已经完成开源发布。
+- 公开 GitHub 仓库：`https://github.com/HanXiaoSao/sonvel`；源码与文档随仓库版本管理。
+- 仓库使用 MIT License（见 `LICENSE`）；发布前继续检查 README、依赖许可证、`.gitignore`、凭据、个人路径和其他不应公开的内容。
+- `inventory-system` 是另一个独立项目，禁止将本项目内容覆盖推送到该仓库。
 
 ---
 
@@ -86,21 +86,26 @@ Infrastructure (SQLite + FTS5 / Scanner + lofty / rodio / 系统集成)
 src/
   lib.rs
   base/            id.rs  time.rs  config.rs  bus.rs
-  domain/          audio_format.rs  error.rs  ports.rs  track.rs (TrackSummary)
-  application/     library.rs (分页查询、扫描编排、死链清理)
+  domain/          audio_format.rs  error.rs  ports.rs  track.rs (Track / TrackSummary)
+  application/     library.rs (分页查询、扫描编排、死链清理、正在播放详情)
   infrastructure/  db/(connection, migrations, track_repo)
-                  scanner/(mod, tag_reader)  system/(tray, hotkey)
-  ui/              app.rs  context.rs (ThemeTokens)  state.rs  actions.rs
-                  components/(hotkey_settings, search_box, progress_bar, settings_view...)
+                  scanner/(mod, tag_reader)  player/(rodio PlayerActor)
+                  system/(tray, hotkey)  image_loader.rs (内嵌封面提取)
+  ui/              app.rs  context.rs (ThemeTokens)  state.rs  actions.rs  theme.rs
+                  components/(now_playing, immersive_view, track_list, player_bar,
+                              progress_bar, queue_panel, settings_view, hotkey_settings...)
   main.rs          读配置、装配服务、开窗
 ```
 
 ### 4.3 状态管理原则
 
 1. `UiContext` 只在 `app.rs` 顶层组合使用；子组件接收具体 props、tokens 与回调。
-2. 未来 `PlayerActor` 是播放状态的单一事实来源。`UiState` 暂存 `current_track_id` / `playback_snapshot`，通过受控方法更新。
+2. `PlayerActor` 是播放状态的单一事实来源。`UiState` 暂存 `current_track_id` / 播放代次，通过受控方法更新；播放快照由 `PlaybackSnapshot` 事件驱动。
 3. UI 消费循环每帧最多处理 64 条事件（`MAX_EVENTS_PER_FRAME`）。
 4. 曲库状态保存在 `UiState`；查询由后台执行器调用 `LibraryService`，旧查询以 generation 校验丢弃。
+5. `NowPlayingState` 是独立最小 Entity，只保存当前曲目的标题/艺人/专辑与已解码封面句柄；封面异步加载完成后只刷新该 Entity 的订阅视图。
+6. 主题由 gpui-kit 全局 `Theme` + `ThemeRegistry` 驱动；`Config.theme` 持久化 `Dark` / `Light`，`ThemeTokens` 每帧从全局主题重新生成。
+7. 布局可见性由 `show_left_sidebar` / `show_right_panel` / `is_immersive` 控制；全屏为覆盖层，不销毁三栏组件树。
 
 ---
 
@@ -153,6 +158,12 @@ src/
 - 设置页从系统目录选择器接收音乐目录，将路径保存到 Config；扫描只对当前选定目录调用 `LibraryService`。
 - 扫描在后台执行；按钮显示扫描状态并防止重复启动。完成后刷新曲库分页。
 - 空曲库有“音乐库为空”引导；搜索无结果显示对应关键词提示。
+- 曲目列表列宽使用 5% / 35% / 30% / 20% / 10% 的显式百分比：序号、标题（内含 32px 封面）、艺人、专辑、时长；行高统一取 `row_height`，长文本一律截断，避免 `uniform_list` 内 flex 宽度塌缩。
+- 列表悬停背景使用 `tokens.hover`，当前播放行使用 `accent` 低透明度背景与 accent 文字；列表背景跟随 `tokens.background`，不再使用固定的深色值。
+- 正在播放封面由 `infrastructure/image_loader` 用 lofty 读取内嵌图片，后台任务完成解码后交给独立 `NowPlayingState`；`render()` 不做文件 IO，generation 防止快速切歌串图。
+- 主题切换使用 gpui-kit `ThemeRegistry` 内置的 Dark / Light 默认主题：`Config.theme` 持久化选择，设置页“外观”卡片调用 `Theme::change`，全局 `ThemeTokens` 重新生成并刷新窗口。
+- 左侧导航栏与右侧播放面板均可折叠；顶栏提供左右栏图标按钮，主内容区保持 `flex_1`。
+- 右侧面板头部为三段式：视图切换、标题、全屏 + 收起；全屏页是绝对定位覆盖层，复用 `cover_art` / `track_info`，支持按钮与 `Esc` 退出，不销毁三栏组件树。
 - 主题通过 `Copy` 类型 `ThemeTokens` 下发；颜色、字号、圆角不得在组件中裸取主题或硬编码颜色。
 
 ---
@@ -203,7 +214,7 @@ src/
 ## 8. 数据模型与格式策略
 
 - `tracks` 保存唯一文件路径、标题、艺人、专辑、时长及扫描/播放元数据；不存封面 BLOB。
-- 列表查询使用精简 `TrackSummary`，不加载封面和路径字段。
+- 列表查询使用精简 `TrackSummary`（id、标题、艺人、专辑、时长），不加载封面和路径字段。
 - Tier 1 目标格式由 symphonia 覆盖 MP3 / M4A / FLAC / OGG / WAV。
 - Tier 2 格式通过可选 feature 扩展；不打包 FFmpeg。
 - WASAPI 独占输出暂不实现，接口预留于领域层。
@@ -227,10 +238,65 @@ src/
 
 - **P0 / P1（已完成）**：项目骨架、SQLite 迁移、扫描器、应用服务、事件总线、主题框架、UI 状态重构、数据库加固与性能隔离。
 - **P1.3（已完成）**：真实曲库查询、50 首按需加载、GPUI `uniform_list` 虚拟列表、设置页目录选择与扫描、FTS5 搜索与空状态反馈。
-- **下一步（待用户继续）**：新建公开 GitHub 仓库；准备全量开源内容；确认许可证；将应用发布版本设为 `0.0.1`。当前 manifest 仍为 `0.1.0`，尚未调整。
+- **发布准备（持续）**：公开 GitHub 仓库已建立并推送；后续继续完善 README、依赖许可证核对与发布检查。当前 manifest 版本为 `0.0.1`。
 - **P2（播放控制已完成）**：rodio `PlayerActor` 负责播放、Seek 重建、音量与停止；UI 已接通列表播放/高亮、异步路径查询、播放/暂停、上下曲、三种播放模式、分页自动连播和进度拖动。
 - **P3（核心系统集成已完成）**：进度条窗口级拖拽捕获、系统托盘、全局媒体键/组合键监听和快捷键持久化。
-- **P4（进行中）**：已完成设置页二级导航、应用内/全局双轨快捷键、冲突优先级及输入焦点保护；后续包括桌面歌词独立浮窗、UI 动画、皮肤可视化与性能验收。
+- **P4（界面与交互精修已完成）**：设置页二级导航、应用内/全局双轨快捷键、正在播放面板与内嵌封面、曲目列表精修、Dark/Light 全局主题、左右栏折叠、右侧三段式头部与沉浸式全屏（见 10.4）均已完成；桌面歌词、LRC 解析与性能验收仍待后续。
+
+### 10.4 P4 阶段交互进阶（已实现，待实机验收）
+
+> **状态**：代码已落地，以下为实现后的行为与约束；勾选项需在实际运行中逐项确认。
+
+#### 10.4.1 左右侧栏折叠
+
+- 左侧导航栏与右侧播放面板均支持折叠 / 展开。
+- 顶栏左侧提供 `PanelLeftClose/Open` 图标按钮，右侧提供 `PanelRightClose/Open` 图标按钮。
+- 折叠后主内容区（曲目列表 / 设置页）通过 `flex_1` 自动撑满剩余宽度，不保留固定宽度占位。
+- 状态约束：右面板以 `UiState.show_right_panel` 作为可见性来源，`PanelKind` 只表达“正在播放 / 播放队列”的内容类型；左栏使用 `show_left_sidebar`。
+- 折叠只改变布局，不销毁 `NowPlayingView` / `NowPlayingState`；再次展开立即恢复当前曲目与封面。
+
+#### 10.4.2 右侧沉浸式全屏播放页
+
+- 右侧面板头部右侧提供 `Maximize` 全屏按钮；点击后 `is_immersive = true`，覆盖整个应用主窗口。
+- 全屏页位于 `ui/components/immersive_view.rs`，作为 Root 的绝对定位覆盖层（`absolute + size_full + occlude`）挂载，三栏组件树不销毁。
+- 沉浸页内容：
+  - 360px 超大封面，复用右侧面板的圆角裁切逻辑；
+  - 34px 标题、17px 艺人、13px 专辑，复用 `track_info` 排版；
+  - 歌词区占位显示“歌词功能开发中”，后续接入 LRC 解析后替换。
+- 退出方式：
+  - 全屏页左上角提供“退出全屏”按钮；
+  - Root 的 `on_key_down` 在 `is_immersive` 时优先拦截 `Esc` 并退回三栏；
+  - 退出后恢复进入全屏前的右侧面板类型与左右栏可见性。
+- 键盘约束：`Esc` 仅在 `is_immersive` 为真时拦截；搜索框聚焦或快捷键捕获期间不改变普通快捷键行为。
+
+#### 10.4.3 组件复用（硬约束）
+
+- 严禁在 `now_playing.rs` 与全屏页中维护两套封面 / 信息组件。
+- 统一由 `now_playing.rs` 导出：
+  - `cover_art(tokens, state, size)`：固定尺寸、圆角裁切、占位图与真实封面；
+  - `track_info(tokens, state, TrackTextLayout)`：标题 / 艺人 / 专辑与对齐、字号参数。
+- 两个组件只接收 `ThemeTokens` 与 `NowPlayingState`，不持有 `UiState`、不读文件、不发异步请求、不在内部调用 `cx.theme()`。
+- 封面句柄继续复用 `NowPlayingState` 中已解码的 `Arc<RenderImage>`；切换布局不重新解码或重新读取标签。
+
+#### 10.4.4 状态与性能隔离
+
+- `UiState` 已包含：
+  - `show_left_sidebar: bool`，默认 `true`；
+  - `show_right_panel: bool`，默认 `true`；
+  - `is_immersive: bool`，默认 `false`。
+- 折叠 / 全屏切换只触发布局刷新；不重启 `PlayerActor`、不发送 `Stop` / `Play` / `Seek`，不清空 `NowPlayingState`。
+- 切换时不重新调用 `request_cover_load`；封面已加载则直接复用，未加载则保持占位，不因切换产生文件 IO。
+- 保持 `uniform_list` 虚拟化：全屏时列表被覆盖层遮挡但组件树仍在，不触发全量加载或全量渲染。
+- 全屏 `render()` 中不计算封面主色调、不读取歌词文件、不解析 LRC；这些工作必须提前在后台完成并存入状态。
+
+#### 10.4.5 验收清单
+
+- [ ] 左右侧栏均可折叠 / 展开，主内容区自动撑满，无固定宽度残留。
+- [ ] 折叠 / 展开期间播放不中断，进度不跳变。
+- [ ] 全屏按钮可进入沉浸页，超大封面居中、信息层级清晰、歌词占位不塌陷。
+- [ ] 退出按钮与 `Esc` 均可退出，并恢复进入前的布局与面板类型。
+- [ ] 全屏切换时封面不闪烁、不重新解码（可通过日志确认未触发 `request_cover_load`）。
+- [ ] 万首列表滚动性能无回归，`cargo check --all-targets` 通过。
 
 ---
 
@@ -253,10 +319,12 @@ src/
 2. **DXGI 调试层不是渲染必需项**：Windows 缺少 Graphics Tools 时，GPUI 开发构建的可选 debug-interface 探测可能报告 `0x887A002D`；开发 profile 已对 GPUI Windows crate 关闭该探测。
 3. **FTS5 不使用触发器**：索引写入统一在 Repository 层同步，为未来分词扩展留出空间。
 4. **避免无边界重构**：主题字段保持原名；组件按小步迁移；先满足确定需求，不因追求抽象完美扩大范围。
-5. **GitHub 发布尚未执行**：创建前完成许可证确认、仓库内容/敏感信息检查、版本号 `0.0.1` 对齐与 README 准备。
+5. **发布仓库边界**：sonvel 使用自己的 GitHub 仓库；`inventory-system` 是另一个项目，禁止将 sonvel 内容覆盖推送到该仓库。
+6. **主题切换走全局 Theme**：组件只读 `ThemeTokens`，切换 Dark/Light 时由 `Theme::change` 刷新窗口；禁止在组件内硬编码主题色或直接读 `cx.theme()`。
+7. **虚拟列表行必须显式定宽**：`uniform_list` 的行需要 `w_full`，列宽使用明确百分比或像素值；避免 `flex_basis(0)` 在行内容测量阶段塌缩成 0 宽。
 
 ---
 
 ## 13. 变更记录
 
-- P4 快捷键修正：忽略长按重复事件；全局区块支持滚动显示，默认按 Ctrl+Alt 前缀生成并提示系统注册失败。
+- P4 界面闭环：正在播放封面、列表精修、Dark/Light 全局主题、左右栏折叠与沉浸式全屏已完成；文档同步 10.4 实现状态与仓库边界。

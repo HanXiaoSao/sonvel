@@ -10,7 +10,7 @@ use crossbeam_channel::Sender;
 
 use crate::base::bus::{EventReceiver, HotkeyCommand, PlayerCommand};
 
-pub use library::{LibraryError, LibraryService};
+pub use library::{LibraryError, LibraryService, TrackDetails};
 
 /// 组合根：一次性装配好的应用依赖。
 ///

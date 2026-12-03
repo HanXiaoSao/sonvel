@@ -18,11 +18,12 @@ use crate::domain::audio_format::AudioFormat;
 use crate::domain::error::RepositoryError;
 use crate::domain::ports::{TrackRepository, UpsertOutcome};
 use crate::domain::track::{
-    Track, TrackFilter, TrackMetadata, TrackQuery, TrackSort, TrackSummary, UNKNOWN_ARTIST,
+    Track, TrackFilter, TrackMetadata, TrackQuery, TrackSort, TrackSummary, UNKNOWN_ALBUM,
+    UNKNOWN_ARTIST,
 };
 use crate::infrastructure::db::connection::map_sqlite_error;
 
-const SUMMARY_COLUMNS: &str = "id, title, artist, duration_ms";
+const SUMMARY_COLUMNS: &str = "id, title, artist, album, duration_ms";
 
 const UPSERT_SQL: &str = "
 INSERT INTO tracks (
@@ -67,14 +68,14 @@ WHERE path = ?1
 ";
 
 const TRACKS_PAGE_SQL: &str = "
-SELECT id, title, artist, duration_ms
+SELECT id, title, artist, album, duration_ms
 FROM tracks
 ORDER BY title COLLATE NOCASE ASC, id ASC
 LIMIT ?1 OFFSET ?2
 ";
 
 const TRACKS_PAGE_FTS_SQL: &str = "
-SELECT tracks.id, tracks.title, tracks.artist, tracks.duration_ms
+SELECT tracks.id, tracks.title, tracks.artist, tracks.album, tracks.duration_ms
 FROM tracks
 JOIN tracks_fts ON tracks_fts.rowid = tracks.id
 WHERE tracks_fts MATCH ?1
@@ -323,10 +324,10 @@ fn count_rows(connection: &Connection) -> Result<i64, RepositoryError> {
 }
 
 fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
-    let duration_ms = row.get::<_, i64>(3)?;
+    let duration_ms = row.get::<_, i64>(4)?;
     let duration_ms = u64::try_from(duration_ms).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
-            3,
+            4,
             rusqlite::types::Type::Integer,
             Box::new(error),
         )
@@ -337,6 +338,9 @@ fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
         artist: row
             .get::<_, Option<String>>(2)?
             .unwrap_or_else(|| UNKNOWN_ARTIST.to_owned()),
+        album: row
+            .get::<_, Option<String>>(3)?
+            .unwrap_or_else(|| UNKNOWN_ALBUM.to_owned()),
         duration: Duration::from_millis(duration_ms),
     })
 }

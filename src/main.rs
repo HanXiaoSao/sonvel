@@ -19,7 +19,7 @@ use sonvel::infrastructure::system::tray::SystemTray;
 use sonvel::ui::app::Root;
 use sonvel::ui::context::UiContext;
 use sonvel::ui::state::UiState;
-use sonvel::ui::theme::{self, SkinPreset};
+use sonvel::ui::theme::{self, SkinPreset, ThemeChoice};
 
 fn main() {
     init_tracing();
@@ -67,7 +67,7 @@ fn main() {
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        theme::init_kit_theme(cx, config.theme_name.clone());
+        theme::init_kit_theme(cx, ThemeChoice::parse(&config.theme));
 
         let tray = match SystemTray::initialize(event_sender.clone()) {
             Ok(tray) => Some(tray),
@@ -101,7 +101,7 @@ fn main() {
 
         let window = gpui_kit::open_window(options, cx, move |_, cx| {
             let context = context;
-            let root = cx.new(|_| Root::new(context));
+            let root = cx.new(|cx| Root::new(context, cx));
             root.update(cx, |root, cx| root.start_event_pump(cx));
             root
         });

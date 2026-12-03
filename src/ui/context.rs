@@ -13,7 +13,7 @@ use gpui_kit::{App, Entity, Hsla};
 use crate::application::Services;
 use crate::base::config::Config;
 use crate::ui::state::UiState;
-use crate::ui::theme::{AppTheme, ControlStyle, color_from_hex};
+use crate::ui::theme::{AppTheme, ControlStyle};
 
 /// 一帧内需要的主题标量，`Copy` 且不含堆分配。
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +35,7 @@ pub struct ThemeTokens {
     pub danger: Hsla,
     pub foreground: Hsla,
     pub list: Hsla,
+    pub hover: Hsla,
     pub surface: Hsla,
     pub background: Hsla,
     pub title_bar: Hsla,
@@ -70,7 +71,7 @@ impl UiContext {
             font_scale: theme.font_scale,
             row_height: theme.row_height,
             control_style: theme.control_style,
-            list_background: color_from_hex(&theme.list_background),
+            list_background: cx.theme().colors.list,
             sidebar: cx.theme().sidebar,
             sidebar_border: cx.theme().sidebar_border,
             sidebar_foreground: cx.theme().sidebar_foreground,
@@ -84,6 +85,7 @@ impl UiContext {
             danger: cx.theme().danger,
             foreground: cx.theme().foreground,
             list: cx.theme().colors.list,
+            hover: cx.theme().colors.list_hover,
             surface: cx.theme().colors.list,
             background: cx.theme().background,
             title_bar: cx.theme().title_bar,

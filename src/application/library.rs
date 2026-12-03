@@ -9,7 +9,7 @@ use crate::base::bus::{self, AppEvent, EventSender};
 use crate::base::id::TrackId;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::ports::{ScanControl, ScanReport, TrackRepository, TrackScanner};
-use crate::domain::track::{TrackFilter, TrackQuery, TrackSummary};
+use crate::domain::track::{TrackFilter, TrackQuery, TrackSummary, UNKNOWN_ALBUM, UNKNOWN_ARTIST};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -19,6 +19,17 @@ pub enum LibraryError {
     Scanner(#[from] ScannerError),
     #[error("track not found: {0}")]
     TrackNotFound(TrackId),
+}
+
+/// 右侧「正在播放」面板需要的曲目详情。
+///
+/// 与 [`TrackSummary`] 分开：列表读模型不带专辑与路径，避免每次分页多读无用字段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackDetails {
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
 }
 
 pub struct LibraryService {
@@ -64,6 +75,21 @@ impl LibraryService {
             .find(id)?
             .map(|track| track.metadata.path)
             .ok_or(LibraryError::TrackNotFound(id))
+    }
+
+    /// 读取「正在播放」所需的完整展示信息。
+    pub fn get_track_details(&self, id: TrackId) -> Result<TrackDetails, LibraryError> {
+        let track = self
+            .repository
+            .find(id)?
+            .ok_or(LibraryError::TrackNotFound(id))?;
+        let metadata = track.metadata;
+        Ok(TrackDetails {
+            path: metadata.path,
+            title: metadata.title,
+            artist: metadata.artist.unwrap_or_else(|| UNKNOWN_ARTIST.to_owned()),
+            album: metadata.album.unwrap_or_else(|| UNKNOWN_ALBUM.to_owned()),
+        })
     }
 
     /// 同步扫描并入库。阻塞调用方，UI 请用 [`Self::spawn_scan`]。

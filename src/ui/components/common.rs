@@ -3,10 +3,26 @@
 //! 只有**确实被多处复用**的东西才放这里；只被一个 View 用的样式留在那个 View 内，
 //! 避免堆出一个"看起来封装了其实没人复用"的空壳层。
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::{App, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 
 use crate::ui::context::ThemeTokens;
+
+/// 顶栏 / 面板头通用的紧凑图标按钮。
+pub fn icon_button(
+    id: &'static str,
+    icon: IconName,
+    tooltip: &'static str,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    Button::new(id)
+        .icon(icon)
+        .compact()
+        .ghost()
+        .tooltip(tooltip)
+        .on_click(move |_, _, app| on_click(app))
+}
 
 /// 顶部栏 / 面板头的统一按钮。样式收敛在这里，换皮肤只改一处。
 pub fn toolbar_button(
@@ -59,10 +75,12 @@ pub fn cover_placeholder(tokens: &ThemeTokens, size: f32) -> impl IntoElement {
     div()
         .w(px(size))
         .h(px(size))
-        .bg(tokens.list)
+        .flex_none()
+        .bg(tokens.surface)
         .border(px(1.0))
         .border_color(tokens.border)
-        .rounded(px(4.0))
+        .rounded(px(6.0))
+        .overflow_hidden()
 }
 
 pub fn track_row(_cx: &App, tokens: ThemeTokens, height: Pixels, index: usize) -> impl IntoElement {

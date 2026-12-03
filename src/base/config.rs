@@ -63,6 +63,8 @@ pub enum ConfigError {
 pub struct Config {
     pub version: u32,
     pub theme_name: String,
+    /// 外观主题：`Dark` / `Light`。
+    pub theme: String,
     pub font_ui: String,
     pub font_mono: String,
     pub font_scale: f32,
@@ -90,6 +92,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             theme_name: "Ayu Dark".to_owned(),
+            theme: "Dark".to_owned(),
             font_ui: "Microsoft YaHei UI".to_owned(),
             font_mono: "Cascadia Mono".to_owned(),
             font_scale: 1.0,

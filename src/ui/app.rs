@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, PathPromptOptions, Render, Styled, Subscription, Window, div, px,
@@ -13,6 +14,8 @@ use crate::ui::actions::{UiAction, dispatch};
 use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
 };
+use crate::ui::components::immersive_view::ImmersiveView;
+use crate::ui::components::now_playing::{NowPlayingView, request_cover_load};
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::right_panel::right_panel;
@@ -22,8 +25,8 @@ use crate::ui::components::sidebar::sidebar;
 use crate::ui::components::top_bar::top_bar;
 use crate::ui::components::track_list::track_list;
 use crate::ui::context::UiContext;
-use crate::ui::state::{PanelKind, PlayMode, SidebarItem, UiState};
-use crate::ui::theme::SkinPreset;
+use crate::ui::state::{NowPlayingState, PlayMode, SidebarItem, UiState};
+use crate::ui::theme::{ThemeChoice, apply_theme};
 
 // Bound UI-thread work so event bursts cannot starve frame rendering.
 const MAX_EVENTS_PER_FRAME: usize = 64;
@@ -35,6 +38,9 @@ pub struct Root {
     progress_bar_view: Option<gpui_kit::Entity<ProgressBarView>>,
     player_bar_state: Option<Entity<PlayerBarState>>,
     player_bar_view: Option<Entity<PlayerBarView>>,
+    now_playing_state: Entity<NowPlayingState>,
+    now_playing_view: Option<Entity<NowPlayingView>>,
+    immersive_view: Option<Entity<ImmersiveView>>,
     search_box: Option<gpui_kit::Entity<SearchBoxState>>,
     hotkey_settings: Option<Entity<HotkeySettings>>,
     hotkey_registration_failures: HashMap<HotkeyAction, (String, String)>,
@@ -47,13 +53,17 @@ pub struct Root {
 }
 
 impl Root {
-    pub fn new(context: UiContext) -> Self {
+    pub fn new(context: UiContext, cx: &mut Context<Self>) -> Self {
+        let now_playing_state = cx.new(|_| NowPlayingState::default());
         Self {
             context,
             progress_bar: None,
             progress_bar_view: None,
             player_bar_state: None,
             player_bar_view: None,
+            now_playing_state,
+            now_playing_view: None,
+            immersive_view: None,
             search_box: None,
             hotkey_settings: None,
             hotkey_registration_failures: HashMap::new(),
@@ -82,8 +92,11 @@ impl Root {
                         .find(|track| track.id == id)
                         .cloned()
                 });
-                if let (Some(track), Some(player_state)) = (track, &self.player_bar_state) {
-                    player_state.update(cx, |state, cx| state.set_current_track(track, cx));
+                if let Some(track) = track {
+                    self.begin_now_playing(id, track.title.clone(), track.artist.clone(), cx);
+                    if let Some(player_state) = &self.player_bar_state {
+                        player_state.update(cx, |state, cx| state.set_current_track(track, cx));
+                    }
                 }
                 None
             }
@@ -182,6 +195,28 @@ impl Root {
         }
     }
 
+    /// 通知「正在播放」面板切歌，并启动后台详情/封面加载。
+    fn begin_now_playing(
+        &mut self,
+        id: TrackId,
+        title: String,
+        artist: String,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self
+            .now_playing_state
+            .update(cx, |state, cx| state.begin_track(id, title, artist, cx));
+        request_cover_load(
+            self.now_playing_state.clone(),
+            self.context.services.library.clone(),
+            id,
+            generation,
+            cx.svg_renderer(),
+            cx.background_executor().clone(),
+            cx,
+        );
+    }
+
     fn handle_tray_command(&mut self, command: TrayCommand, cx: &mut Context<Self>) {
         match command {
             TrayCommand::ToggleWindow => {
@@ -209,6 +244,7 @@ impl Root {
                     toggle_playback(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
                         cx,
@@ -222,6 +258,7 @@ impl Root {
                     previous_track(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         progress,
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
@@ -236,6 +273,7 @@ impl Root {
                     next_track(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         progress,
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
@@ -254,6 +292,7 @@ impl Root {
                     toggle_playback(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
                         app,
@@ -267,6 +306,7 @@ impl Root {
                     previous_track(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         progress,
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
@@ -281,6 +321,7 @@ impl Root {
                     next_track(
                         self.context.ui.clone(),
                         player_bar,
+                        self.now_playing_state.clone(),
                         progress,
                         self.context.services.library.clone(),
                         self.context.services.player_commands.clone(),
@@ -415,6 +456,7 @@ impl Root {
             id,
             self.context.ui.clone(),
             self.player_bar_state.clone(),
+            self.now_playing_state.clone(),
             self.context.services.library.clone(),
             self.context.services.player_commands.clone(),
             true,
@@ -499,15 +541,18 @@ impl Render for Root {
                 let view_state = player_bar_state.clone();
                 let toggle_ui = context.ui.clone();
                 let toggle_bar = player_bar_state.clone();
+                let toggle_now_playing = self.now_playing_state.clone();
                 let toggle_library = context.services.library.clone();
                 let toggle_commands = context.services.player_commands.clone();
                 let previous_ui = context.ui.clone();
                 let previous_bar = player_bar_state.clone();
+                let previous_now_playing = self.now_playing_state.clone();
                 let previous_progress = progress_bar.clone();
                 let previous_library = context.services.library.clone();
                 let previous_commands = context.services.player_commands.clone();
                 let next_ui = context.ui.clone();
                 let next_bar = player_bar_state.clone();
+                let next_now_playing = self.now_playing_state.clone();
                 let next_progress = progress_bar.clone();
                 let next_library = context.services.library.clone();
                 let next_commands = context.services.player_commands.clone();
@@ -529,6 +574,7 @@ impl Render for Root {
                             toggle_playback(
                                 toggle_ui.clone(),
                                 toggle_bar.clone(),
+                                toggle_now_playing.clone(),
                                 toggle_library.clone(),
                                 toggle_commands.clone(),
                                 app,
@@ -538,6 +584,7 @@ impl Render for Root {
                             previous_track(
                                 previous_ui.clone(),
                                 previous_bar.clone(),
+                                previous_now_playing.clone(),
                                 previous_progress.clone(),
                                 previous_library.clone(),
                                 previous_commands.clone(),
@@ -548,6 +595,7 @@ impl Render for Root {
                             next_track(
                                 next_ui.clone(),
                                 next_bar.clone(),
+                                next_now_playing.clone(),
                                 next_progress.clone(),
                                 next_library.clone(),
                                 next_commands.clone(),
@@ -594,6 +642,31 @@ impl Render for Root {
                 player_bar_view
             }
         };
+        let now_playing_view = match &self.now_playing_view {
+            Some(now_playing_view) => now_playing_view.clone(),
+            None => {
+                let now_playing_state = self.now_playing_state.clone();
+                let now_playing_view = cx.new(|_| NowPlayingView::new(now_playing_state, tokens));
+                self.now_playing_view = Some(now_playing_view.clone());
+                now_playing_view
+            }
+        };
+        now_playing_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
+        let immersive_view = match &self.immersive_view {
+            Some(immersive_view) => immersive_view.clone(),
+            None => {
+                let immersive_state = self.now_playing_state.clone();
+                let exit_state = context.ui.clone();
+                let immersive_view = cx.new(|_| {
+                    ImmersiveView::new(immersive_state, tokens, move |app| {
+                        exit_state.update(app, |state, cx| state.set_immersive(false, cx));
+                    })
+                });
+                self.immersive_view = Some(immersive_view.clone());
+                immersive_view
+            }
+        };
+        immersive_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
         progress_bar_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
         player_bar_view.update(cx, |view, cx| {
             view.update_tokens(tokens, cx);
@@ -610,15 +683,19 @@ impl Render for Root {
         };
         search_box.update(cx, |state, cx| state.update_tokens(tokens, cx));
         let back_state = context.ui.clone();
-        let toggle_state = context.ui.clone();
-        let panel_state = context.ui.clone();
+        let left_toggle_state = context.ui.clone();
+        let right_toggle_state = context.ui.clone();
+        let view_toggle_state = context.ui.clone();
+        let fullscreen_state = context.ui.clone();
+        let close_panel_state = context.ui.clone();
         let panel_kind = context.ui.read(cx).right_panel;
+        let show_left_sidebar = context.ui.read(cx).show_left_sidebar;
+        let show_right_panel = context.ui.read(cx).show_right_panel;
+        let is_immersive = context.ui.read(cx).is_immersive;
         let selected_sidebar = context.ui.read(cx).sidebar_selection;
         let is_scanning = context.ui.read(cx).is_scanning;
         let is_loading_tracks = context.ui.read(cx).is_loading_more;
         let current_search_query = context.ui.read(cx).current_search_query.clone();
-        let skin_config = context.config.clone();
-        let skin_theme = context.theme.clone();
         let track_state = context.ui.clone();
 
         let back_search_box = search_box.clone();
@@ -626,24 +703,20 @@ impl Render for Root {
             dispatch(UiAction::SetSearch(String::new()), &back_state, app);
             back_search_box.update(app, |state, cx| state.clear(window, cx));
         };
-        let on_skin = move |app: &mut App| {
-            let preset = SkinPreset::parse(&skin_config.read(app).skin_preset).next();
-            let label = preset.as_str().to_owned();
-            skin_config.update(app, |config, _| {
-                config.skin_preset = label;
-                let _ = config.save();
-            });
-            skin_theme.update(app, |theme, _| preset.apply(theme));
+        let on_toggle_left_sidebar = move |app: &mut App| {
+            left_toggle_state.update(app, |state, cx| state.toggle_left_sidebar(cx));
         };
-        let on_toggle_panel = move |app: &mut App| {
-            dispatch(UiAction::CycleRightPanel, &toggle_state, app);
+        let on_toggle_right_panel = move |app: &mut App| {
+            right_toggle_state.update(app, |state, cx| state.toggle_right_panel_visible(cx));
         };
-        let on_hide_panel = move |app: &mut App| {
-            dispatch(
-                UiAction::SetRightPanel(PanelKind::Hidden),
-                &panel_state,
-                app,
-            );
+        let on_toggle_view = move |app: &mut App| {
+            view_toggle_state.update(app, |state, cx| state.toggle_right_panel_view(cx));
+        };
+        let on_enter_fullscreen = move |app: &mut App| {
+            fullscreen_state.update(app, |state, cx| state.set_immersive(true, cx));
+        };
+        let on_close_right_panel = move |app: &mut App| {
+            close_panel_state.update(app, |state, cx| state.hide_right_panel(cx));
         };
         let main_content = match selected_sidebar {
             SidebarItem::Settings => {
@@ -747,13 +820,26 @@ impl Render for Root {
                 let on_scan = move |app: &mut App| {
                     scan_state.update(app, |state, cx| state.scan_library(cx));
                 };
+                let theme_choice = ThemeChoice::parse(&context.config.read(cx).theme);
+                let theme_config = context.config.clone();
+                let on_theme_change = move |choice: ThemeChoice, app: &mut App| {
+                    theme_config.update(app, |config, _| {
+                        config.theme = choice.as_str().to_owned();
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to save theme choice");
+                        }
+                    });
+                    apply_theme(app, choice);
+                };
                 settings_view(
                     &tokens,
                     library_path.as_deref(),
                     is_scanning,
                     self.settings_tab,
+                    theme_choice,
                     hotkey_settings,
                     on_tab_change,
+                    on_theme_change,
                     on_select_dir,
                     on_scan,
                 )
@@ -767,11 +853,13 @@ impl Render for Root {
                 let player_commands = context.services.player_commands.clone();
                 let play_state = context.ui.clone();
                 let player_bar_state = player_bar_state.clone();
+                let play_now_playing = self.now_playing_state.clone();
                 let on_play_track = move |id: TrackId, app: &mut App| {
                     request_track_play(
                         id,
                         play_state.clone(),
                         Some(player_bar_state.clone()),
+                        play_now_playing.clone(),
                         library.clone(),
                         player_commands.clone(),
                         true,
@@ -792,13 +880,22 @@ impl Render for Root {
             }
         };
 
-        div()
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
             .bg(tokens.background)
             .on_key_down(cx.listener(move |root, event: &KeyDownEvent, window, app| {
                 if event.is_held {
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && root.context.ui.read(app).is_immersive
+                {
+                    root.context
+                        .ui
+                        .update(app, |state, cx| state.set_immersive(false, cx));
+                    app.stop_propagation();
                     return;
                 }
                 let Some(action) = root.app_hotkey_action(&event.keystroke, window, app) else {
@@ -808,11 +905,12 @@ impl Render for Root {
                 root.handle_hotkey_action(action, app);
             }))
             .child(top_bar(
-                cx,
                 &tokens,
+                show_left_sidebar,
+                show_right_panel,
                 on_back,
-                on_skin,
-                on_toggle_panel,
+                on_toggle_left_sidebar,
+                on_toggle_right_panel,
                 search_box,
             ))
             .child(
@@ -820,21 +918,38 @@ impl Render for Root {
                     .flex()
                     .flex_1()
                     .min_h(px(0.0))
-                    .child(sidebar(
-                        cx,
-                        &tokens,
-                        context.ui.read(cx).sidebar_selection,
-                        {
-                            let state = context.ui.clone();
-                            move |item, app: &mut App| {
-                                dispatch(UiAction::SelectSidebar(item), &state, app);
-                            }
-                        },
-                    ))
+                    .when(show_left_sidebar, |this| {
+                        this.child(sidebar(
+                            cx,
+                            &tokens,
+                            context.ui.read(cx).sidebar_selection,
+                            {
+                                let state = context.ui.clone();
+                                move |item, app: &mut App| {
+                                    dispatch(UiAction::SelectSidebar(item), &state, app);
+                                }
+                            },
+                        ))
+                    })
                     .child(main_content)
-                    .child(right_panel(cx, &tokens, panel_kind, on_hide_panel)),
+                    .when(show_right_panel, move |this| {
+                        this.child(right_panel(
+                            cx,
+                            &tokens,
+                            panel_kind,
+                            now_playing_view,
+                            on_toggle_view,
+                            on_enter_fullscreen,
+                            on_close_right_panel,
+                        ))
+                    }),
             )
-            .child(player_bar_view)
+            .child(player_bar_view);
+
+        if is_immersive {
+            root = root.child(immersive_view);
+        }
+        root
     }
 }
 
@@ -855,6 +970,7 @@ fn notify_hotkey_window_focus(
 fn toggle_playback(
     ui_state: Entity<UiState>,
     player_bar_state: Entity<PlayerBarState>,
+    now_playing_state: Entity<NowPlayingState>,
     library: std::sync::Arc<crate::application::LibraryService>,
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
     app: &mut App,
@@ -873,6 +989,7 @@ fn toggle_playback(
             id,
             ui_state,
             Some(player_bar_state),
+            now_playing_state,
             library,
             player_commands,
             false,
@@ -884,6 +1001,7 @@ fn toggle_playback(
 fn previous_track(
     ui_state: Entity<UiState>,
     player_bar_state: Entity<PlayerBarState>,
+    now_playing_state: Entity<NowPlayingState>,
     progress: Entity<ProgressBarState>,
     library: std::sync::Arc<crate::application::LibraryService>,
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
@@ -894,6 +1012,7 @@ fn previous_track(
         replay_current_track(
             ui_state,
             player_bar_state,
+            now_playing_state,
             progress,
             library,
             player_commands,
@@ -909,6 +1028,7 @@ fn previous_track(
                 id,
                 ui_state,
                 Some(player_bar_state),
+                now_playing_state,
                 library,
                 player_commands,
                 false,
@@ -927,6 +1047,7 @@ fn previous_track(
                 id,
                 ui_state,
                 Some(player_bar_state),
+                now_playing_state,
                 library,
                 player_commands,
                 false,
@@ -939,6 +1060,7 @@ fn previous_track(
 fn next_track(
     ui_state: Entity<UiState>,
     player_bar_state: Entity<PlayerBarState>,
+    now_playing_state: Entity<NowPlayingState>,
     progress: Entity<ProgressBarState>,
     library: std::sync::Arc<crate::application::LibraryService>,
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
@@ -948,6 +1070,7 @@ fn next_track(
         replay_current_track(
             ui_state,
             player_bar_state,
+            now_playing_state,
             progress,
             library,
             player_commands,
@@ -962,6 +1085,7 @@ fn next_track(
             id,
             ui_state,
             Some(player_bar_state),
+            now_playing_state,
             library,
             player_commands,
             true,
@@ -974,6 +1098,7 @@ fn request_track_play(
     id: TrackId,
     ui_state: gpui_kit::Entity<UiState>,
     player_bar_state: Option<Entity<PlayerBarState>>,
+    now_playing_state: Entity<NowPlayingState>,
     library: std::sync::Arc<crate::application::LibraryService>,
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
     record_history: bool,
@@ -994,6 +1119,19 @@ fn request_track_play(
         tracing::warn!(track_id = id.raw(), "requested track is no longer loaded");
         return;
     };
+
+    let cover_generation = now_playing_state.update(app, |state, cx| {
+        state.begin_track(id, track.title.clone(), track.artist.clone(), cx)
+    });
+    request_cover_load(
+        now_playing_state.clone(),
+        library.clone(),
+        id,
+        cover_generation,
+        app.svg_renderer(),
+        app.background_executor().clone(),
+        app,
+    );
 
     if let Some(player_bar_state) = player_bar_state {
         player_bar_state.update(app, |state, cx| state.set_current_track(track, cx));
@@ -1068,6 +1206,7 @@ fn send_seek_command(
 fn replay_current_track(
     ui_state: Entity<UiState>,
     player_bar_state: Entity<PlayerBarState>,
+    now_playing_state: Entity<NowPlayingState>,
     progress: Entity<ProgressBarState>,
     library: std::sync::Arc<crate::application::LibraryService>,
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
@@ -1080,6 +1219,7 @@ fn replay_current_track(
                 id,
                 ui_state,
                 Some(player_bar_state),
+                now_playing_state,
                 library,
                 player_commands,
                 false,
