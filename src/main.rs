@@ -2,16 +2,20 @@
 //!
 //! 只做三件事：读配置、装配服务、开窗。任何业务逻辑都不允许写在这里。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::*;
 use sonvel::application::{LibraryService, Services};
-use sonvel::base::bus;
-use sonvel::base::config::Config;
+use sonvel::base::bus::{self, EventSender};
+use sonvel::base::config::{Config, HotkeyAction};
 use sonvel::domain::error::RepositoryError;
 use sonvel::domain::ports::{ScanControl, TrackRepository, TrackScanner};
 use sonvel::infrastructure::db;
+use sonvel::infrastructure::player::{PlayerActor, PlayerError, PlayerHandle};
 use sonvel::infrastructure::scanner::FsTrackScanner;
+use sonvel::infrastructure::system::hotkey::HotkeyRuntime;
+use sonvel::infrastructure::system::tray::SystemTray;
 use sonvel::ui::app::Root;
 use sonvel::ui::context::UiContext;
 use sonvel::ui::state::UiState;
@@ -34,20 +38,22 @@ fn main() {
     let mut theme_overlay = theme::load_overlay();
     SkinPreset::parse(&config.skin_preset).apply(&mut theme_overlay);
 
-    let services = match build_services() {
-        Ok(services) => Arc::new(services),
-        Err(error) => {
-            tracing::error!(
-                error = %error,
-                error_details = ?error,
-                "cannot start without a library database"
-            );
-            eprintln!(
-                "无法启动曲库数据库：{error}\n程序已尝试多个用户级数据目录。请检查目录权限、磁盘空间或系统安全软件设置后重试。"
-            );
-            std::process::exit(1);
-        }
-    };
+    let (services, player_actor, event_sender, hotkey_runtime) =
+        match build_services(config.app_hotkeys.clone(), config.global_hotkeys.clone()) {
+            Ok(services) => services,
+            Err(error) => {
+                tracing::error!(
+                    error = %error,
+                    error_details = ?error,
+                    "cannot start application services"
+                );
+                eprintln!(
+                    "无法启动应用服务：{error}\n请检查曲库数据库权限以及系统音频输出设备后重试。"
+                );
+                std::process::exit(1);
+            }
+        };
+    let services = Arc::new(services);
 
     if !config.library_paths.is_empty() {
         match services
@@ -63,6 +69,17 @@ fn main() {
         gpui_kit::init(cx);
         theme::init_kit_theme(cx, config.theme_name.clone());
 
+        let tray = match SystemTray::initialize(event_sender.clone()) {
+            Ok(tray) => Some(tray),
+            Err(error) => {
+                tracing::error!(error = %error, "failed to initialize system tray");
+                None
+            }
+        };
+        cx.set_global(SystemIntegrationsLifetime {
+            _tray: tray,
+            _hotkeys: hotkey_runtime,
+        });
         let config_state = cx.new(|_| config);
         let theme_state = cx.new(|_| theme_overlay);
         let ui_state = cx.new(|_| UiState::default());
@@ -82,18 +99,57 @@ fn main() {
             ..Default::default()
         };
 
-        if let Err(error) = gpui_kit::open_window(options, cx, move |_, cx| {
+        let window = gpui_kit::open_window(options, cx, move |_, cx| {
             let context = context;
-            cx.new(|_| Root::new(context))
-        }) {
-            eprintln!("failed to open window: {error}");
+            let root = cx.new(|_| Root::new(context));
+            root.update(cx, |root, cx| root.start_event_pump(cx));
+            root
+        });
+        match window {
+            Ok((window_handle, root_entity)) => {
+                root_entity.update(cx, |root, _| {
+                    root.set_window_handle(window_handle);
+                });
+            }
+            Err(error) => {
+                eprintln!("failed to open window: {error}");
+            }
         }
     });
+    if let Err(error) = player_actor.shutdown() {
+        tracing::warn!(error = %error, "player actor did not shut down cleanly");
+    }
 }
 
-/// 装配所有服务。数据库不可用时直接失败——没有曲库的播放器没有意义。
-fn build_services() -> Result<Services, RepositoryError> {
+struct SystemIntegrationsLifetime {
+    _tray: Option<SystemTray>,
+    _hotkeys: Option<HotkeyRuntime>,
+}
+
+impl Global for SystemIntegrationsLifetime {}
+
+#[derive(Debug, thiserror::Error)]
+enum StartupError {
+    #[error(transparent)]
+    Repository(#[from] RepositoryError),
+    #[error(transparent)]
+    Player(#[from] PlayerError),
+}
+
+/// 装配曲库与播放服务；数据库或默认音频输出不可用时启动失败。
+fn build_services(
+    app_hotkeys: HashMap<HotkeyAction, String>,
+    global_hotkeys: HashMap<HotkeyAction, String>,
+) -> Result<(Services, PlayerHandle, EventSender, Option<HotkeyRuntime>), StartupError> {
     let (events, receiver) = bus::channel();
+    let hotkey_runtime = match HotkeyRuntime::spawn(events.clone(), app_hotkeys, global_hotkeys) {
+        Ok(runtime) => Some(runtime),
+        Err(error) => {
+            tracing::error!(error = %error, "failed to start global hotkey thread");
+            None
+        }
+    };
+    let hotkey_updates = hotkey_runtime.as_ref().map(HotkeyRuntime::update_sender);
 
     let repository = db::open_default()?;
     let repository: Arc<dyn TrackRepository> = Arc::new(repository);
@@ -103,8 +159,15 @@ fn build_services() -> Result<Services, RepositoryError> {
         scanner,
         events.clone(),
     ));
+    let player_actor = PlayerActor::spawn(events.clone())?;
+    let player_commands = player_actor.command_sender();
 
-    Ok(Services::new(library, receiver))
+    Ok((
+        Services::new(library, receiver, player_commands, hotkey_updates),
+        player_actor,
+        events,
+        hotkey_runtime,
+    ))
 }
 
 fn init_tracing() {
@@ -113,4 +176,3 @@ fn init_tracing() {
         eprintln!("failed to init tracing: {error}");
     }
 }
-

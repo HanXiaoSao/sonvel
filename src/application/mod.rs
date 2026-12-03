@@ -6,7 +6,9 @@ pub mod library;
 
 use std::sync::Arc;
 
-use crate::base::bus::EventReceiver;
+use crossbeam_channel::Sender;
+
+use crate::base::bus::{EventReceiver, HotkeyCommand, PlayerCommand};
 
 pub use library::{LibraryError, LibraryService};
 
@@ -17,10 +19,24 @@ pub struct Services {
     pub library: Arc<LibraryService>,
     /// UI 侧用来消费后台事件的接收端（P1.3 接入）。
     pub events: EventReceiver,
+    /// UI 到播放 Actor 的命令通道；UI 不持有播放引擎资源。
+    pub player_commands: Sender<PlayerCommand>,
+    /// UI 到全局快捷键线程的配置更新通道。
+    pub hotkey_updates: Option<Sender<HotkeyCommand>>,
 }
 
 impl Services {
-    pub fn new(library: Arc<LibraryService>, events: EventReceiver) -> Self {
-        Self { library, events }
+    pub fn new(
+        library: Arc<LibraryService>,
+        events: EventReceiver,
+        player_commands: Sender<PlayerCommand>,
+        hotkey_updates: Option<Sender<HotkeyCommand>>,
+    ) -> Self {
+        Self {
+            library,
+            events,
+            player_commands,
+            hotkey_updates,
+        }
     }
 }

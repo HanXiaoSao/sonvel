@@ -30,13 +30,6 @@ pub(crate) fn toolbar_button_with_window(
         .on_click(move |_, window, app| on_click(window, app))
 }
 
-pub(crate) fn time_label(tokens: &ThemeTokens, text: &'static str) -> impl IntoElement {
-    div()
-        .text_size(px(11.0 * tokens.font_scale))
-        .text_color(tokens.muted_foreground)
-        .child(text)
-}
-
 pub fn panel_header(
     cx: &App,
     tokens: &ThemeTokens,
@@ -72,12 +65,7 @@ pub fn cover_placeholder(tokens: &ThemeTokens, size: f32) -> impl IntoElement {
         .rounded(px(4.0))
 }
 
-pub fn track_row(
-    _cx: &App,
-    tokens: ThemeTokens,
-    height: Pixels,
-    index: usize,
-) -> impl IntoElement {
+pub fn track_row(_cx: &App, tokens: ThemeTokens, height: Pixels, index: usize) -> impl IntoElement {
     let text_size = px(12.0 * tokens.font_scale);
     let muted_size = px(11.0 * tokens.font_scale);
 

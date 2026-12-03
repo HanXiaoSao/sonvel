@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,42 @@ use std::sync::OnceLock;
 use directories::{BaseDirs, UserDirs};
 use serde::{Deserialize, Serialize};
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HotkeyAction {
+    PlayPause,
+    Next,
+    Prev,
+    SeekForward,
+    SeekBackward,
+    VolumeUp,
+    VolumeDown,
+}
+
+impl HotkeyAction {
+    pub const ALL: [Self; 7] = [
+        Self::PlayPause,
+        Self::Prev,
+        Self::Next,
+        Self::SeekBackward,
+        Self::SeekForward,
+        Self::VolumeDown,
+        Self::VolumeUp,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PlayPause => "播放/暂停",
+            Self::Prev => "上一首",
+            Self::Next => "下一首",
+            Self::SeekForward => "快进",
+            Self::SeekBackward => "快退",
+            Self::VolumeUp => "音量加",
+            Self::VolumeDown => "音量减",
+        }
+    }
+}
 
 const APP_NAME: &str = "sonvel";
 
@@ -32,10 +68,25 @@ pub struct Config {
     pub font_scale: f32,
     pub skin_preset: String,
     pub library_paths: Vec<PathBuf>,
+    pub app_hotkeys: HashMap<HotkeyAction, String>,
+    pub global_hotkeys: HashMap<HotkeyAction, String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
+        let app_hotkeys = HashMap::from([
+            (HotkeyAction::PlayPause, "Space".to_owned()),
+            (HotkeyAction::Prev, "Ctrl+Left".to_owned()),
+            (HotkeyAction::Next, "Ctrl+Right".to_owned()),
+            (HotkeyAction::SeekBackward, "Left".to_owned()),
+            (HotkeyAction::SeekForward, "Right".to_owned()),
+            (HotkeyAction::VolumeUp, "Ctrl+Up".to_owned()),
+            (HotkeyAction::VolumeDown, "Ctrl+Down".to_owned()),
+        ]);
+        let global_hotkeys = app_hotkeys
+            .iter()
+            .map(|(action, binding)| (*action, with_global_modifiers(binding)))
+            .collect();
         Self {
             version: CONFIG_VERSION,
             theme_name: "Ayu Dark".to_owned(),
@@ -44,8 +95,27 @@ impl Default for Config {
             font_scale: 1.0,
             skin_preset: "default".to_owned(),
             library_paths: Vec::new(),
+            app_hotkeys,
+            global_hotkeys,
         }
     }
+}
+
+fn with_global_modifiers(binding: &str) -> String {
+    let tokens = binding.split('+').map(str::trim).collect::<Vec<_>>();
+    let key = tokens.last().copied().unwrap_or_default();
+    let mut parts = vec!["Ctrl", "Alt"];
+    for modifier in tokens.iter().take(tokens.len().saturating_sub(1)) {
+        if !modifier.eq_ignore_ascii_case("ctrl")
+            && !modifier.eq_ignore_ascii_case("control")
+            && !modifier.eq_ignore_ascii_case("alt")
+            && !parts.iter().any(|part| part.eq_ignore_ascii_case(modifier))
+        {
+            parts.push(modifier);
+        }
+    }
+    parts.push(key);
+    parts.join("+")
 }
 
 impl Config {
@@ -71,7 +141,8 @@ impl Config {
         }
 
         if let Some(documents) = UserDirs::new().and_then(|dirs| {
-            dirs.document_dir().map(|directory| directory.join(APP_NAME))
+            dirs.document_dir()
+                .map(|directory| directory.join(APP_NAME))
         }) {
             candidates.push(documents);
         }
@@ -140,6 +211,7 @@ impl Config {
 
         match toml::from_str::<Self>(&text) {
             Ok(mut config) => {
+                let previous_version = config.version;
                 if config.version != CONFIG_VERSION {
                     tracing::warn!(
                         "config version {} does not match {}, using defaults for missing fields",
@@ -147,6 +219,22 @@ impl Config {
                         CONFIG_VERSION
                     );
                     config.version = CONFIG_VERSION;
+                }
+                let invalid_global_bindings = config.global_hotkeys.len();
+                config.global_hotkeys.retain(|_, binding| {
+                    binding
+                        .split('+')
+                        .filter(|part| !part.trim().is_empty())
+                        .count()
+                        >= 3
+                });
+                if config.global_hotkeys.len() != invalid_global_bindings {
+                    tracing::warn!(
+                        "discarded legacy global shortcuts that do not use at least three keys"
+                    );
+                }
+                if previous_version < CONFIG_VERSION && config.global_hotkeys.is_empty() {
+                    config.global_hotkeys = Self::default().global_hotkeys;
                 }
                 config
             }
@@ -166,7 +254,9 @@ impl Config {
         if !self.library_paths.is_empty() {
             return false;
         }
-        let Some(audio_dir) = UserDirs::new().and_then(|dirs| dirs.audio_dir().map(Path::to_path_buf)) else {
+        let Some(audio_dir) =
+            UserDirs::new().and_then(|dirs| dirs.audio_dir().map(Path::to_path_buf))
+        else {
             return false;
         };
         if !audio_dir.is_dir() {

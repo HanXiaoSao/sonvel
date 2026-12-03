@@ -7,15 +7,36 @@ rust-version = "1.89"
 [dependencies]
 crossbeam-channel = "=0.5.17"
 directories = "=6.0.0"
+global-hotkey = "=0.11.0"
 gpui-kit = "=0.11.0"
 lofty = "=0.25.5"
+rand = "=0.9.5"
+rodio = {
+    version = "=0.21.1",
+    default-features = false,
+    features = [
+        "playback",
+        "symphonia-aac",
+        "symphonia-flac",
+        "symphonia-isomp4",
+        "symphonia-mp3",
+        "symphonia-ogg",
+        "symphonia-pcm",
+        "symphonia-vorbis",
+        "symphonia-wav",
+    ],
+}
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 thiserror = "=2.0.21"
 toml = "=0.8.23"
+tray-icon = { version = "=0.24.2", default-features = false }
 tracing = "=0.1.44"
 tracing-subscriber = "=0.3.23"
 walkdir = "=2.5.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.11.0", features = ["test-support"] }

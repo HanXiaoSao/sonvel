@@ -1,5 +1,11 @@
-use gpui_kit::{App, IntoElement, ParentElement, Styled, div, px, uniform_list};
+use std::sync::Arc;
 
+use gpui_kit::{
+    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    px, uniform_list,
+};
+
+use crate::base::id::TrackId;
 use crate::domain::track::TrackSummary;
 use crate::ui::components::common::cover_placeholder;
 use crate::ui::context::ThemeTokens;
@@ -10,14 +16,17 @@ pub fn track_list(
     tokens: &ThemeTokens,
     tracks: &[TrackSummary],
     current_search_query: &str,
+    current_track_id: Option<TrackId>,
     is_loading: bool,
     on_load_more: impl Fn(&mut App) + 'static,
+    on_play_track: impl Fn(TrackId, &mut App) + 'static,
 ) -> impl IntoElement {
     let text_size = px(12.0 * tokens.font_scale);
     let row_height = px(tokens.row_height);
     let tokens = *tokens;
     let tracks = tracks.to_vec();
     let item_count = tracks.len();
+    let on_play_track: Arc<dyn Fn(TrackId, &mut App) + 'static> = Arc::new(on_play_track);
 
     let mut list = div()
         .flex_1()
@@ -74,7 +83,16 @@ pub fn track_list(
             }
 
             range
-                .map(|index| track_row(tokens, row_height, index, tracks[index].clone()))
+                .map(|index| {
+                    track_row(
+                        tokens,
+                        row_height,
+                        index,
+                        tracks[index].clone(),
+                        current_track_id == Some(tracks[index].id),
+                        Arc::clone(&on_play_track),
+                    )
+                })
                 .collect()
         })
         .flex_1();
@@ -89,17 +107,17 @@ fn track_row(
     height: gpui_kit::Pixels,
     index: usize,
     track: TrackSummary,
+    is_current: bool,
+    on_play_track: Arc<dyn Fn(TrackId, &mut App) + 'static>,
 ) -> impl IntoElement {
     let text_size = px(12.0 * tokens.font_scale);
     let muted_size = px(11.0 * tokens.font_scale);
     let duration_seconds = track.duration.as_secs();
-    let duration = format!(
-        "{}:{:02}",
-        duration_seconds / 60,
-        duration_seconds % 60
-    );
+    let track_id = track.id;
+    let duration = format!("{}:{:02}", duration_seconds / 60, duration_seconds % 60);
 
-    div()
+    let row = div()
+        .id(track_id.raw().to_string())
         .h(height)
         .flex()
         .items_center()
@@ -107,6 +125,11 @@ fn track_row(
         .px_2()
         .border_b(px(1.0))
         .border_color(tokens.border)
+        .bg(if is_current {
+            tokens.status_bar
+        } else {
+            tokens.list_background
+        })
         .child(
             div()
                 .w(px(28.0))
@@ -144,7 +167,8 @@ fn track_row(
                 .text_size(text_size)
                 .text_color(tokens.muted_foreground)
                 .child(duration),
-        )
+        );
+    row.on_click(move |_, _, app| on_play_track(track_id, app))
 }
 
 fn header_row(

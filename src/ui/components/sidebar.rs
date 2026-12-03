@@ -39,13 +39,11 @@ pub fn sidebar(
     }
 
     let on_select = Rc::clone(&on_select);
-    column
-        .child(div().flex_1())
-        .child(nav_button(
-            SidebarItem::Settings.label(),
-            selected == SidebarItem::Settings,
-            move |app| on_select(SidebarItem::Settings, app),
-        ))
+    column.child(div().flex_1()).child(nav_button(
+        SidebarItem::Settings.label(),
+        selected == SidebarItem::Settings,
+        move |app| on_select(SidebarItem::Settings, app),
+    ))
 }
 
 /// 导航项：选中态映射为主色按钮。

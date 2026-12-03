@@ -36,7 +36,8 @@ pub fn read_track(path: &Path, format: AudioFormat) -> Result<TrackMetadata, Tra
         })
         .unwrap_or_default();
 
-    let tagged = lofty::read_from_path(path).map_err(|error| TrackReadError::Tag(error.to_string()))?;
+    let tagged =
+        lofty::read_from_path(path).map_err(|error| TrackReadError::Tag(error.to_string()))?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
 
     let title = tag
@@ -54,11 +55,17 @@ pub fn read_track(path: &Path, format: AudioFormat) -> Result<TrackMetadata, Tra
         title,
         artist: text(tag.and_then(Accessor::artist)),
         album: text(tag.and_then(Accessor::album)),
-        album_artist: text(tag.and_then(|tag| tag.get_string(ItemKey::AlbumArtist).map(Into::into))),
+        album_artist: text(
+            tag.and_then(|tag| tag.get_string(ItemKey::AlbumArtist).map(Into::into)),
+        ),
         genre: text(tag.and_then(Accessor::genre)),
         year: tag.and_then(Accessor::date).map(|date| date.year),
-        track_no: tag.and_then(Accessor::track).and_then(|value| u16::try_from(value).ok()),
-        disc_no: tag.and_then(Accessor::disk).and_then(|value| u16::try_from(value).ok()),
+        track_no: tag
+            .and_then(Accessor::track)
+            .and_then(|value| u16::try_from(value).ok()),
+        disc_no: tag
+            .and_then(Accessor::disk)
+            .and_then(|value| u16::try_from(value).ok()),
         duration_ms,
         bitrate_kbps: properties.audio_bitrate(),
         sample_rate_hz: properties.sample_rate(),

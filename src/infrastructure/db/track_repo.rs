@@ -4,10 +4,10 @@
 //! 领域层永远不会看到 `SELECT`。连接用 `Mutex` 串行化，满足 `Send + Sync`，
 //! 保证仓储可以被后台线程安全共享。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use std::collections::HashSet;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -105,16 +105,8 @@ impl SqliteTrackRepository {
         }
     }
 
-    fn sync_fts(
-        &self,
-        tx: &Transaction<'_>,
-        track: &Track,
-        op: FtsOp,
-    ) -> rusqlite::Result<()> {
-        tx.execute(
-            "DELETE FROM tracks_fts WHERE rowid = ?1",
-            [track.id.raw()],
-        )?;
+    fn sync_fts(&self, tx: &Transaction<'_>, track: &Track, op: FtsOp) -> rusqlite::Result<()> {
+        tx.execute("DELETE FROM tracks_fts WHERE rowid = ?1", [track.id.raw()])?;
 
         if matches!(op, FtsOp::Upsert) {
             tx.execute(
@@ -248,7 +240,7 @@ impl TrackRepository for SqliteTrackRepository {
             }
             None => statement.query_map(params![limit, offset], map_summary_row),
         }
-            .map_err(map_sqlite_error)?;
+        .map_err(map_sqlite_error)?;
 
         let mut summaries = Vec::with_capacity(limit as usize);
         for row in rows {
@@ -272,7 +264,10 @@ impl TrackRepository for SqliteTrackRepository {
                 .map_err(map_sqlite_error)?;
             let rows = statement
                 .query_map([root_text.as_ref()], |row| {
-                    Ok((row.get::<_, i64>(0)?, PathBuf::from(row.get::<_, String>(1)?)))
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        PathBuf::from(row.get::<_, String>(1)?),
+                    ))
                 })
                 .map_err(map_sqlite_error)?;
             let mut paths = Vec::new();
@@ -379,9 +374,7 @@ fn map_track_row(row: &Row<'_>) -> rusqlite::Result<Track> {
         id: TrackId::from_raw(row.get(0)?),
         metadata,
         added_at: Timestamp::from_millis(row.get(17)?),
-        last_played_at: row
-            .get::<_, Option<i64>>(18)?
-            .map(Timestamp::from_millis),
+        last_played_at: row.get::<_, Option<i64>>(18)?.map(Timestamp::from_millis),
         play_count: as_u32(row.get(19)?),
         favorite: row.get(20)?,
         rating: as_u8(row.get(21)?),
@@ -525,13 +518,27 @@ mod tests {
     #[test]
     fn upsert_inserts_then_updates_without_duplicating() {
         let repo = repository();
-        let first = repo.upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")]).unwrap();
-        assert_eq!(first, UpsertOutcome { inserted: 1, updated: 0 });
+        let first = repo
+            .upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")])
+            .unwrap();
+        assert_eq!(
+            first,
+            UpsertOutcome {
+                inserted: 1,
+                updated: 0
+            }
+        );
 
         let mut changed = metadata("C:/music/a.mp3", "A2", "X");
         changed.title = "A2".to_owned();
         let second = repo.upsert_batch(&[changed]).unwrap();
-        assert_eq!(second, UpsertOutcome { inserted: 0, updated: 1 });
+        assert_eq!(
+            second,
+            UpsertOutcome {
+                inserted: 0,
+                updated: 1
+            }
+        );
         assert_eq!(repo.count(&TrackFilter::All).unwrap(), 1);
 
         let rows = repo.query(&TrackQuery::default()).unwrap();
@@ -568,7 +575,8 @@ mod tests {
     #[test]
     fn count_respects_filter() {
         let repo = repository();
-        repo.upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")]).unwrap();
+        repo.upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")])
+            .unwrap();
         assert_eq!(repo.count(&TrackFilter::Artist("X".to_owned())).unwrap(), 1);
         assert_eq!(repo.count(&TrackFilter::Artist("Y".to_owned())).unwrap(), 0);
     }
@@ -601,9 +609,7 @@ mod tests {
         ])
         .unwrap();
 
-        let results = repo
-            .query_tracks_page(0, 50, Some("Blue OR Red"))
-            .unwrap();
+        let results = repo.query_tracks_page(0, 50, Some("Blue OR Red")).unwrap();
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Blue OR Red");
@@ -646,20 +652,19 @@ mod tests {
             1
         );
         assert_eq!(repo.count(&TrackFilter::All).unwrap(), 1);
-        assert_eq!(
-            repo.query(&TrackQuery::default()).unwrap()[0].title,
-            "Keep"
-        );
+        assert_eq!(repo.query(&TrackQuery::default()).unwrap()[0].title, "Keep");
     }
 
     #[test]
     fn fts_index_replaces_old_terms_after_track_update() {
         let repo = repository();
         let path = "C:/music/renamed.mp3";
-        repo.upsert_batch(&[metadata(path, "Old Name", "Artist")]).unwrap();
+        repo.upsert_batch(&[metadata(path, "Old Name", "Artist")])
+            .unwrap();
         assert_eq!(fts_match_count(&repo, "Old"), 1);
 
-        repo.upsert_batch(&[metadata(path, "New Name", "Artist")]).unwrap();
+        repo.upsert_batch(&[metadata(path, "New Name", "Artist")])
+            .unwrap();
 
         assert_eq!(fts_match_count(&repo, "Old"), 0);
         assert_eq!(fts_match_count(&repo, "New"), 1);
@@ -668,7 +673,8 @@ mod tests {
     #[test]
     fn find_returns_round_tripped_track() {
         let repo = repository();
-        repo.upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")]).unwrap();
+        repo.upsert_batch(&[metadata("C:/music/a.mp3", "A", "X")])
+            .unwrap();
         let summary = repo.query(&TrackQuery::default()).unwrap().remove(0);
         let track = repo.find(summary.id).unwrap().unwrap();
         assert_eq!(track.metadata.title, "A");

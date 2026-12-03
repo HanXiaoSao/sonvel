@@ -86,15 +86,30 @@ fn scan_indexes_tracks_and_emits_events() {
     let service = LibraryService::new(Arc::clone(&repository), scanner, sender);
 
     let report = service
-        .scan(std::slice::from_ref(&PathBuf::from("C:/music")), &ScanControl::new())
+        .scan(
+            std::slice::from_ref(&PathBuf::from("C:/music")),
+            &ScanControl::new(),
+        )
         .unwrap();
     assert_eq!(report.indexed, 2);
     assert_eq!(service.total().unwrap(), 2);
 
     let events: Vec<AppEvent> = receiver.try_iter().collect();
-    assert!(events.iter().any(|event| matches!(event, AppEvent::ScanStarted { .. })));
-    assert!(events.iter().any(|event| matches!(event, AppEvent::ScanProgress { .. })));
-    assert!(events.iter().any(|event| matches!(event, AppEvent::ScanFinished { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AppEvent::ScanStarted { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AppEvent::ScanProgress { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, AppEvent::ScanFinished { .. }))
+    );
     assert!(matches!(
         events.last(),
         Some(AppEvent::LibraryChanged { total: 2 })
@@ -102,7 +117,10 @@ fn scan_indexes_tracks_and_emits_events() {
 
     // 同一批文件再扫一次：更新而非重复插入。
     service
-        .scan(std::slice::from_ref(&PathBuf::from("C:/music")), &ScanControl::new())
+        .scan(
+            std::slice::from_ref(&PathBuf::from("C:/music")),
+            &ScanControl::new(),
+        )
         .unwrap();
     assert_eq!(repository.count(&TrackFilter::All).unwrap(), 2);
 }

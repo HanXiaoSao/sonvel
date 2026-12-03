@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Instant;
 
 use crate::base::bus::{self, AppEvent, EventSender};
+use crate::base::id::TrackId;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::ports::{ScanControl, ScanReport, TrackRepository, TrackScanner};
 use crate::domain::track::{TrackFilter, TrackQuery, TrackSummary};
@@ -16,6 +17,8 @@ pub enum LibraryError {
     Repository(#[from] RepositoryError),
     #[error(transparent)]
     Scanner(#[from] ScannerError),
+    #[error("track not found: {0}")]
+    TrackNotFound(TrackId),
 }
 
 pub struct LibraryService {
@@ -54,6 +57,13 @@ impl LibraryService {
         self.repository
             .query_tracks_page(offset, limit, search_query)
             .map_err(Into::into)
+    }
+
+    pub fn get_track_path(&self, id: TrackId) -> Result<PathBuf, LibraryError> {
+        self.repository
+            .find(id)?
+            .map(|track| track.metadata.path)
+            .ok_or(LibraryError::TrackNotFound(id))
     }
 
     /// 同步扫描并入库。阻塞调用方，UI 请用 [`Self::spawn_scan`]。

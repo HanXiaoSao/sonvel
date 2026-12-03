@@ -1,7 +1,7 @@
 # 本地音乐播放器 — 项目开发文档
 
 > **文档约定**：本文是活文档；每次确认项目状态后，覆盖为最新完整版本，不保留旧版本文件。文末「变更记录」只保留一行摘要。  
-> **当前状态**：P0 / P1 与 P1.3 已完成：真实曲库虚拟列表、设置页目录选择与扫描、FTS5 搜索均已接通。下一步：创建公开 GitHub 仓库，目标版本 `0.0.1`，准备全量开源。  
+> **当前状态**：P0 / P1、P1.3、P2 播放闭环、P3 系统集成与 P4 双轨快捷键已完成；已处理按键长按重复，并支持全局默认组合及注册失败提示。  
 > **版本说明**：当前 `Cargo.toml` 仍为 `0.1.0`；版本号调整到 `0.0.1` 属于下一步发布准备，本次尚未修改。  
 > **文档位置**：`docs/DEVELOPMENT_GUIDE.md`（项目内，随项目一起版本管理）。
 
@@ -77,7 +77,7 @@ Infrastructure (SQLite + FTS5 / Scanner + lofty / rodio / 系统集成)
 - 领域层不得依赖 `gpui_kit`、`rusqlite`、`rodio` 等外部实现类型。
 - 应用层编排用例，不写 SQL、不接触 UI。
 - UI 通过 `LibraryService` 等应用接口请求能力；不直接访问数据库或文件系统。
-- 跨线程通信统一通过 `AppEvent`；UI 在主线程消费事件并通知相关 Entity。
+- 后台状态通知通过 `AppEvent` 回到 UI；UI 控制播放时只发送 `PlayerCommand`，不接触 Actor 内部资源。
 - `render()` 只读取状态并生成视图；不得执行 IO 或进行耗时查询。
 
 ### 4.2 当前目录职责
@@ -89,9 +89,9 @@ src/
   domain/          audio_format.rs  error.rs  ports.rs  track.rs (TrackSummary)
   application/     library.rs (分页查询、扫描编排、死链清理)
   infrastructure/  db/(connection, migrations, track_repo)
-                  scanner/(mod, tag_reader)
+                  scanner/(mod, tag_reader)  system/(tray, hotkey)
   ui/              app.rs  context.rs (ThemeTokens)  state.rs  actions.rs
-                  components/(search_box, progress_bar, settings_view, sidebar, track_list...)
+                  components/(hotkey_settings, search_box, progress_bar, settings_view...)
   main.rs          读配置、装配服务、开窗
 ```
 
@@ -109,12 +109,20 @@ src/
 ### 5.1 事件总线与并发
 
 - `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。
+- 播放命令通过专用 `PlayerCommand` 通道进入 `PlayerActor`；`Sink` 与输出流只由 Actor 线程持有。
+- Seek 在 Actor 内清空 Sink、重开当前文件并通过 `Source::skip_duration` 重建解码源；Actor 记录偏移用于进度快照。带请求 ID 的 Seek 完成事件用于确认进度条解锁，丢弃旧进度和过期确认。用户 Stop 与自然结束使用不同事件语义，避免手动停止触发自动连播。
+- 托盘菜单回调只向 `AppEvent` 发送命令，UI 事件泵在 UI 线程执行窗口及播放操作；托盘句柄由 GPUI App Global 持有，随应用生命周期释放。托盘依赖精确锁定为 `tray-icon = 0.24.2`，关闭默认 features。
+- 全局快捷键 manager 与 Windows 消息泵同属专用线程；该线程通过 `AppEvent::HotkeyPressed` 通知 UI。`HotkeyCommand` 更新应用内/全局映射并控制捕获暂停、窗口激活状态；窗口聚焦时，冲突的全局注册会暂时让位给应用内按键。
+- Config 分别持久化 `app_hotkeys` 与 `global_hotkeys` 两张 `HashMap<HotkeyAction, String>`。应用内默认绑定 Space、Ctrl+Left/Right、Left/Right、Ctrl+Up/Down；全局默认基于应用内绑定增加 Ctrl+Alt，且至少要求三键组合。配置版本升级时为旧空全局表补入默认绑定，并丢弃不足三键的旧绑定。
+- 应用内按键由 Root 的 GPUI `on_key_down` 处理，并忽略 `KeyDownEvent::is_held` 重复事件；搜索框获得焦点或快捷键正在捕获时不处理，避免影响文本输入。设置页分为两个可滚动区块，支持捕获、清除、分区还原默认、重复校验及显式保存。
+- 全局快捷键注册失败通过 `AppEvent::HotkeyRegistrationFailed` 返回 UI，以红色提示“注册失败（可能被占用）”；配置仍保持持久化，后台同时记录具体注册错误。
 - `Throttled` 用于发送侧节流高频事件；扫描进度目标为 10Hz。
 - 不引入 tokio；后台工作使用 GPUI 后台执行器或专用线程，避免阻塞 UI executor。
 
 ### 5.2 配置与数据目录
 
 - 配置读取失败时备份损坏文件为 `.bad`；配置写入采用临时文件与重命名。
+- 快捷键配置随 Config TOML 保存；global-hotkey 精确锁定为 `0.11.0`，Windows 消息泵所需 `windows-sys = 0.61.2` 限定在 `cfg(windows)` 并只开启必要 features。
 - 数据目录按 `%LOCALAPPDATA%\\sonvel` → Roaming → Documents → 当前目录 `.sonvel_data` 降级。
 - 创建目录失败时记录原因并尝试下一路径；全部失败时返回明确错误，不 panic、不要求管理员权限。
 - SQLite 打开现存数据库遇到只读或权限错误时，尝试清理 `-wal` / `-shm` 后最多重试一次。
@@ -133,6 +141,13 @@ src/
 ### 5.4 UI 性能与交互
 
 - `ProgressBarState` 是最小 Entity，只保存进度值和拖动状态；时间文本与进度条分离。
+- `PlayerBarState` 与曲库 `UiState` 分离；高频播放快照只重绘播放条/进度条，播放时间文本按整秒变化更新。
+- 进度条轨道使用主题 `border`，播放进度与滑块使用主题 `accent`，确保暗色主题下保持可见且不硬编码颜色。
+- 进度条用 GPUI Window 级 mouse move/up 监听持续处理拖动；Windows 后端在按下时捕获鼠标，即使鼠标移出进度条或应用窗口仍能收到移动与释放事件。寻轨进度只按鼠标 X 和进度条实际 bounds 映射。
+- 播放队列上下文使用当前 `loaded_tracks` 与搜索条件；分页期间的下一首请求暂存为 pending navigation，页面追加后恢复。列表循环、单曲循环和随机模式由 `UiState` 计算，随机模式使用精确锁定的 `rand`；随机上一首从有界播放历史栈回退。
+- 播放路径查找由后台执行器处理，播放请求使用代次校验丢弃过期结果；自然播放结束还会核对当前播放代次，用户切歌或主动 Stop 后不会误触发旧曲目的自动连播。
+- 进度条拖动只更新独立 `ProgressBarState`；松开鼠标时才发送一次 Seek 命令。播放/暂停、停止、上一首/下一首、模式切换和音量调整均只通过 `PlayerCommand` 控制 Actor。
+- 当前播放曲目在虚拟列表中高亮；高频进度快照不会更新曲库 `UiState`，避免触发整表重绘。
 - `SearchBoxState` 是独立 Entity，输入后防抖 150ms，再调用 `UiState::apply_search`。
 - `apply_search` 清空旧结果并重置分页；后续分页延续当前关键词。generation 校验避免旧页覆盖新查询或扫描结果。
 - 设置页从系统目录选择器接收音乐目录，将路径保存到 Config；扫描只对当前选定目录调用 `LibraryService`。
@@ -201,8 +216,8 @@ src/
 2. 依赖必须精确锁定版本，优先选择持续维护且稳定的项目。
 3. 评估体积与性能增量；显著变化须说明理由。
 4. 禁用 tokio；确需使用时必须隔离在独立 actor/线程并验证 UI 帧率。
-5. 每次新增依赖须在变更记录说明用途与理由。
-6. Windows API 优先使用 GPUI 平台抽象；如引入 `windows` crate，限定 `cfg(windows)` 并只开启必要 feature。P2 收尾使用 `cargo bloat` 记录增量，守住 50MB 目标。
+5. 每次新增依赖须在变更记录说明用途与理由。随机播放使用直接依赖 `rand = "=0.9.5"`；全局快捷键使用 `global-hotkey = "=0.11.0"`。
+6. Windows API 优先使用 GPUI 平台抽象；直接使用 Win32 消息泵时，Windows API 依赖限定 `cfg(windows)` 并只开启必要 feature。P2 收尾使用 `cargo bloat` 记录增量，守住 50MB 目标。
 7. 不以管理员权限、提权依赖或修改系统 ACL 绕过路径和权限问题。
 8. 创建公开仓库前核对直接与传递依赖许可证，并明确项目自身许可证。
 
@@ -213,9 +228,9 @@ src/
 - **P0 / P1（已完成）**：项目骨架、SQLite 迁移、扫描器、应用服务、事件总线、主题框架、UI 状态重构、数据库加固与性能隔离。
 - **P1.3（已完成）**：真实曲库查询、50 首按需加载、GPUI `uniform_list` 虚拟列表、设置页目录选择与扫描、FTS5 搜索与空状态反馈。
 - **下一步（待用户继续）**：新建公开 GitHub 仓库；准备全量开源内容；确认许可证；将应用发布版本设为 `0.0.1`。当前 manifest 仍为 `0.1.0`，尚未调整。
-- **P2**：rodio 播放引擎（`PlayerActor`）、播放条真实状态、系统托盘和媒体键。
-- **P3**：动态主题色、歌词解析底层（内嵌与 LRC）、统计服务。
-- **P4**：桌面歌词独立浮窗、UI 动画、皮肤可视化、性能验收。
+- **P2（播放控制已完成）**：rodio `PlayerActor` 负责播放、Seek 重建、音量与停止；UI 已接通列表播放/高亮、异步路径查询、播放/暂停、上下曲、三种播放模式、分页自动连播和进度拖动。
+- **P3（核心系统集成已完成）**：进度条窗口级拖拽捕获、系统托盘、全局媒体键/组合键监听和快捷键持久化。
+- **P4（进行中）**：已完成设置页二级导航、应用内/全局双轨快捷键、冲突优先级及输入焦点保护；后续包括桌面歌词独立浮窗、UI 动画、皮肤可视化与性能验收。
 
 ---
 
@@ -244,4 +259,4 @@ src/
 
 ## 13. 变更记录
 
-- 2026-12-02：覆盖更新至 P1.3 完成状态，记录真实曲库、目录选择、扫描、FTS5 搜索及下一步公开 GitHub 仓库与 `0.0.1` 发布准备。
+- P4 快捷键修正：忽略长按重复事件；全局区块支持滚动显示，默认按 Ctrl+Alt 前缀生成并提示系统注册失败。

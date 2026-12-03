@@ -6,13 +6,36 @@
 //! 通道用 `crossbeam-channel` 的无界队列；高频进度由生产端节流，
 //! UI 端按帧限制消费数量，避免单次更新占满 UI 线程。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::base::config::HotkeyAction;
 use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
+
+#[derive(Debug)]
+pub enum PlayerCommand {
+    Play(PathBuf),
+    Pause,
+    Resume,
+    Stop,
+    SetVolume(f32),
+    Seek(Duration),
+    SeekWithId { position: Duration, request_id: u64 },
+}
+
+#[derive(Debug)]
+pub enum HotkeyCommand {
+    ReplaceBindings {
+        app_bindings: HashMap<HotkeyAction, String>,
+        global_bindings: HashMap<HotkeyAction, String>,
+    },
+    SetCaptureMode(bool),
+    SetWindowFocused(bool),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlaybackStatus {
@@ -20,6 +43,15 @@ pub enum PlaybackStatus {
     Stopped,
     Playing,
     Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ToggleWindow,
+    TogglePlayback,
+    PreviousTrack,
+    NextTrack,
+    Quit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +92,26 @@ pub enum AppEvent {
     TrackChanged(TrackId),
     /// 播放进度或状态更新。
     PlaybackProgress(PlaybackSnapshot),
+    /// 播放状态发生变化。
+    PlaybackStatusChanged(PlaybackStatus),
+    /// 当前曲目自然播放结束（不包含用户主动停止）。
+    PlaybackEnded,
+    /// 系统托盘请求，由 UI 线程处理。
+    TrayCommand(TrayCommand),
+    /// 全局快捷键按下，由 UI 线程处理。
+    HotkeyPressed(HotkeyAction),
+    /// 全局快捷键无法注册；配置仍保留，由 UI 显示失败原因。
+    HotkeyRegistrationFailed {
+        action: HotkeyAction,
+        binding: String,
+        reason: String,
+    },
+    /// Actor 已处理一次带请求 ID 的 Seek。
+    PlaybackSeekCompleted {
+        request_id: u64,
+        position: Duration,
+        succeeded: bool,
+    },
     /// 单条曲目无法解析，仅用于诊断面板。
     TrackRejected {
         path: PathBuf,

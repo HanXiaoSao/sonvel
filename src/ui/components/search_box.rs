@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
-    Window, div, px,
+    App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, px,
 };
 
 use crate::ui::context::ThemeTokens;
@@ -29,14 +29,12 @@ impl SearchBoxState {
         tokens: ThemeTokens,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
-        let input_subscription = cx.subscribe(
-            &input,
-            |state: &mut Self, _, event: &InputEvent, cx| {
+        let input_subscription =
+            cx.subscribe(&input, |state: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     state.schedule_search(cx);
                 }
-            },
-        );
+            });
 
         Self {
             input,
@@ -66,6 +64,10 @@ impl SearchBoxState {
         self.debounce_task = None;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    pub(crate) fn is_focused(&self, window: &Window, app: &App) -> bool {
+        self.input.read(app).focus_handle(app).is_focused(window)
     }
 
     fn schedule_search(&mut self, cx: &mut Context<Self>) {

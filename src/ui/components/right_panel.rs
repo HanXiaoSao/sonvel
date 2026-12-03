@@ -15,12 +15,10 @@ pub fn right_panel(
     match panel_kind {
         PanelKind::Hidden => div().w(px(0.0)).h_full().into_any_element(),
         PanelKind::NowPlaying => {
-            panel_shell(cx, tokens, "正在播放", now_playing(cx, tokens), on_hide)
-                .into_any_element()
+            panel_shell(cx, tokens, "正在播放", now_playing(cx, tokens), on_hide).into_any_element()
         }
         PanelKind::Queue => {
-            panel_shell(cx, tokens, "播放队列", queue_panel(cx, tokens), on_hide)
-                .into_any_element()
+            panel_shell(cx, tokens, "播放队列", queue_panel(cx, tokens), on_hide).into_any_element()
         }
     }
 }

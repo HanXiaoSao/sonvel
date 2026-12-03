@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::Context;
 
@@ -9,15 +8,104 @@ use crate::base::id::TrackId;
 use crate::domain::ports::ScanControl;
 use crate::domain::track::TrackSummary;
 
-pub use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
-
 const TRACKS_PAGE_SIZE: usize = 50;
+const PLAY_HISTORY_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Hidden,
     NowPlaying,
     Queue,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PlayMode, UiState};
+    use crate::base::id::TrackId;
+    use crate::domain::track::TrackSummary;
+    use std::time::Duration;
+
+    fn track(id: i64) -> TrackSummary {
+        TrackSummary {
+            id: TrackId::from_raw(id),
+            title: format!("Track {id}"),
+            artist: "Artist".to_owned(),
+            duration: Duration::from_secs(60),
+        }
+    }
+
+    fn state_with_tracks() -> UiState {
+        let mut state = UiState::default();
+        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.current_track_id = Some(TrackId::from_raw(3));
+        state.current_offset = state.loaded_tracks.len();
+        state.total_tracks = state.loaded_tracks.len();
+        state.has_total_tracks = true;
+        state
+    }
+
+    #[test]
+    fn loop_modes_choose_the_expected_automatic_track() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::LoopAll;
+        assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(1)));
+
+        state.play_mode = PlayMode::LoopOne;
+        assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(3)));
+    }
+
+    #[test]
+    fn shuffle_previous_pops_play_history() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::Shuffle;
+        state.play_history = vec![TrackId::from_raw(1), TrackId::from_raw(2)];
+        assert_eq!(state.request_previous_track(), Some(TrackId::from_raw(2)));
+        assert_eq!(state.play_history, vec![TrackId::from_raw(1)]);
+    }
+
+    #[test]
+    fn shuffle_does_not_immediately_repeat_the_current_track() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::Shuffle;
+        assert_ne!(state.next_track_candidate(true), state.current_track_id);
+    }
+
+    #[test]
+    fn stale_playback_end_cannot_advance_a_new_selection() {
+        let mut state = state_with_tracks();
+        state.play_request_generation = 2;
+        state.active_playback_generation = Some(1);
+        assert!(!state.is_active_playback_request());
+
+        state.active_playback_generation = Some(2);
+        assert!(state.is_active_playback_request());
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayMode {
+    #[default]
+    LoopAll,
+    LoopOne,
+    Shuffle,
+}
+
+impl PlayMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::LoopAll => Self::LoopOne,
+            Self::LoopOne => Self::Shuffle,
+            Self::Shuffle => Self::LoopAll,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LoopAll => "列表循环",
+            Self::LoopOne => "单曲循环",
+            Self::Shuffle => "随机",
+        }
+    }
 }
 
 impl PanelKind {
@@ -68,7 +156,8 @@ pub struct UiState {
     pub search_query: String,
     pub(crate) current_search_query: String,
     pub(crate) current_track_id: Option<TrackId>,
-    pub(crate) playback_snapshot: PlaybackSnapshot,
+    pub(crate) play_mode: PlayMode,
+    pub(crate) play_history: Vec<TrackId>,
     pub(crate) loaded_tracks: Vec<TrackSummary>,
     pub(crate) total_tracks: usize,
     pub(crate) current_offset: usize,
@@ -78,6 +167,11 @@ pub struct UiState {
     library_service: Option<Arc<LibraryService>>,
     has_total_tracks: bool,
     library_generation: u64,
+    play_request_generation: u64,
+    active_playback_generation: Option<u64>,
+    pending_next_track: Option<bool>,
+    pending_seek_playback: Option<(u64, TrackId, u64)>,
+    user_stopped: bool,
 }
 
 impl std::fmt::Debug for UiState {
@@ -89,7 +183,8 @@ impl std::fmt::Debug for UiState {
             .field("search_query", &self.search_query)
             .field("current_search_query", &self.current_search_query)
             .field("current_track_id", &self.current_track_id)
-            .field("playback_snapshot", &self.playback_snapshot)
+            .field("play_mode", &self.play_mode)
+            .field("play_history", &self.play_history)
             .field("loaded_tracks", &self.loaded_tracks)
             .field("total_tracks", &self.total_tracks)
             .field("current_offset", &self.current_offset)
@@ -108,7 +203,8 @@ impl Default for UiState {
             search_query: String::new(),
             current_search_query: String::new(),
             current_track_id: None,
-            playback_snapshot: PlaybackSnapshot::default(),
+            play_mode: PlayMode::LoopAll,
+            play_history: Vec::new(),
             loaded_tracks: Vec::new(),
             total_tracks: 0,
             current_offset: 0,
@@ -118,12 +214,21 @@ impl Default for UiState {
             library_service: None,
             has_total_tracks: false,
             library_generation: 0,
+            play_request_generation: 0,
+            active_playback_generation: None,
+            pending_next_track: None,
+            pending_seek_playback: None,
+            user_stopped: false,
         }
     }
 }
 
 impl UiState {
-    pub(crate) fn set_library_path(&mut self, library_path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn set_library_path(
+        &mut self,
+        library_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         if self.library_path != library_path {
             self.library_path = library_path;
             cx.notify();
@@ -143,6 +248,8 @@ impl UiState {
 
         self.search_query.clone_from(&query);
         self.current_search_query = query;
+        self.pending_next_track = None;
+        self.play_history.clear();
         self.loaded_tracks.clear();
         self.total_tracks = 0;
         self.current_offset = 0;
@@ -225,6 +332,7 @@ impl UiState {
                             return;
                         }
                         state.is_loading_more = false;
+                        state.pending_next_track = None;
                         cx.notify();
                     }) {
                         tracing::debug!(
@@ -254,6 +362,8 @@ impl UiState {
         };
 
         self.library_generation = self.library_generation.wrapping_add(1);
+        self.pending_next_track = None;
+        self.play_history.clear();
         self.is_loading_more = false;
         self.is_scanning = true;
         cx.notify();
@@ -278,6 +388,7 @@ impl UiState {
 
                 state.library_generation = state.library_generation.wrapping_add(1);
                 state.is_scanning = false;
+                state.pending_next_track = None;
                 state.loaded_tracks.clear();
                 state.total_tracks = 0;
                 state.current_offset = 0;
@@ -303,18 +414,197 @@ impl UiState {
         self.sidebar_selection = item;
     }
 
-    pub fn on_track_changed(&mut self, id: TrackId) {
+    pub fn on_track_changed(
+        &mut self,
+        id: TrackId,
+        record_history: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.pending_next_track = None;
+        self.pending_seek_playback = None;
+        self.play_request_generation = self.play_request_generation.wrapping_add(1);
+        if record_history && self.current_track_id.is_some_and(|current| current != id) {
+            if let Some(current) = self.current_track_id {
+                self.play_history.push(current);
+                if self.play_history.len() > PLAY_HISTORY_LIMIT {
+                    self.play_history.remove(0);
+                }
+            }
+        }
         self.current_track_id = Some(id);
-        self.playback_snapshot.position = Duration::ZERO;
+        cx.notify();
+        self.play_request_generation
     }
 
-    pub fn on_playback_snapshot(&mut self, snapshot: PlaybackSnapshot) {
-        self.playback_snapshot = snapshot;
+    pub(crate) fn cycle_play_mode(&mut self, cx: &mut Context<Self>) {
+        self.play_mode = self.play_mode.next();
+        cx.notify();
     }
 
-    pub fn on_stopped(&mut self) {
-        self.current_track_id = None;
-        self.playback_snapshot.status = PlaybackStatus::Stopped;
-        self.playback_snapshot.position = Duration::ZERO;
+    pub(crate) fn play_mode(&self) -> PlayMode {
+        self.play_mode
+    }
+
+    pub(crate) fn request_next_track(
+        &mut self,
+        automatic: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<TrackId> {
+        if let Some(id) = self.next_track_candidate(automatic) {
+            self.pending_next_track = None;
+            return Some(id);
+        }
+
+        if self.has_more_tracks() && !self.is_scanning {
+            self.pending_next_track = Some(automatic);
+            self.load_next_page(cx);
+        }
+        None
+    }
+
+    pub(crate) fn request_previous_track(&mut self) -> Option<TrackId> {
+        if self.loaded_tracks.is_empty() {
+            return None;
+        }
+
+        if self.play_mode == PlayMode::Shuffle {
+            while let Some(id) = self.play_history.pop() {
+                if self.loaded_tracks.iter().any(|track| track.id == id) {
+                    return Some(id);
+                }
+            }
+            return None;
+        }
+
+        let current_index = self
+            .current_track_id
+            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+        match current_index {
+            Some(index) if index > 0 => Some(self.loaded_tracks[index - 1].id),
+            Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
+                self.loaded_tracks.last().map(|track| track.id)
+            }
+            None => self.loaded_tracks.first().map(|track| track.id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resolve_pending_next_track(&mut self, cx: &mut Context<Self>) -> Option<TrackId> {
+        let automatic = self.pending_next_track?;
+        if self.is_loading_more || self.is_scanning {
+            return None;
+        }
+
+        if let Some(id) = self.next_track_candidate(automatic) {
+            self.pending_next_track = None;
+            return Some(id);
+        }
+
+        if self.has_more_tracks() {
+            self.load_next_page(cx);
+        } else {
+            self.pending_next_track = None;
+        }
+        None
+    }
+
+    fn next_track_candidate(&self, automatic: bool) -> Option<TrackId> {
+        if self.loaded_tracks.is_empty() {
+            return None;
+        }
+
+        if automatic && self.play_mode == PlayMode::LoopOne {
+            return self.current_track_id;
+        }
+        if self.play_mode == PlayMode::Shuffle {
+            return self.random_track_except(self.current_track_id);
+        }
+
+        let current_index = self
+            .current_track_id
+            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+        match current_index {
+            Some(index) if index + 1 < self.loaded_tracks.len() => {
+                Some(self.loaded_tracks[index + 1].id)
+            }
+            Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
+                self.loaded_tracks.first().map(|track| track.id)
+            }
+            Some(_) => None,
+            None => self.loaded_tracks.first().map(|track| track.id),
+        }
+    }
+
+    fn random_track_except(&self, excluded: Option<TrackId>) -> Option<TrackId> {
+        let candidates: Vec<_> = self
+            .loaded_tracks
+            .iter()
+            .filter(|track| Some(track.id) != excluded)
+            .map(|track| track.id)
+            .collect();
+        if candidates.is_empty() {
+            if excluded.is_some() && self.has_more_tracks() {
+                None
+            } else {
+                self.loaded_tracks.first().map(|track| track.id)
+            }
+        } else {
+            Some(candidates[rand::random_range(0..candidates.len())])
+        }
+    }
+
+    fn has_more_tracks(&self) -> bool {
+        !self.has_total_tracks || self.current_offset < self.total_tracks
+    }
+
+    pub(crate) fn is_current_play_request(&self, id: TrackId, generation: u64) -> bool {
+        self.current_track_id == Some(id) && self.play_request_generation == generation
+    }
+
+    pub(crate) fn mark_playback_started(&mut self, id: TrackId, generation: u64) {
+        if self.is_current_play_request(id, generation) {
+            self.active_playback_generation = Some(generation);
+            self.pending_seek_playback = None;
+            self.user_stopped = false;
+        }
+    }
+
+    pub(crate) fn is_active_playback_request(&self) -> bool {
+        self.active_playback_generation == Some(self.play_request_generation)
+            && self.current_track_id.is_some()
+    }
+
+    pub(crate) fn clear_active_playback(&mut self) {
+        self.active_playback_generation = None;
+    }
+
+    pub(crate) fn cancel_playback_requests(&mut self) {
+        self.active_playback_generation = None;
+        self.pending_next_track = None;
+        self.pending_seek_playback = None;
+        self.user_stopped = true;
+    }
+
+    pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
+        self.pending_next_track = None;
+        self.active_playback_generation = None;
+        self.pending_seek_playback = if self.user_stopped {
+            None
+        } else {
+            self.current_track_id
+                .map(|id| (request_id, id, self.play_request_generation))
+        };
+    }
+
+    pub(crate) fn complete_manual_seek(&mut self, request_id: u64, succeeded: bool) {
+        let Some((pending_id, track_id, generation)) = self.pending_seek_playback else {
+            return;
+        };
+        if pending_id == request_id {
+            self.pending_seek_playback = None;
+            if succeeded {
+                self.mark_playback_started(track_id, generation);
+            }
+        }
     }
 }
