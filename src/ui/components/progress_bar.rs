@@ -210,7 +210,7 @@ impl ProgressBarState {
                     .left_0()
                     .w(relative(value))
                     .h(px(track_height))
-                    .bg(tokens.accent),
+                    .bg(tokens.foreground.opacity(0.75)),
             );
 
         if expanded {

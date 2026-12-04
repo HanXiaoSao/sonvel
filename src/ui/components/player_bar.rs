@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
@@ -32,6 +33,8 @@ pub(crate) struct PlayerBarState {
     /// 音量滑块是否正在拖动；拖动期间用本地预览值，避免等 Actor 回包导致手感发飘。
     is_volume_dragging: bool,
     volume_preview: Option<f32>,
+    /// 鼠标是否停在音量滑块上；与进度条一致，用于浮出百分比提示。
+    is_volume_hovered: bool,
 }
 
 impl PlayerBarState {
@@ -42,6 +45,7 @@ impl PlayerBarState {
             progress,
             is_volume_dragging: false,
             volume_preview: None,
+            is_volume_hovered: false,
         }
     }
 
@@ -115,6 +119,17 @@ impl PlayerBarState {
 
     pub(crate) fn is_volume_dragging(&self) -> bool {
         self.is_volume_dragging
+    }
+
+    pub(crate) fn is_volume_hovered(&self) -> bool {
+        self.is_volume_hovered
+    }
+
+    pub(crate) fn set_volume_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.is_volume_hovered != hovered {
+            self.is_volume_hovered = hovered;
+            cx.notify();
+        }
     }
 
     pub(crate) fn begin_volume_drag(&mut self, value: f32, cx: &mut Context<Self>) {
@@ -232,13 +247,14 @@ impl PlayerBarView {
 impl Render for PlayerBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
-        let (current_track, snapshot, volume, volume_dragging) = {
+        let (current_track, snapshot, volume, volume_dragging, volume_hovered) = {
             let bar = state.read(cx);
             (
                 bar.current_track.clone(),
                 bar.snapshot(),
                 bar.effective_volume(),
                 bar.is_volume_dragging(),
+                bar.is_volume_hovered(),
             )
         };
         let progress = self.progress.clone();
@@ -255,6 +271,7 @@ impl Render for PlayerBarView {
             snapshot,
             volume,
             volume_dragging,
+            volume_hovered,
             play_mode,
             &self.tokens,
             progress,
@@ -276,6 +293,7 @@ pub(crate) fn player_bar(
     snapshot: PlaybackSnapshot,
     volume: f32,
     volume_dragging: bool,
+    volume_hovered: bool,
     play_mode: PlayMode,
     tokens: &ThemeTokens,
     progress: Entity<ProgressBarView>,
@@ -303,7 +321,9 @@ pub(crate) fn player_bar(
         PlayMode::LoopOne => (icons::REPEAT_ONE, PlayMode::LoopOne.label()),
         PlayMode::Shuffle => (icons::SHUFFLE, PlayMode::Shuffle.label()),
     };
-    let volume_icon = if volume < 0.5 {
+    let volume_icon = if volume <= 0.01 {
+        icons::VOLUME_X
+    } else if volume < 0.5 {
         icons::VOLUME_LOW
     } else {
         icons::VOLUME_HIGH
@@ -316,19 +336,19 @@ pub(crate) fn player_bar(
         .flex()
         .items_center()
         .gap_3()
-        .px_2()
-        .py_1()
+        .px_3()
+        .py_2()
         .rounded(px(8.0))
         .flex_none()
         .cursor_pointer()
         .hover(move |style| style.bg(tokens_value.hover))
         .on_click(move |_, _, app| on_toggle_immersive(app))
-        .child(cover_placeholder(tokens, 40.0))
+        .child(cover_placeholder(tokens, 44.0))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .max_w(px(200.0))
+                .max_w(px(240.0))
                 .child(
                     div()
                         .text_size(text_size)
@@ -360,6 +380,7 @@ pub(crate) fn player_bar(
             tokens,
             volume,
             volume_dragging,
+            volume_hovered,
             state,
             on_set_volume,
         ));
@@ -435,6 +456,7 @@ fn volume_slider(
     tokens: &ThemeTokens,
     value: f32,
     dragging: bool,
+    hovered: bool,
     state: Entity<PlayerBarState>,
     on_set_volume: VolumeAction,
 ) -> impl IntoElement {
@@ -448,6 +470,7 @@ fn volume_slider(
 
     let move_state = state.clone();
     let up_state = state.clone();
+    let hover_state = state.clone();
     let down_state = state;
     let move_on_set = Arc::clone(&on_set_volume);
     let down_on_set = Arc::clone(&on_set_volume);
@@ -470,7 +493,9 @@ fn volume_slider(
                 .top(px(7.0))
                 .h(px(2.0))
                 .rounded_full()
-                .bg(tokens.muted_foreground.opacity(0.25)),
+                .bg(tokens
+                    .foreground
+                    .opacity(if hovered || dragging { 0.28 } else { 0.18 })),
         )
         .child(
             div()
@@ -480,7 +505,7 @@ fn volume_slider(
                 .w(relative(value))
                 .h(px(2.0))
                 .rounded_full()
-                .bg(tokens.accent),
+                .bg(tokens.foreground.opacity(0.75)),
         )
         .child(
             div()
@@ -492,6 +517,25 @@ fn volume_slider(
                 .rounded_full()
                 .bg(tokens.foreground),
         )
+        .when(hovered || dragging, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(-26.0))
+                    .left(px(48.0))
+                    .ml(px(-40.0))
+                    .w(px(80.0))
+                    .flex()
+                    .justify_center()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .bg(tokens.foreground)
+                    .text_color(tokens.background)
+                    .text_size(px(11.0))
+                    .child(format!("音量 {}%", (value * 100.0).round() as i32)),
+            )
+        })
         .child(
             canvas(
                 move |bounds, _, _| {
@@ -528,6 +572,10 @@ fn volume_slider(
             .left_0()
             .size_full(),
         )
+        .on_hover(move |is_hovered, _, app| {
+            let hovered = *is_hovered;
+            hover_state.update(app, |bar, cx| bar.set_volume_hovered(hovered, cx));
+        })
         .on_mouse_down(MouseButton::Left, move |event, _, app| {
             let (left, width) = down_bounds.get();
             let value = slider_fraction(event.position.x.as_f32(), left, width);
