@@ -121,8 +121,10 @@ fn main() {
                 ..Default::default()
             };
 
-            let window = gpui_kit::open_window(options, cx, move |_, cx| {
+            let window = gpui_kit::open_window(options, cx, move |window, cx| {
                 let context = context;
+                let tokens = context.tokens(cx);
+                sonvel::ui::window_style::sync(window, tokens.is_dark, tokens.background);
                 let root = cx.new(|cx| Root::new(context, cx));
                 root.update(cx, |root, cx| root.start_event_pump(cx));
                 root

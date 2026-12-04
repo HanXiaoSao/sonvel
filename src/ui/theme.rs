@@ -199,4 +199,5 @@ pub fn init_kit_theme(cx: &mut App, choice: ThemeChoice) {
 /// `ThemeTokens` 所依赖的全局颜色；Root 下一帧即可读到新 Tokens。
 pub fn apply_theme(cx: &mut App, choice: ThemeChoice) {
     Theme::change(choice.mode(), None, cx);
+    crate::ui::window_style::sync_all(cx);
 }
