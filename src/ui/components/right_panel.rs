@@ -52,7 +52,8 @@ fn panel_shell(
         .border_color(tokens.border)
         .child(
             div()
-                .h(px(40.0))
+                // 与曲目列表表头同高，横向分隔线才能连成一条。
+                .h(px(tokens.row_height))
                 .flex()
                 .items_center()
                 .px_2()

@@ -402,38 +402,55 @@ pub(crate) fn player_bar(
         .flex()
         .items_center()
         .justify_center()
+        // 左右两组固定等宽（34 + 8 + 34），保证中间的播放键正好落在窗口中心线上。
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
-                        .hit_size(34.0)
-                        .icon_size(19.0),
-                    move |_, app| on_cycle_mode(app),
-                ))
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
-                        .hit_size(34.0)
-                        .icon_size(19.0),
-                    move |_, app| on_previous(app),
-                ))
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
+                                .hit_size(34.0)
+                                .icon_size(19.0),
+                            move |_, app| on_cycle_mode(app),
+                        ))
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
+                                .hit_size(34.0)
+                                .icon_size(19.0),
+                            move |_, app| on_previous(app),
+                        )),
+                )
                 .child(play_button(
                     tokens_value,
                     is_playing,
                     play_label,
                     move |app| on_toggle_play(app),
                 ))
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
-                        .hit_size(34.0)
-                        .icon_size(19.0),
-                    move |_, app| on_next(app),
-                )),
+                .child(
+                    div()
+                        .w(px(76.0))
+                        .flex()
+                        .items_center()
+                        .justify_start()
+                        .gap_2()
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
+                                .hit_size(34.0)
+                                .icon_size(19.0),
+                            move |_, app| on_next(app),
+                        )),
+                ),
         );
 
     div()
@@ -596,9 +613,9 @@ fn volume_slider(
             if delta == 0.0 {
                 return;
             }
-            // 向上滚（delta > 0）加音量，向下滚减音量。
+            // 实测向上滚 delta 为负，这里取反：上滚加音量、下滚减音量。
             let base = wheel_state.read(app).effective_volume();
-            let next = (base + delta.signum() * 0.05).clamp(0.0, 1.0);
+            let next = (base - delta.signum() * 0.05).clamp(0.0, 1.0);
             wheel_state.update(app, |bar, cx| bar.begin_volume_drag(next, cx));
             wheel_set(next, app);
             wheel_state.update(app, |bar, cx| bar.end_volume_drag(cx));
