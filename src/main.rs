@@ -104,12 +104,20 @@ fn main() {
                 ui_state,
             );
 
+            // 自绘标题栏：隐藏系统标题栏，拖动与窗口按钮命中区由
+            // ui::components::title_bar 提供。
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
                     None,
                     size(px(1280.0), px(720.0)),
                     cx,
                 )),
+                titlebar: Some(TitlebarOptions {
+                    title: None,
+                    appears_transparent: true,
+                    traffic_light_position: None,
+                }),
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
 
