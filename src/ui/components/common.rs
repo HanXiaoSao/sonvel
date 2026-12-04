@@ -51,7 +51,7 @@ pub fn text_button(
 /// 后加参数（如禁用态、快捷键）也不会波及已有调用。
 pub struct IconButtonSpec<'a> {
     id: &'static str,
-    icon: IconName,
+    icon: IconSource,
     label: &'a str,
     shortcut: Option<&'static str>,
     enabled: bool,
@@ -64,7 +64,23 @@ impl<'a> IconButtonSpec<'a> {
     pub fn new(id: &'static str, icon: IconName, label: &'a str) -> Self {
         Self {
             id,
-            icon,
+            icon: IconSource::Named(icon),
+            label,
+            shortcut: None,
+            enabled: true,
+            hit_size: 28.0,
+            icon_size: 15.0,
+        }
+    }
+
+    /// 用内联 SVG 数据代替资源库图标。
+    ///
+    /// 默认只打包了 106 个常用图标；窗口「还原」等少数缺口用内联数据补齐，
+    /// 避免为了几个图标把 1800 多个资源全部塞进二进制。
+    pub fn new_data(id: &'static str, data: &'static [u8], label: &'a str) -> Self {
+        Self {
+            id,
+            icon: IconSource::Data(data),
             label,
             shortcut: None,
             enabled: true,
@@ -96,6 +112,12 @@ impl<'a> IconButtonSpec<'a> {
         self.icon_size = icon_size;
         self
     }
+}
+
+/// 图标来源：资源库里的命名图标，或一段内联 SVG。
+enum IconSource {
+    Named(IconName),
+    Data(&'static [u8]),
 }
 
 /// 通用图标按钮：矢量图标 + 悬停反馈 + 悬浮提示。
@@ -146,7 +168,10 @@ pub fn icon_button(
             }
             tooltip.build(window, cx)
         })
-        .child(Icon::new(spec.icon).with_size(px(spec.icon_size)))
+        .child(match spec.icon {
+            IconSource::Named(icon) => Icon::new(icon).with_size(px(spec.icon_size)),
+            IconSource::Data(data) => Icon::default().data(data).with_size(px(spec.icon_size)),
+        })
 }
 
 /// 顶部栏 / 面板头的统一按钮。样式收敛在这里，换皮肤只改一处。

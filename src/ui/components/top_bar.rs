@@ -8,23 +8,18 @@ use crate::ui::components::common::{IconButtonSpec, icon_button};
 use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::context::ThemeTokens;
 
-#[allow(clippy::too_many_arguments)]
+/// 应用顶栏（第二行）。
+///
+/// 折叠左栏已上移到窗口标题栏，这里只保留返回、品牌、搜索与折叠右栏。
 pub(crate) fn top_bar(
     tokens: &ThemeTokens,
-    show_left_sidebar: bool,
     show_right_panel: bool,
     can_back: bool,
     on_back: impl Fn(&mut Window, &mut App) + 'static,
-    on_toggle_left_sidebar: impl Fn(&mut App) + 'static,
     on_toggle_right_panel: impl Fn(&mut App) + 'static,
     search_box: Entity<SearchBoxState>,
 ) -> impl IntoElement {
     let text_size = px(13.0 * tokens.font_scale);
-    let (left_icon, left_label) = if show_left_sidebar {
-        (IconName::PanelLeftClose, "收起侧边栏")
-    } else {
-        (IconName::PanelLeftOpen, "展开侧边栏")
-    };
     let (right_icon, right_label) = if show_right_panel {
         (IconName::PanelRightClose, "收起右侧面板")
     } else {
@@ -48,11 +43,6 @@ pub(crate) fn top_bar(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new("toggle-left-sidebar", left_icon, left_label),
-                    move |_, app| on_toggle_left_sidebar(app),
-                ))
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-back", IconName::ArrowLeft, "返回上一视图")

@@ -24,6 +24,7 @@ use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::components::settings_view::settings_view;
 use crate::ui::components::sidebar::sidebar;
 use crate::ui::components::thumbnail::ThumbnailStore;
+use crate::ui::components::title_bar::title_bar;
 use crate::ui::components::top_bar::top_bar;
 use crate::ui::components::track_list::track_list;
 use crate::ui::context::UiContext;
@@ -999,13 +1000,17 @@ impl Render for Root {
                 app.stop_propagation();
                 root.handle_hotkey_action(action, app);
             }))
-            .child(top_bar(
+            .child(title_bar(
                 &tokens,
                 show_left_sidebar,
+                window.is_maximized(),
+                on_toggle_left_sidebar,
+            ))
+            .child(top_bar(
+                &tokens,
                 show_right_panel,
                 can_back,
                 on_back,
-                on_toggle_left_sidebar,
                 on_toggle_right_panel,
                 search_box,
             ))
@@ -1047,7 +1052,7 @@ impl Render for Root {
             root = root.child(
                 div()
                     .absolute()
-                    .top(px(64.0))
+                    .top(px(96.0))
                     .left(px(0.0))
                     .right(px(0.0))
                     .flex()
