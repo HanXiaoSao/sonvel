@@ -193,7 +193,8 @@ impl ProgressBarState {
         let mut bar = div()
             .relative()
             .w_full()
-            .h(px(10.0))
+            // 视觉仍是贴顶细线，但命中带向下加高，方便点中。
+            .h(px(14.0))
             .child(
                 div()
                     .absolute()
@@ -319,6 +320,7 @@ impl Render for ProgressBarView {
         element
             .child(global_mouse_events)
             .id("player-progress")
+            .cursor_pointer()
             .on_mouse_move(move |event, _, app| {
                 let (bar_left, bar_width) = move_bounds.get();
                 let fraction = position_fraction(event.position.x.as_f32(), bar_left, bar_width);

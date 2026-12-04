@@ -476,12 +476,16 @@ fn volume_slider(
     let down_on_set = Arc::clone(&on_set_volume);
 
     let thumb_size = if dragging { 12.0 } else { 10.0 };
+    // 与进度条同一套「悬浮变粗再拖动」，但厚度低一档。
+    let track_height = if hovered || dragging { 3.0 } else { 2.0 };
+    const SLIDER_HEIGHT: f32 = 20.0;
+    let center = SLIDER_HEIGHT / 2.0;
 
     div()
         .id("volume-slider")
         .relative()
         .w(px(96.0))
-        .h(px(16.0))
+        .h(px(SLIDER_HEIGHT))
         .flex()
         .items_center()
         .cursor_pointer()
@@ -501,16 +505,16 @@ fn volume_slider(
             div()
                 .absolute()
                 .left_0()
-                .top(px(7.0))
+                .top(px(center - track_height / 2.0))
                 .w(relative(value))
-                .h(px(2.0))
+                .h(px(track_height))
                 .rounded_full()
                 .bg(tokens.foreground.opacity(0.75)),
         )
         .child(
             div()
                 .absolute()
-                .top(px(8.0 - thumb_size / 2.0))
+                .top(px(center - thumb_size / 2.0))
                 .left(relative(value))
                 .ml(px(-thumb_size / 2.0))
                 .size(px(thumb_size))
