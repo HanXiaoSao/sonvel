@@ -281,8 +281,13 @@ tests/             扫描 / 迁移一致性集成测试
   - 第一行 `components/title_bar.rs`（34px）：左端折叠左栏按钮、中间拖拽区、右端最小化 / 最大化-还原 / 关闭；
   - 第二行 `components/top_bar.rs`（52px）：返回、品牌、窗口级居中搜索框、折叠右栏。
   - 拆成两行是刻意的：搜索框的窗口级居中与右栏按钮位置都依赖 `top_bar` 的三段式等宽布局，合并成一行需要重做这些定位。
-- 交互全部交给系统：给元素标注 `WindowControlArea::{Drag, Min, Max, Close}`，GPUI 在 Windows 上翻译成 `WM_NCHITTEST`（`HTCAPTION` / `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`），因此拖动、双击最大化、Aero Snap 与三个窗口按钮的点击都**不需要写 Win32**；边缘缩放由 `is_resizable` 保留的 `WS_THICKFRAME` 提供。
+- 拖动、双击最大化、Aero Snap 与三个窗口按钮的点击交给系统：给元素标注 `WindowControlArea::{Drag, Min, Max, Close}`，GPUI 在 Windows 上翻译成 `WM_NCHITTEST` 的命中结果（`HTCAPTION` / `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`）。
+- **客户区铺满窗口（`ui/window_style.rs`）**：用 `SetWindowLongPtrW(GWLP_WNDPROC)` 接管窗口过程，`WM_NCCALCSIZE` 把客户区扩到整个窗口矩形（最大化时按 `GetSystemMetricsForDpi(SM_CXSIZEFRAME + SM_CXPADDEDBORDER)` 缩回，否则内容被撑出屏幕）。
+  - 目的：GPUI 默认只把客户区往上扩到顶部，左右下各留约 1px 非客户区；那圈像素没有 UI 绘制，浅色主题下露出清屏黑边且**只有三条边**。`DWMWA_BORDER_COLOR` 与窗口类背景刷都改不动它。
+  - 代价：边缘缩放必须自己算——`WM_NCHITTEST` 返回四边/四角 `HT*`，带宽 5 DIP 按 DPI 换算。其余消息一律用 `CallWindowProcW` 转发给 GPUI，**不得改变输入行为**。
+  - 约束：`INSTALLED` 是全局一次性标志，当前假设单窗口；将来多窗口需改成按 HWND 记录。
 - 拖拽区只覆盖按钮之间的空白，按钮不得包进 `Drag` 命中区，否则点按钮会变成拖窗口。
+- **窗口阴影**：客户区铺满后没有系统阴影可借，窗口会显得「贴在桌面上」。`common::window_edge_shadow` 在客户区最外圈叠 6 层透明度递减的 1px 线模拟厚度，颜色取 `ThemeTokens::shadow`（由 `background` 压暗得到，随主题变化）。覆盖层不带 `id`、不挂事件，不参与命中测试，不会挡住按钮。这是内侧暗边而非真实外投影；真投影需要窗口透明 + 内容内缩，暂不采用。
 - 图标来自 `gpui-kit-assets`（Lucide）：默认打包 106 个，必须在 `main` 中注册 `with_assets(Assets::new(""))`，否则**所有图标都加载不出来**。`icons/x.svg`（关闭）与「还原」不在默认清单内，用 `Icon::default().data(...)` 内联同一套 Lucide 路径，避免为几个图标把 1800 多个资源塞进二进制。
 - 图标颜色继承容器 `text_color`，所以只需 `ThemeTokens`；**所有图标入口统一走 `common::icon_button` + `IconButtonSpec`**（自带悬停反馈与含快捷键徽章的悬浮提示），禁止在别处重复拼装「图标 + tooltip」。
 - 还原图标依赖 `window.is_maximized()`；沉浸式全屏是 `absolute + size_full + occlude` 覆盖层，会盖住标题栏，切换全屏不需要额外隐藏标题栏。
@@ -488,6 +493,7 @@ tests/             扫描 / 迁移一致性集成测试
 > 自 2026-12-04 起项目纳入 Git，历史变更以 `git log` 为准，本节只记一行摘要。
 
 - **2026-12-04**：合并两份互相冲突的规范为唯一文档（删除 `docs/Agent 接手开发规范.md`），新增第 0 节状态看板与第 15 节遗留问题；代码纳入 Git 并打 `baseline-v0.0.1` 标签。
+- **2026-12-04**：窗口客户区铺满（接管 `WM_NCCALCSIZE` / `WM_NCHITTEST`），消除三缺一的 1px 描边；新增四周内侧柔和暗边。
 - **2026-12-04**：窗口改为自绘标题栏（两行结构），折叠左栏上移到窗口行；接入 Lucide 图标资源与通用图标按钮；删除右面板重复的「收起」并隐藏占位视图切换。
 - **2026-12-04**：取消 50MB 内存硬目标，改为「体验优先、尽量低」并以实测基线判断回归；全局快捷键默认收敛为三个，修复默认值与旧推导冲突（G6）。
 

@@ -10,7 +10,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, SharedString,
+    App, Hsla, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
@@ -284,4 +284,73 @@ fn index_label(index: usize) -> String {
     }
     label.push_str(&index.to_string());
     label
+}
+
+/// 窗口四周的内侧柔和暗边。
+///
+/// 客户区铺满窗口后没有系统阴影可借，窗口看起来像「贴」在桌面上。
+/// 这里在最外圈叠几层透明度递减的 1px 线，用极低的代价换回一点厚度感；
+/// 不引入窗口透明，避免合成开销与阴影区点击穿透的问题。
+///
+/// 覆盖层不带 `id` 与事件，不参与命中测试，不会挡住下面的按钮。
+pub fn window_edge_shadow(tokens: &ThemeTokens) -> impl IntoElement {
+    const THICKNESS: usize = 6;
+
+    let base = tokens.shadow;
+    let line = move |index: usize| Hsla {
+        a: base.a * (THICKNESS - index) as f32 / (THICKNESS as f32 * 1.7),
+        ..base
+    };
+
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .flex_col()
+                .children((0..THICKNESS).map(move |i| div().h(px(1.0)).w_full().bg(line(i)))),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .flex_col()
+                .children(
+                    (0..THICKNESS)
+                        .rev()
+                        .map(move |i| div().h(px(1.0)).w_full().bg(line(i))),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .bottom_0()
+                .flex()
+                .children((0..THICKNESS).map(move |i| div().w(px(1.0)).h_full().bg(line(i)))),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .flex()
+                .children(
+                    (0..THICKNESS)
+                        .rev()
+                        .map(move |i| div().w(px(1.0)).h_full().bg(line(i))),
+                ),
+        )
 }
