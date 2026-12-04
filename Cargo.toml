@@ -8,7 +8,7 @@ rust-version = "1.89"
 crossbeam-channel = "=0.5.17"
 directories = "=6.0.0"
 global-hotkey = "=0.11.0"
-gpui-kit = "=0.11.0"
+gpui-kit = "=0.12.0"
 image = "=0.25.9"
 lofty = "=0.25.5"
 pinyin = "=0.10.0"
@@ -42,7 +42,7 @@ walkdir = "=2.5.1"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 
 [profile.release]
 # 发布体积与性能收敛：薄 LTO + 单 codegen 单元 + 去符号。
