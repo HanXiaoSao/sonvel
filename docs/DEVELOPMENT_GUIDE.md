@@ -274,6 +274,20 @@ tests/             扫描 / 迁移一致性集成测试
 
 ---
 
+### 5.6 窗口外壳与图标
+
+- 窗口为**自绘标题栏**：`WindowOptions.titlebar = Some(TitlebarOptions { appears_transparent: true, .. })` 配合 `app_owns_titlebar_drag = true`，系统标题栏不再绘制。
+- 顶部为**两行结构**：
+  - 第一行 `components/title_bar.rs`（34px）：左端折叠左栏按钮、中间拖拽区、右端最小化 / 最大化-还原 / 关闭；
+  - 第二行 `components/top_bar.rs`（52px）：返回、品牌、窗口级居中搜索框、折叠右栏。
+  - 拆成两行是刻意的：搜索框的窗口级居中与右栏按钮位置都依赖 `top_bar` 的三段式等宽布局，合并成一行需要重做这些定位。
+- 交互全部交给系统：给元素标注 `WindowControlArea::{Drag, Min, Max, Close}`，GPUI 在 Windows 上翻译成 `WM_NCHITTEST`（`HTCAPTION` / `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`），因此拖动、双击最大化、Aero Snap 与三个窗口按钮的点击都**不需要写 Win32**；边缘缩放由 `is_resizable` 保留的 `WS_THICKFRAME` 提供。
+- 拖拽区只覆盖按钮之间的空白，按钮不得包进 `Drag` 命中区，否则点按钮会变成拖窗口。
+- 图标来自 `gpui-kit-assets`（Lucide）：默认打包 106 个，必须在 `main` 中注册 `with_assets(Assets::new(""))`，否则**所有图标都加载不出来**。`icons/x.svg`（关闭）与「还原」不在默认清单内，用 `Icon::default().data(...)` 内联同一套 Lucide 路径，避免为几个图标把 1800 多个资源塞进二进制。
+- 图标颜色继承容器 `text_color`，所以只需 `ThemeTokens`；**所有图标入口统一走 `common::icon_button` + `IconButtonSpec`**（自带悬停反馈与含快捷键徽章的悬浮提示），禁止在别处重复拼装「图标 + tooltip」。
+- 还原图标依赖 `window.is_maximized()`；沉浸式全屏是 `absolute + size_full + occlude` 覆盖层，会盖住标题栏，切换全屏不需要额外隐藏标题栏。
+- 已知待验：命中区返回 `HTMINBUTTON` 等之后客户端可能收不到鼠标移动，窗口按钮的 hover 高亮可能不生效（纯视觉，不影响点击）。
+
 ## 6. 代码规范
 
 ### 6.0 工程原则（D-10）
@@ -474,6 +488,7 @@ tests/             扫描 / 迁移一致性集成测试
 > 自 2026-12-04 起项目纳入 Git，历史变更以 `git log` 为准，本节只记一行摘要。
 
 - **2026-12-04**：合并两份互相冲突的规范为唯一文档（删除 `docs/Agent 接手开发规范.md`），新增第 0 节状态看板与第 15 节遗留问题；代码纳入 Git 并打 `baseline-v0.0.1` 标签。
+- **2026-12-04**：窗口改为自绘标题栏（两行结构），折叠左栏上移到窗口行；接入 Lucide 图标资源与通用图标按钮；删除右面板重复的「收起」并隐藏占位视图切换。
 - **2026-12-04**：取消 50MB 内存硬目标，改为「体验优先、尽量低」并以实测基线判断回归；全局快捷键默认收敛为三个，修复默认值与旧推导冲突（G6）。
 
 ---
@@ -636,4 +651,4 @@ tests/             扫描 / 迁移一致性集成测试
 | G4 | 本地仓库已建立但未推送远端 | Git | 待文档与占位问题处理完毕后首次推送 | ⬜ 待用户执行 |
 | G5 | FTS5 索引只写不读：每次 upsert 都 DELETE + INSERT，生产查询却全走 `LIKE` | `infrastructure/db/track_repo.rs::sync_fts` / `build_track_search_sql` | 跟随 C1 一起处理：要么切 trigram 让索引有用，要么删掉写入省 IO。323 首无感，不提前优化 | ⬜ 暂缓 |
 | G6 | 默认全局快捷键两两冲突：`Prev` 与 `SeekBackward` 都是 `Ctrl+Alt+Left`，`Next` 与 `SeekForward` 都是 `Ctrl+Alt+Right` | `base/config.rs` | 默认全局键改为只提供播放/暂停与上下首三个，其余留空；v2→v3 迁移清理旧重复项；补 5 条单测 | ✅ 已修 |
-| G7 | GPUI 提示根元素缺 accessibility node（`FocusId(1)` has no element id and no role） | `ui/app.rs` 根容器 | INFO 级、不影响功能与读屏可用性；加 `id` + `role` 即可消除，低优先级 | ⬜ 低优先 |
+| G7 | GPUI 提示根元素与图标按钮缺 accessibility node（`FocusId(1)` has no element id and no role） | `ui/app.rs` 根容器、`components/common.rs` 图标按钮 | 图标按钮已有 tooltip 文案，可复用为 a11y label；INFO 级不影响功能，低优先级 | ⬜ 低优先 |
