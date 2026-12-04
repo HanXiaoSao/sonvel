@@ -624,6 +624,7 @@ impl Render for Root {
                     PlayerBarView::new(
                         view_state,
                         progress_bar_view.clone(),
+                        toggle_now_playing.clone(),
                         tokens,
                         play_mode,
                         move |app| {
@@ -673,7 +674,7 @@ impl Render for Root {
                             }
                         },
                         move |_app| {
-                            immersive_ui.update(_app, |state, cx| state.set_immersive(true, cx));
+                            immersive_ui.update(_app, |state, cx| state.toggle_immersive(cx));
                         },
                     )
                 });

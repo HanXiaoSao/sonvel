@@ -592,6 +592,11 @@ impl UiState {
         cx.notify();
     }
 
+    /// 沉浸页与普通视图之间来回切换。
+    pub fn toggle_immersive(&mut self, cx: &mut Context<Self>) {
+        self.set_immersive(!self.is_immersive, cx);
+    }
+
     pub fn set_immersive(&mut self, immersive: bool, cx: &mut Context<Self>) {
         if self.is_immersive != immersive {
             self.is_immersive = immersive;

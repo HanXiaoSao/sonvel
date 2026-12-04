@@ -14,11 +14,12 @@ use gpui_kit::{
 
 use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
 use crate::domain::track::TrackSummary;
-use crate::ui::components::common::{IconButtonSpec, cover_placeholder, icon_button};
+use crate::ui::components::common::{IconButtonSpec, icon_button};
+use crate::ui::components::now_playing::cover_art;
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
-use crate::ui::state::PlayMode;
+use crate::ui::state::{NowPlayingState, PlayMode};
 
 type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
 type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
@@ -183,6 +184,7 @@ impl PlayerBarState {
 pub(crate) struct PlayerBarView {
     state: Entity<PlayerBarState>,
     progress: Entity<ProgressBarView>,
+    now_playing: Entity<NowPlayingState>,
     tokens: ThemeTokens,
     play_mode: PlayMode,
     on_toggle_play: PlayerAction,
@@ -199,6 +201,7 @@ impl PlayerBarView {
     pub(crate) fn new(
         state: Entity<PlayerBarState>,
         progress: Entity<ProgressBarView>,
+        now_playing: Entity<NowPlayingState>,
         tokens: ThemeTokens,
         play_mode: PlayMode,
         on_toggle_play: impl Fn(&mut App) + 'static,
@@ -211,6 +214,7 @@ impl PlayerBarView {
         Self {
             state,
             progress,
+            now_playing,
             tokens,
             play_mode,
             on_toggle_play: Arc::new(on_toggle_play),
@@ -258,6 +262,8 @@ impl Render for PlayerBarView {
             )
         };
         let progress = self.progress.clone();
+        let now_playing = self.now_playing.read(cx);
+        let cover = cover_art(&self.tokens, now_playing, 44.0);
         let play_mode = self.play_mode;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
         let on_previous = Arc::clone(&self.on_previous);
@@ -275,6 +281,7 @@ impl Render for PlayerBarView {
             play_mode,
             &self.tokens,
             progress,
+            cover,
             move |app| on_toggle_play(app),
             move |app| on_previous(app),
             move |app| on_next(app),
@@ -297,6 +304,7 @@ pub(crate) fn player_bar(
     play_mode: PlayMode,
     tokens: &ThemeTokens,
     progress: Entity<ProgressBarView>,
+    cover: gpui_kit::AnyElement,
     on_toggle_play: impl Fn(&mut App) + 'static,
     on_previous: impl Fn(&mut App) + 'static,
     on_next: impl Fn(&mut App) + 'static,
@@ -343,7 +351,7 @@ pub(crate) fn player_bar(
         .cursor_pointer()
         .hover(move |style| style.bg(tokens_value.hover))
         .on_click(move |_, _, app| on_toggle_immersive(app))
-        .child(cover_placeholder(tokens, 44.0))
+        .child(cover)
         .child(
             div()
                 .flex()
@@ -511,16 +519,18 @@ fn volume_slider(
                 .rounded_full()
                 .bg(tokens.foreground.opacity(0.75)),
         )
-        .child(
-            div()
-                .absolute()
-                .top(px(center - thumb_size / 2.0))
-                .left(relative(value))
-                .ml(px(-thumb_size / 2.0))
-                .size(px(thumb_size))
-                .rounded_full()
-                .bg(tokens.foreground),
-        )
+        .when(hovered || dragging, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(center - thumb_size / 2.0))
+                    .left(relative(value))
+                    .ml(px(-thumb_size / 2.0))
+                    .size(px(thumb_size))
+                    .rounded_full()
+                    .bg(tokens.foreground),
+            )
+        })
         .when(hovered || dragging, |this| {
             this.child(
                 div()
@@ -606,6 +616,9 @@ fn play_button(
     }
     .with_size(px(19.0));
 
+    // 播放三角视觉重心偏左，补 1px 让它在圆里居中。
+    let icon_offset = if is_playing { 0.0 } else { 1.0 };
+
     div()
         .id("toggle-playback")
         .flex_none()
@@ -614,12 +627,12 @@ fn play_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(tokens.accent)
-        .text_color(tokens.accent_foreground)
+        .bg(tokens.foreground)
+        .text_color(tokens.background)
         .cursor_pointer()
         .hover(|style| style.opacity(0.92))
         .active(|style| style.opacity(0.82))
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .on_click(move |_, _, app| on_click(app))
-        .child(icon)
+        .child(div().ml(px(icon_offset)).child(icon))
 }
