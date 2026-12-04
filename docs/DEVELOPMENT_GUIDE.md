@@ -29,8 +29,8 @@
 |---|---|---|---|
 | 1 | 统一文档职责 | 原两份规范互相冲突，AI 会重复实现已有功能 | ✅ 本次已完成 |
 | 2 | 修掉「README 宣称播放队列、实际是占位」的不一致 | 文档与实现不符，开源项目里比 bug 更伤信任 | ✅ 本次已完成 |
-| 3 | 实机复测内存（Release）并回填第 11 节 | P5 唯一的未验收项，50MB 目标至今无实测数据 | ✅ 本次已完成（45.9MB） |
-| 3.5 | 修全局快捷键默认值冲突（G6） | 快退/快进全局键从未生效，且每次切窗口弹错误提示 | AI |
+| 3 | 实机复测内存（Release）并回填第 11 节 | 内存不设硬指标，但需要有基线才能判断回归 | ✅ 本次已完成（峰值 45.9MB） |
+| 4 | 修全局快捷键默认值冲突（G6） | 快退/快进全局键从未生效，且每次切窗口弹错误提示 | ✅ 本次已完成 |
 | 4 | 进入 D1 歌词（第 14.4 节 D 阶段） | 沉浸页目前只有「歌词功能开发中」占位，是用户感知最强的缺口 | AI |
 | 5 | 首次推送到 GitHub | 本地仓库已建立，但硬盘坏了仍会全丢 | **用户** |
 
@@ -50,7 +50,7 @@
 - 平台：Windows 桌面，仅面向 Windows。
 - 技术：纯 Rust，不使用 Web 技术（不用 Tauri / Electron / WebView）。
 - UI：gpui-kit（内含固定版本 GPUI）；不直接依赖 crates.io 上陈旧的官方 GPUI crate。
-- 体积与运行内存目标均 ≤ 50MB。
+- **内存与体积：不设硬性数值门槛**。原则是「不影响启动、滚动、播放体验的前提下尽可能低」，出现内存回归以实测对比判断，不做为达标而牺牲体验的优化（当前 Release 实测峰值 45.9MB，见 11 节）。
 - 音频：rodio + symphonia，不打包 FFmpeg；目标格式 MP3 / FLAC / M4A / OGG / WAV。
 - 质量目标：满足长期维护要求，重视流畅度、功能、分层、稳定性与规范。
 
@@ -216,7 +216,7 @@ tests/             扫描 / 迁移一致性集成测试
 - 播放状态机为 `Stopped / Loading / Playing / Paused / Error`：`play()` 先进入 `Loading`，成功转 `Playing`；解码或设备失败时发出 `PlaybackFailed { path, reason }` 并停在 `Error`，与用户主动 Stop 区分。首次播放失败会调用 `AudioOutputPort::recover()` 重建输出流并重试一次，用于默认设备切换或拔出后的恢复。UI 发送播放命令统一使用 `send_timeout(50ms)`，Actor 卡顿时返回错误而不是冻结界面。
 - 托盘菜单回调只向 `AppEvent` 发送命令，UI 事件泵在 UI 线程执行窗口及播放操作；托盘句柄由 GPUI App Global 持有，随应用生命周期释放。托盘依赖精确锁定为 `tray-icon = 0.24.2`，关闭默认 features。
 - 全局快捷键 manager 与 Windows 消息泵同属专用线程；该线程通过 `AppEvent::HotkeyPressed` 通知 UI。`HotkeyCommand` 更新应用内/全局映射并控制捕获暂停、窗口激活状态；窗口聚焦时，冲突的全局注册会暂时让位给应用内按键。
-- Config 分别持久化 `app_hotkeys` 与 `global_hotkeys` 两张 `HashMap<HotkeyAction, String>`。应用内默认绑定 Space、Ctrl+Left/Right、Left/Right、Ctrl+Up/Down；全局默认基于应用内绑定增加 Ctrl+Alt，且至少要求三键组合。配置版本升级时为旧空全局表补入默认绑定，并丢弃不足三键的旧绑定。
+- Config 分别持久化 `app_hotkeys` 与 `global_hotkeys` 两张 `HashMap<HotkeyAction, String>`。应用内默认绑定 Space、Ctrl+Left/Right、Left/Right、Ctrl+Up/Down。全局默认**只给三个**：播放/暂停 `Ctrl+Alt+Space`、上一首 `Ctrl+Alt+Left`、下一首 `Ctrl+Alt+Right`，其余动作默认留空、由用户在设置页按需配置；全局键不再从应用内绑定推导（旧推导会让上一首/快退、下一首/快进归一成同一组合键），且至少要求三键组合。配置 v2 → v3 升级时只清理仍等于旧推导值的重复项，用户手改过的绑定保留，主动清空后也不会被回填。
 - 应用内按键由 Root 的 GPUI `on_key_down` 处理，并忽略 `KeyDownEvent::is_held` 重复事件；搜索框获得焦点或快捷键正在捕获时不处理，避免影响文本输入。设置页分为两个可滚动区块，支持捕获、清除、分区还原默认、重复校验及显式保存。
 - 焦点管理：Root 持有 `FocusHandle` 并实现 `Focusable`，根容器 `.track_focus()`；点击列表 / 空白处时 `window.focus(&root_focus, app)` 显式把焦点归还 Root，不再调用 `window.blur(cx)`。后者会让整个窗口失焦，导致应用内快捷键失效。
 - 快捷键保存前通过 `HotkeyCommand::ProbeBindings` 预检：后台临时卸载当前全局热键、试注册候选键位、全部注销并恢复原配置；注册失败则拦截保存并提示「注册失败（可能被其他软件占用）」，不写配置。设置页另提供「清空全部全局快捷键」按钮，走同一保存 / 预检链路作为冲突退路。运行期注册失败通过 `AppEvent::HotkeyRegistrationFailed` 返回 UI，并以红色提示。
@@ -437,7 +437,7 @@ tests/             扫描 / 迁移一致性集成测试
 5. 用户报告实机扫描 323 首成功；这是功能验证反馈，不是性能基线数据。
 6. 性能比较使用同一普通用户权限、同一设备、同一构建配置和相同数据；记录 p50 / p95，不以单次结果作为回归结论。
 7. **内存治理记录**：实机曾出现 Release 840MB / Debug 411MB，主因是全分辨率封面 `RenderImage` 句柄缓存 + 列表无界增长 + 无界事件通道。现已将缩略图解码前缩放到 64×64、大图 512×512、LRU 500（约 8MB 量级），列表滑动窗口上限 600，所有跨线程通道有界。
-8. **内存实测（2026-12-04，Release，Windows，曲库 323 首）**：P5 治理后验收通过，峰值 45.9MB < 50MB 目标。
+8. **内存实测（2026-12-04，Release，Windows，曲库 323 首）**：P5 治理后建立基线。内存不设硬性目标，此表用于识别回归。
 
 | 场景 | 专用工作集 |
 |---|---|
@@ -474,6 +474,7 @@ tests/             扫描 / 迁移一致性集成测试
 > 自 2026-12-04 起项目纳入 Git，历史变更以 `git log` 为准，本节只记一行摘要。
 
 - **2026-12-04**：合并两份互相冲突的规范为唯一文档（删除 `docs/Agent 接手开发规范.md`），新增第 0 节状态看板与第 15 节遗留问题；代码纳入 Git 并打 `baseline-v0.0.1` 标签。
+- **2026-12-04**：取消 50MB 内存硬目标，改为「体验优先、尽量低」并以实测基线判断回归；全局快捷键默认收敛为三个，修复默认值与旧推导冲突（G6）。
 
 ---
 
@@ -528,17 +529,17 @@ tests/             扫描 / 迁移一致性集成测试
   2. `render` 按「顶栏 / 主区 / 播放条 / 覆盖层」拆成 `fn render_*`；
   3. 懒初始化与首帧加载移出 `render`，放到构造或窗口事件。
 
-#### 全局快捷键默认值冲突（待修，G6）
+#### 全局快捷键默认值冲突（已修，G6）
 
-- **位置**：`base/config.rs::with_global_modifiers`（第 107 行附近），配合 `Default for Config`。
-- **成因**：`with_global_modifiers` 把应用内绑定升级为全局绑定时会**去重 Ctrl/Alt**。于是 `"Ctrl+Left"`（上一首）与 `"Left"`（快退）都归一成 `"Ctrl+Alt+Left"`；`"Ctrl+Right"`（下一首）与 `"Right"`（快进）都归一成 `"Ctrl+Alt+Right"`。
-- **后果**：`HotkeyAction::ALL` 顺序是 `PlayPause / Prev / Next / SeekBackward / SeekForward / ...`，`Prev` 先占住 `Ctrl+Alt+Left`，轮到 `SeekBackward` 时被判定 `duplicate global shortcut` 直接跳过。**快退与快进的全局键从默认配置起就永远注册不上**，而上一首/下一首正常。
-- **放大伤害**：这份冲突是常驻的，每次窗口焦点变化都会走 `replace_hotkeys` 重注册，于是每次切窗口刷两条 ERROR，并通过 `HotkeyRegistrationFailed` 弹一次红色提示。设置页保存前的 `ProbeBindings` 也会因重复而拦截，用户改任何快捷键都可能存不进去。
-- **修复方向（保持默认键唯一，且不覆盖用户自定义）**：
-  1. `with_global_modifiers` 改为保证结果唯一：快退/快进改用不冲突的组合（如保持 `Ctrl+Alt+Left/Right` 给快退/快进，上一首/下一首改为 `Ctrl+Alt+Shift+Left/Right`），或让 seek 类使用 `Ctrl+Alt+,` / `Ctrl+Alt+.`；
-  2. 配置版本升级时做一次性修复：仅当两个动作的全局绑定**完全相同**且等于旧默认值时改写，用户手动改过的不动；
-  3. 修复后补一条单元测试：断言默认 `global_hotkeys` 的 7 个值互不相同（`Hotkey::from_str(...).id()` 去重后长度等于条数）。
-- **不建议**：在 `replace_hotkeys` 里静默吞掉 duplicate。那只是让日志变干净，快捷键依然是失效的。
+- **位置**：`base/config.rs`。
+- **成因**：旧实现用 `with_global_modifiers` 把应用内绑定升级为全局绑定，规则是「前置 Ctrl+Alt 并去重重复修饰键」。于是 `"Ctrl+Left"`（上一首）与 `"Left"`（快退）都归一成 `"Ctrl+Alt+Left"`；`"Ctrl+Right"`（下一首）与 `"Right"`（快进）都归一成 `"Ctrl+Alt+Right"`。
+- **后果**：`HotkeyAction::ALL` 顺序为 `PlayPause / Prev / Next / SeekBackward / SeekForward / ...`，`Prev` 先占住 `Ctrl+Alt+Left`，轮到 `SeekBackward` 时被判 `duplicate global shortcut` 直接跳过——**快退与快进的全局键从默认配置起就没生效过**。冲突常驻，因此每次窗口焦点变化重注册都会刷两条 ERROR 弹一次红提示；设置页保存前的 `ProbeBindings` 也会因重复拦截，用户改任何快捷键都可能存不进去。
+- **现行实现**：
+  1. 默认全局键改为显式列举三个，不再从应用内绑定推导：`PlayPause = Ctrl+Alt+Space`、`Prev = Ctrl+Alt+Left`、`Next = Ctrl+Alt+Right`；其余四个动作默认留空。应用内默认键保持不变。
+  2. `CONFIG_VERSION` 升到 3；`migrate_global_hotkeys` 只清理「当前值恰好等于旧推导值、且新默认值已不存在」的条目，用户手改过的绑定一律保留。
+  3. 旧逻辑「配置为空就回填默认全局键」收窄为仅在 `previous_version == 0` 时生效，避免用户点了「清空全部全局快捷键」后被重新填回来。
+  4. 退出码级保障：新增 5 条单测，覆盖「默认全局键唯一且至少三键」「默认应用内键唯一」「旧推导确实会归一（缺陷记录）」「迁移清重复但保留自定义」「当前版本迁移为 no-op」。
+- **留给用户的注意**：`Ctrl+Alt+方向键` 在部分带有 Intel 核显驱动的机器上被「屏幕旋转」占用，若注册失败会在设置页提示被占用，改用其他组合即可。
 
 #### `UiState` 职责过多（未做，C4）
 
@@ -618,7 +619,7 @@ tests/             扫描 / 迁移一致性集成测试
 | UI 响应 | 慢文件切歌时主线程无 >100ms 阻塞 |
 | 播放健壮性 | 损坏文件给出可见错误；设备恢复后可继续播放 |
 | 搜索性能 | 10K 首 p95 < 50ms，50K 首 p95 < 150ms（待实测确认） |
-| 内存 | 300 首常驻 RSS 目标 < 150MB，逐步压到 50MB 目标 |
+| 内存 | 不设硬指标；与 11 节基线对比判断回归（323 首基准：启动 19.3 / 播放 28.3 / 满列表滚动 34.4 / 搜索后 45.9MB），明显高于基线需在变更记录说明原因 |
 | CI | 每个 PR 必须通过 fmt / clippy / check / test |
 
 ---
@@ -631,8 +632,8 @@ tests/             扫描 / 迁移一致性集成测试
 |---|---|---|---|---|
 | G1 | README 宣称「播放队列查看」，实际右面板队列页是占位文字 | `README.md` 特性列表 / `ui/components/queue_panel.rs` | 已改为「按播放顺序自动连播」，并把队列面板列入「已知限制」；真做队列属 D2 量级，不打断当前节奏 | ✅ 已修 |
 | G2 | `render()` 首帧有副作用（注册窗口激活观察、触发首次分页加载） | `ui/app.rs` | 属 C3 重构范围；当前有 flag 保护只执行一次，不影响功能 | ⬜ 已知技术债 |
-| G3 | 内存目标（50MB）至今无实测数据 | 第 11 节 | 用户 Release 构建实机测量后回填 | ⬜ 待用户执行 |
+| G3 | 内存无实测基线 | 第 11 节 | 已实测并建立回归基线；50MB 硬目标取消，改为「体验优先、尽量低」 | ✅ 已修 |
 | G4 | 本地仓库已建立但未推送远端 | Git | 待文档与占位问题处理完毕后首次推送 | ⬜ 待用户执行 |
 | G5 | FTS5 索引只写不读：每次 upsert 都 DELETE + INSERT，生产查询却全走 `LIKE` | `infrastructure/db/track_repo.rs::sync_fts` / `build_track_search_sql` | 跟随 C1 一起处理：要么切 trigram 让索引有用，要么删掉写入省 IO。323 首无感，不提前优化 | ⬜ 暂缓 |
-| G6 | 默认全局快捷键两两冲突：`Prev` 与 `SeekBackward` 都是 `Ctrl+Alt+Left`，`Next` 与 `SeekForward` 都是 `Ctrl+Alt+Right` | `base/config.rs::with_global_modifiers` | 详见 14.2；表现为快退/快进全局键从未生效，且每次窗口焦点变化刷 ERROR 并弹红色提示 | ⬜ 待修 |
+| G6 | 默认全局快捷键两两冲突：`Prev` 与 `SeekBackward` 都是 `Ctrl+Alt+Left`，`Next` 与 `SeekForward` 都是 `Ctrl+Alt+Right` | `base/config.rs` | 默认全局键改为只提供播放/暂停与上下首三个，其余留空；v2→v3 迁移清理旧重复项；补 5 条单测 | ✅ 已修 |
 | G7 | GPUI 提示根元素缺 accessibility node（`FocusId(1)` has no element id and no role） | `ui/app.rs` 根容器 | INFO 级、不影响功能与读屏可用性；加 `id` + `role` 即可消除，低优先级 | ⬜ 低优先 |

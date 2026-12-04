@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use directories::{BaseDirs, UserDirs};
 use serde::{Deserialize, Serialize};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HotkeyAction {
@@ -74,20 +74,44 @@ pub struct Config {
     pub global_hotkeys: HashMap<HotkeyAction, String>,
 }
 
+/// 应用内默认快捷键。全局快捷键**不再**从这里推导。
+const DEFAULT_APP_HOTKEYS: [(HotkeyAction, &str); 7] = [
+    (HotkeyAction::PlayPause, "Space"),
+    (HotkeyAction::Prev, "Ctrl+Left"),
+    (HotkeyAction::Next, "Ctrl+Right"),
+    (HotkeyAction::SeekBackward, "Left"),
+    (HotkeyAction::SeekForward, "Right"),
+    (HotkeyAction::VolumeUp, "Ctrl+Up"),
+    (HotkeyAction::VolumeDown, "Ctrl+Down"),
+];
+
+/// 全局快捷键默认只给三个最常用的组合，其余留空由用户按需配置。
+///
+/// 早期版本用「应用内绑定 + Ctrl/Alt」推导全局键，导致「上一首」与「快退」、
+/// 「下一首」与「快进」归一成同一个组合键，后注册者永远失败。改为显式列举后，
+/// 默认值之间不可能重复，也让全局热键不再无故占用系统级组合键。
+const DEFAULT_GLOBAL_HOTKEYS: [(HotkeyAction, &str); 3] = [
+    (HotkeyAction::PlayPause, "Ctrl+Alt+Space"),
+    (HotkeyAction::Prev, "Ctrl+Alt+Left"),
+    (HotkeyAction::Next, "Ctrl+Alt+Right"),
+];
+
+fn default_global_hotkey(action: HotkeyAction) -> Option<&'static str> {
+    DEFAULT_GLOBAL_HOTKEYS
+        .iter()
+        .find(|(candidate, _)| *candidate == action)
+        .map(|(_, binding)| *binding)
+}
+
 impl Default for Config {
     fn default() -> Self {
-        let app_hotkeys = HashMap::from([
-            (HotkeyAction::PlayPause, "Space".to_owned()),
-            (HotkeyAction::Prev, "Ctrl+Left".to_owned()),
-            (HotkeyAction::Next, "Ctrl+Right".to_owned()),
-            (HotkeyAction::SeekBackward, "Left".to_owned()),
-            (HotkeyAction::SeekForward, "Right".to_owned()),
-            (HotkeyAction::VolumeUp, "Ctrl+Up".to_owned()),
-            (HotkeyAction::VolumeDown, "Ctrl+Down".to_owned()),
-        ]);
-        let global_hotkeys = app_hotkeys
+        let app_hotkeys = DEFAULT_APP_HOTKEYS
             .iter()
-            .map(|(action, binding)| (*action, with_global_modifiers(binding)))
+            .map(|(action, binding)| (*action, (*binding).to_owned()))
+            .collect();
+        let global_hotkeys = DEFAULT_GLOBAL_HOTKEYS
+            .iter()
+            .map(|(action, binding)| (*action, (*binding).to_owned()))
             .collect();
         Self {
             version: CONFIG_VERSION,
@@ -104,7 +128,10 @@ impl Default for Config {
     }
 }
 
-fn with_global_modifiers(binding: &str) -> String {
+/// v2 及更早版本推导全局绑定时的规则：统一前置 `Ctrl+Alt` 并去掉重复修饰键。
+///
+/// 仅在配置升级时用于识别「仍是旧默认值」的条目，不再用于生成新默认值。
+fn legacy_global_modifiers(binding: &str) -> String {
     let tokens = binding.split('+').map(str::trim).collect::<Vec<_>>();
     let key = tokens.last().copied().unwrap_or_default();
     let mut parts = vec!["Ctrl", "Alt"];
@@ -197,6 +224,44 @@ impl Config {
         Self::themes_dir().join("kit")
     }
 
+    /// v2 → v3：清理由旧推导规则产生的重复全局绑定。
+    ///
+    /// 旧规则把「应用内绑定 + Ctrl/Alt」当作全局绑定，于是「上一首」与「快退」
+    /// 都变成 `Ctrl+Alt+Left`、「下一首」与「快进」都变成 `Ctrl+Alt+Right`，
+    /// 后者永远注册失败。这里只清理**当前值恰好等于旧默认值**且新默认值已不存在的
+    /// 条目；用户手改过的绑定，以及仍然保留默认的三个动作，一律不动。
+    fn migrate_global_hotkeys(&mut self, previous_version: u32) {
+        if previous_version >= 3 {
+            return;
+        }
+
+        let mut removed = Vec::new();
+        for (action, app_binding) in DEFAULT_APP_HOTKEYS {
+            let Some(binding) = self
+                .global_hotkeys
+                .get(&action)
+                .map(|v| v.trim().to_owned())
+            else {
+                continue;
+            };
+            if binding != legacy_global_modifiers(app_binding) {
+                continue;
+            }
+            if default_global_hotkey(action) == Some(binding.as_str()) {
+                continue;
+            }
+            self.global_hotkeys.remove(&action);
+            removed.push(action);
+        }
+
+        if !removed.is_empty() {
+            tracing::info!(
+                removed = ?removed,
+                "dropped legacy default global hotkeys that duplicated other bindings"
+            );
+        }
+    }
+
     pub fn load() -> Self {
         if let Err(error) = Self::resolve_app_dir() {
             tracing::error!("{error}");
@@ -236,9 +301,12 @@ impl Config {
                         "discarded legacy global shortcuts that do not use at least three keys"
                     );
                 }
-                if previous_version < CONFIG_VERSION && config.global_hotkeys.is_empty() {
+                if previous_version == 0 && config.global_hotkeys.is_empty() {
+                    // 只给没有快捷键字段的最早期配置补默认值；
+                    // 用户主动「清空全部全局快捷键」后不应被回填。
                     config.global_hotkeys = Self::default().global_hotkeys;
                 }
+                config.migrate_global_hotkeys(previous_version);
                 config
             }
             Err(error) => {
@@ -302,4 +370,136 @@ impl Config {
 
 fn preferred_app_dir() -> Option<PathBuf> {
     BaseDirs::new().map(|dirs| dirs.data_local_dir().join(APP_NAME))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn key_count(binding: &str) -> usize {
+        binding
+            .split('+')
+            .filter(|part| !part.trim().is_empty())
+            .count()
+    }
+
+    #[test]
+    fn default_global_hotkeys_are_unique_and_meet_minimum_keys() {
+        let config = Config::default();
+        assert_eq!(config.global_hotkeys.len(), DEFAULT_GLOBAL_HOTKEYS.len());
+
+        let unique = config
+            .global_hotkeys
+            .values()
+            .map(|binding| binding.to_lowercase())
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            unique.len(),
+            config.global_hotkeys.len(),
+            "默认全局快捷键存在重复组合：{unique:?}"
+        );
+
+        for binding in config.global_hotkeys.values() {
+            assert!(
+                key_count(binding) >= 3,
+                "全局快捷键 {binding} 不足三键，会被设置页校验拒绝"
+            );
+        }
+    }
+
+    #[test]
+    fn default_app_hotkeys_are_unique() {
+        let config = Config::default();
+        let unique = config
+            .app_hotkeys
+            .values()
+            .map(|binding| binding.to_lowercase())
+            .collect::<HashSet<_>>();
+        assert_eq!(unique.len(), config.app_hotkeys.len());
+    }
+
+    #[test]
+    fn legacy_derivation_collapses_seek_into_track_navigation() {
+        // 这条断言记录了历史缺陷：旧规则会把上一首/快退、下一首/快进归一成同一组合键。
+        assert_eq!(
+            legacy_global_modifiers("Ctrl+Left"),
+            legacy_global_modifiers("Left")
+        );
+        assert_eq!(
+            legacy_global_modifiers("Ctrl+Right"),
+            legacy_global_modifiers("Right")
+        );
+    }
+
+    #[test]
+    fn migration_drops_legacy_duplicates_and_keeps_custom_bindings() {
+        // 模拟 v2 配置：七个动作全部按旧规则推导。
+        let mut config = Config {
+            global_hotkeys: DEFAULT_APP_HOTKEYS
+                .iter()
+                .map(|(action, binding)| (*action, legacy_global_modifiers(binding)))
+                .collect(),
+            ..Config::default()
+        };
+        // 再模拟一个用户手改过的绑定，迁移不应碰它。
+        config
+            .global_hotkeys
+            .insert(HotkeyAction::VolumeUp, "Ctrl+Shift+Up".to_owned());
+
+        config.migrate_global_hotkeys(2);
+
+        assert_eq!(
+            config
+                .global_hotkeys
+                .get(&HotkeyAction::PlayPause)
+                .map(String::as_str),
+            Some("Ctrl+Alt+Space")
+        );
+        assert_eq!(
+            config
+                .global_hotkeys
+                .get(&HotkeyAction::Prev)
+                .map(String::as_str),
+            Some("Ctrl+Alt+Left")
+        );
+        assert_eq!(
+            config
+                .global_hotkeys
+                .get(&HotkeyAction::Next)
+                .map(String::as_str),
+            Some("Ctrl+Alt+Right")
+        );
+        assert!(
+            !config
+                .global_hotkeys
+                .contains_key(&HotkeyAction::SeekBackward)
+        );
+        assert!(
+            !config
+                .global_hotkeys
+                .contains_key(&HotkeyAction::SeekForward)
+        );
+        assert!(
+            !config
+                .global_hotkeys
+                .contains_key(&HotkeyAction::VolumeDown)
+        );
+        assert_eq!(
+            config
+                .global_hotkeys
+                .get(&HotkeyAction::VolumeUp)
+                .map(String::as_str),
+            Some("Ctrl+Shift+Up")
+        );
+        assert_eq!(config.global_hotkeys.len(), 3 + 1);
+    }
+
+    #[test]
+    fn migration_is_noop_for_current_version() {
+        let mut config = Config::default();
+        let snapshot = config.global_hotkeys.clone();
+        config.migrate_global_hotkeys(CONFIG_VERSION);
+        assert_eq!(config.global_hotkeys, snapshot);
+    }
 }

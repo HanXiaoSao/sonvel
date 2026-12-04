@@ -40,9 +40,11 @@ fn main() {
             paths = ?config.library_paths,
             "no library configured, defaulting to system music folder"
         );
-        if let Err(error) = config.save() {
-            tracing::warn!("failed to persist default library path: {}", error);
-        }
+    }
+    // `load()` 可能执行了配置迁移（版本升级、全局快捷键去重）。
+    // `save()` 在内容未变化时不写盘，因此这里可以无条件调用，让迁移结果落盘。
+    if let Err(error) = config.save() {
+        tracing::warn!("failed to persist config: {}", error);
     }
 
     let mut theme_overlay = theme::load_overlay();
