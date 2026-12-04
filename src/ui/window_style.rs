@@ -19,19 +19,30 @@ use gpui_kit::Window;
 const RESIZE_BAND_DIP: i32 = 5;
 
 /// 把窗口外观与主题对齐，并在首次调用时安装客户区铺满所需的窗口过程。
-pub fn sync(window: &Window, is_dark: bool) {
+///
+/// 外框重算（`SetWindowPos` + `SWP_FRAMECHANGED`）必须**推迟到当前事件之后**：
+/// 它会在同一调用栈里同步派发 `WM_MOVE` / `WM_SIZE`，而窗口创建阶段
+/// GPUI 正持有 `App` 的可变借用，平台回调再去借就会报
+/// "RefCell already borrowed / handling move for window"。
+pub fn sync(window: &Window, cx: &mut gpui_kit::App, is_dark: bool) {
     #[cfg(windows)]
     {
-        let Some(hwnd) = window_hwnd(window) else {
-            return;
-        };
-        imp::install(hwnd);
-        imp::apply_appearance(hwnd, is_dark);
+        // 全部推迟到当前事件之后：窗口创建阶段 GPUI 仍持有 App 的可变借用，
+        // 此时安装窗口过程或触发外框重算都会同步派发 WM_MOVE / WM_SIZE，
+        // 平台回调再去借 App 就会报 "RefCell already borrowed"。
+        window.defer(cx, move |window, _| {
+            let Some(hwnd) = window_hwnd(window) else {
+                return;
+            };
+            imp::install(hwnd);
+            imp::apply_appearance(hwnd, is_dark);
+            imp::refresh_frame(hwnd);
+        });
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (window, is_dark);
+        let _ = (window, cx, is_dark);
     }
 }
 
@@ -41,8 +52,8 @@ pub fn sync_all(app: &mut gpui_kit::App) {
 
     let is_dark = app.theme().mode.is_dark();
     for handle in app.windows() {
-        let _ = handle.update(app, |_, window, _| {
-            sync(window, is_dark);
+        let _ = handle.update(app, |_, window, cx| {
+            sync(window, cx, is_dark);
         });
     }
 }
@@ -72,7 +83,7 @@ mod imp {
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, GWLP_WNDPROC, GetClientRect, IsZoomed, NCCALCSIZE_PARAMS,
+        CallWindowProcW, GWLP_WNDPROC, GetClientRect, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
         SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
     };
@@ -81,6 +92,8 @@ mod imp {
 
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCHITTEST: u32 = 0x0084;
+    /// 自定义消息：把外框重算排到消息循环里执行，避开事件派发期间的借用。
+    const WM_REFRESH_FRAME: u32 = 0x8000 + 1;
 
     const HTLEFT: LRESULT = 10;
     const HTRIGHT: LRESULT = 11;
@@ -104,6 +117,17 @@ mod imp {
         ORIGINAL_PROC.store(previous, Ordering::Release);
     }
 
+    /// 请求一次外框重算。
+    ///
+    /// 不能直接调 `SetWindowPos`：它会在调用栈内同步派发 `WM_MOVE` / `WM_SIZE`，
+    /// 而 GPUI 此时可能正持有 `App` 借用，平台回调再借就会报错。
+    /// 这里改为投递自定义消息，由消息循环在安全时机处理。
+    pub fn refresh_frame(hwnd: HWND) {
+        unsafe {
+            PostMessageW(hwnd, WM_REFRESH_FRAME, 0, 0);
+        }
+    }
+
     pub fn apply_appearance(hwnd: HWND, is_dark: bool) {
         unsafe {
             let value: i32 = i32::from(is_dark);
@@ -120,16 +144,6 @@ mod imp {
                 DWMWA_BORDER_COLOR as u32,
                 std::ptr::from_ref(&DWMWA_COLOR_NONE).cast(),
                 std::mem::size_of::<u32>() as u32,
-            );
-            // 让系统按新的客户区规则重算一次外框。
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
     }
@@ -160,6 +174,21 @@ mod imp {
                     Some(hit) => hit,
                     None => unsafe { forward(hwnd, msg, wparam, lparam) },
                 }
+            }
+            WM_REFRESH_FRAME => {
+                // 在消息循环里重算外框，此时 GPUI 不持有 App 借用。
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                0
             }
             _ => unsafe { forward(hwnd, msg, wparam, lparam) },
         }
