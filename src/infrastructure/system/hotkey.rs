@@ -211,7 +211,9 @@ fn run_hotkey_thread(
     }
 }
 
+// 热键替换需要同时操作 manager、注册表、映射与事件发送端，参数无法自然合并。
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn replace_hotkeys(
     manager: &global_hotkey::GlobalHotKeyManager,
     registered_hotkeys: &mut Vec<global_hotkey::hotkey::HotKey>,

@@ -38,10 +38,13 @@ impl TrackScanner for FsTrackScanner {
         let mut report = ScanReport::default();
         let mut progress_throttle = Throttled::new(100);
         let mut seen_paths = HashSet::new();
+        // 保守假设：只要有一个根目录或目录条目无法确认，就不允许后续清理。
+        let mut complete = true;
 
         for root in roots {
             if !root.is_dir() {
                 tracing::warn!(path = %root.display(), "library root is not a directory, skipped");
+                complete = false;
                 continue;
             }
 
@@ -58,7 +61,10 @@ impl TrackScanner for FsTrackScanner {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
+                        // 目录不可读、权限变化或 IO 错误：本次扫描不完整，
+                        // 不能把未读到的路径当成"文件已删除"。
                         tracing::debug!(error = %error, "directory entry skipped");
+                        complete = false;
                         continue;
                     }
                 };
@@ -101,6 +107,7 @@ impl TrackScanner for FsTrackScanner {
 
         outcome.report = report;
         outcome.seen_paths = seen_paths;
+        outcome.complete = complete;
         Ok(outcome)
     }
 }

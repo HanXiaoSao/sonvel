@@ -223,11 +223,18 @@ fn init_tracing() -> Option<WorkerGuard> {
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let subscriber = tracing_subscriber::registry()
         .with(LevelFilter::INFO)
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stdout))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stdout)
+                .with_thread_ids(true)
+                .with_thread_names(true),
+        )
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
-                .with_writer(writer),
+                .with_writer(writer)
+                .with_thread_ids(true)
+                .with_thread_names(true),
         );
     if let Err(error) = subscriber.try_init() {
         eprintln!("failed to init tracing: {error}");

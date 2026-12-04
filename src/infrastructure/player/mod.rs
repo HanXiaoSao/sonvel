@@ -1,18 +1,20 @@
 mod rodio_output;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, bounded, select, tick};
+use crossbeam_channel::{Receiver, SendTimeoutError, Sender, bounded, select, tick};
 
 pub use crate::base::bus::PlayerCommand;
 use crate::base::bus::{self, AppEvent, EventSender, PlaybackSnapshot, PlaybackStatus};
-use crate::domain::ports::AudioOutputPort;
+use crate::domain::ports::{AudioError, AudioOutputPort};
 use rodio_output::RodioAudioOutput;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+/// UI 线程发送播放命令的最长阻塞时间，避免 Actor 卡顿时冻结界面。
+const COMMAND_SEND_TIMEOUT: Duration = Duration::from_millis(50);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlayerError {
@@ -24,6 +26,8 @@ pub enum PlayerError {
     InitializationChannelClosed,
     #[error("player command channel is closed")]
     CommandChannelClosed,
+    #[error("player command channel timed out")]
+    CommandTimeout,
     #[error("player actor thread panicked")]
     ThreadPanicked,
 }
@@ -153,13 +157,56 @@ impl PlayerActor {
         self.output.stop();
         self.current_path = None;
         self.position_offset = Duration::ZERO;
-        if let Err(error) = self.output.play(&path) {
-            tracing::error!(path = %path.display(), %error, "failed to play audio file");
-            self.set_status(PlaybackStatus::Stopped);
-            return;
+        self.set_status(PlaybackStatus::Loading);
+
+        match self.output.play(&path) {
+            Ok(()) => self.mark_playing(path),
+            Err(error) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "playback failed, trying to recover audio output"
+                );
+                // 默认设备切换/拔出后，旧 OutputStream 可能失效；重建一次再试。
+                if let Err(recover_error) = self.output.recover() {
+                    tracing::error!(%recover_error, "failed to recover audio output");
+                    self.fail_playback(&path, &error);
+                    return;
+                }
+                match self.output.play(&path) {
+                    Ok(()) => self.mark_playing(path),
+                    Err(retry_error) => {
+                        tracing::error!(
+                            path = %path.display(),
+                            %retry_error,
+                            "playback still failed after recovering audio output"
+                        );
+                        self.fail_playback(&path, &retry_error);
+                    }
+                }
+            }
         }
+    }
+
+    fn mark_playing(&mut self, path: PathBuf) {
+        // 设备重建后 sink 音量会回到默认值，统一按 Actor 记录的音量设置。
+        self.output.set_volume(self.volume);
         self.current_path = Some(path);
         self.set_status(PlaybackStatus::Playing);
+    }
+
+    fn fail_playback(&mut self, path: &Path, error: &AudioError) {
+        self.output.stop();
+        self.current_path = None;
+        self.position_offset = Duration::ZERO;
+        self.set_status(PlaybackStatus::Error);
+        bus::emit(
+            &self.events,
+            AppEvent::PlaybackFailed {
+                path: path.to_path_buf(),
+                reason: playback_failure_reason(error),
+            },
+        );
     }
 
     fn update_progress(&mut self) {
@@ -218,7 +265,14 @@ impl PlayerActor {
                 self.current_path = None;
                 self.position_offset = Duration::ZERO;
                 tracing::error!(path = %path.display(), %error, "failed to seek audio file");
-                self.set_status(PlaybackStatus::Stopped);
+                self.set_status(PlaybackStatus::Error);
+                bus::emit(
+                    &self.events,
+                    AppEvent::PlaybackFailed {
+                        path: path.clone(),
+                        reason: error.to_string(),
+                    },
+                );
                 self.complete_seek(request_id, position, false);
             }
         }
@@ -238,15 +292,33 @@ impl PlayerActor {
     }
 }
 
+/// 把底层音频错误转成用户能理解的中文提示；详细信息仍写日志。
+fn playback_failure_reason(error: &AudioError) -> String {
+    match error {
+        AudioError::Decode(message) if message.contains("os error 2") => {
+            "文件不存在或已被移动，请重新扫描曲库".to_owned()
+        }
+        AudioError::Decode(_) => "音频文件无法解码，可能已损坏".to_owned(),
+        AudioError::Output(_) => "音频输出设备不可用，请检查系统声音设置".to_owned(),
+    }
+}
+
 impl PlayerHandle {
     pub fn command_sender(&self) -> Sender<PlayerCommand> {
         self.commands.clone()
     }
 
+    /// 发送播放命令。
+    ///
+    /// 使用有限等待而不是无限阻塞：Actor 正在解码大文件或初始化设备时，
+    /// UI 线程最多等待 50ms，超时后返回错误，避免界面冻结。
     pub fn send(&self, command: PlayerCommand) -> Result<(), PlayerError> {
         self.commands
-            .send(command)
-            .map_err(|_| PlayerError::CommandChannelClosed)
+            .send_timeout(command, COMMAND_SEND_TIMEOUT)
+            .map_err(|error| match error {
+                SendTimeoutError::Timeout(_) => PlayerError::CommandTimeout,
+                SendTimeoutError::Disconnected(_) => PlayerError::CommandChannelClosed,
+            })
     }
 
     pub fn shutdown(mut self) -> Result<(), PlayerError> {

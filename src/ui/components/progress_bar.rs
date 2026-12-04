@@ -192,10 +192,12 @@ impl ProgressBarState {
 }
 
 // Keeps progress-state subscriptions in a small view while carrying copyable theme tokens.
+type SeekCallback = std::sync::Arc<dyn Fn(Duration, u64, &mut App) + 'static>;
+
 pub(crate) struct ProgressBarView {
     state: Entity<ProgressBarState>,
     tokens: ThemeTokens,
-    on_seek: std::sync::Arc<dyn Fn(Duration, u64, &mut App) + 'static>,
+    on_seek: SeekCallback,
 }
 
 impl ProgressBarView {

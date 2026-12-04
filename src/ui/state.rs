@@ -684,12 +684,13 @@ impl UiState {
         self.pending_next_track = None;
         self.pending_seek_playback = None;
         self.play_request_generation = self.play_request_generation.wrapping_add(1);
-        if record_history && self.current_track_id.is_some_and(|current| current != id) {
-            if let Some(current) = self.current_track_id {
-                self.play_history.push(current);
-                if self.play_history.len() > PLAY_HISTORY_LIMIT {
-                    self.play_history.remove(0);
-                }
+        if record_history
+            && self.current_track_id.is_some_and(|current| current != id)
+            && let Some(current) = self.current_track_id
+        {
+            self.play_history.push(current);
+            if self.play_history.len() > PLAY_HISTORY_LIMIT {
+                self.play_history.remove(0);
             }
         }
         self.current_track_id = Some(id);

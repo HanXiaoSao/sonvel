@@ -15,6 +15,10 @@ use crate::ui::theme::{ThemeChoice, control_radius};
 
 pub use crate::ui::state::SettingsTab;
 
+type TabChangeCallback = Arc<dyn Fn(SettingsTab, &mut App) + 'static>;
+type ThemeChangeCallback = Arc<dyn Fn(ThemeChoice, &mut App) + 'static>;
+
+#[allow(clippy::too_many_arguments)]
 pub fn settings_view(
     tokens: &ThemeTokens,
     library_path: Option<&Path>,
@@ -38,8 +42,8 @@ pub fn settings_view(
         "扫描音乐目录"
     };
     let tokens = *tokens;
-    let on_tab_change: Arc<dyn Fn(SettingsTab, &mut App) + 'static> = Arc::new(on_tab_change);
-    let on_theme_change: Arc<dyn Fn(ThemeChoice, &mut App) + 'static> = Arc::new(on_theme_change);
+    let on_tab_change: TabChangeCallback = Arc::new(on_tab_change);
+    let on_theme_change: ThemeChangeCallback = Arc::new(on_theme_change);
 
     let content = match selected_tab {
         SettingsTab::Library => div()
@@ -123,7 +127,7 @@ pub fn settings_view(
 fn settings_nav(
     tokens: ThemeTokens,
     selected_tab: SettingsTab,
-    on_tab_change: Arc<dyn Fn(SettingsTab, &mut App) + 'static>,
+    on_tab_change: TabChangeCallback,
 ) -> impl IntoElement {
     let items = [
         (
@@ -194,7 +198,7 @@ fn settings_nav(
 fn appearance_view(
     tokens: ThemeTokens,
     theme_choice: ThemeChoice,
-    on_theme_change: Arc<dyn Fn(ThemeChoice, &mut App) + 'static>,
+    on_theme_change: ThemeChangeCallback,
 ) -> gpui_kit::AnyElement {
     let mut cards = div().flex().w_full().gap_3();
 

@@ -766,4 +766,30 @@ mod tests {
         assert_eq!(track.play_count, 0);
         assert!(!track.favorite);
     }
+
+    /// 搜索选型的观测入口：用 `cargo test search_query_plan -- --nocapture` 查看。
+    ///
+    /// 现状是 `LIKE '%kw%'`，前置通配符无法使用 B-tree 索引，因此计划里会出现
+    /// `SCAN tracks`。引入 FTS5 trigram 或前缀索引后，这里应变成 `SEARCH ... USING INDEX`。
+    /// 该测试只打印计划，不做性能断言，避免在 CI 上因数据规模不同而抖动。
+    #[test]
+    fn search_query_plan_is_visible_for_tuning() {
+        let repo = repository();
+        repo.upsert_batch(&[metadata("C:/music/a.mp3", "晴天", "周杰伦")])
+            .unwrap();
+
+        let connection = repo.lock().unwrap();
+        let plan = connection
+            .prepare("EXPLAIN QUERY PLAN SELECT id FROM tracks WHERE title LIKE '%晴天%'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+
+        for line in &plan {
+            eprintln!("search query plan: {line}");
+        }
+        assert!(!plan.is_empty(), "EXPLAIN QUERY PLAN should return rows");
+    }
 }

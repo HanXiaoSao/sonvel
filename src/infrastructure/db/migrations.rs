@@ -148,3 +148,73 @@ pub fn schema_version(connection: &Connection) -> Result<i64, RepositoryError> {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(map_sqlite_error)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::infrastructure::db::connection;
+
+    fn columns(connection: &Connection, table: &str) -> Vec<String> {
+        let mut statement = connection
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn fresh_database_reaches_latest_version_with_pinyin_columns() {
+        let mut conn = connection::open_memory().unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 0);
+
+        assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
+        assert_eq!(schema_version(&conn).unwrap(), LATEST_VERSION);
+
+        let columns = columns(&conn, "tracks");
+        for expected in ["title_pinyin", "artist_pinyin", "album_pinyin"] {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "missing column {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn upgrading_v1_database_preserves_existing_rows() {
+        let mut conn = connection::open_memory().unwrap();
+        // 模拟已发布过的 v1 旧库：只跑初始 schema，并写入一条曲目。
+        conn.execute_batch(V1_INITIAL_SCHEMA).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (
+                 path, title, artist, album, duration_ms, file_size, format, modified_at, added_at
+             ) VALUES ('C:/music/old.mp3', 'Old', 'Artist', 'Album', 1000, 10, 'mp3', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+
+        assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "migration must not drop existing library data");
+
+        let columns = columns(&conn, "tracks");
+        assert!(columns.iter().any(|column| column == "title_pinyin"));
+    }
+
+    #[test]
+    fn newer_schema_than_supported_is_rejected() {
+        let mut conn = connection::open_memory().unwrap();
+        conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+            .unwrap();
+
+        assert!(apply(&mut conn).is_err());
+    }
+}

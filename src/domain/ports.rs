@@ -84,6 +84,12 @@ pub struct ScanOutcome {
     pub tracks: Vec<TrackMetadata>,
     pub seen_paths: HashSet<PathBuf>,
     pub report: ScanReport,
+    /// 本次扫描是否完整遍历了所有应当访问的目录。
+    ///
+    /// 出现不可读的根目录、目录条目错误或中途取消时为 `false`。
+    /// 调用方**只有在 `complete == true` 时**才能据此清理失效记录；
+    /// 否则移动硬盘/NAS 短暂不可读会把曲库记录误删。
+    pub complete: bool,
 }
 
 /// 扫描取消开关。跨线程共享，UI 点"取消"时置位即可。
@@ -141,6 +147,10 @@ pub trait AudioOutputPort {
     fn set_volume(&mut self, volume: f32);
     fn get_position(&self) -> Duration;
     fn is_finished(&self) -> bool;
+    /// 重建底层输出设备。用于默认音频设备切换、拔出或输出流失效后恢复。
+    ///
+    /// 实现应保留当前音量；已播放内容是否保留由调用方决定（通常需要重新 seek）。
+    fn recover(&mut self) -> Result<(), AudioError>;
 }
 
 #[allow(dead_code, reason = "独占输出后端本期不实现，仅保留接口以固定分层边界")]

@@ -131,6 +131,8 @@ pub(crate) struct PlayerBarView {
 }
 
 impl PlayerBarView {
+    // 播放条一次性接收所有回调，拆成结构体只会增加间接层。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         state: Entity<PlayerBarState>,
         progress: Entity<ProgressBarView>,
@@ -212,6 +214,8 @@ impl Render for PlayerBarView {
     }
 }
 
+// 播放条把当前快照与全部回调一次传入，属于组合根函数。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn player_bar(
     current_track: Option<TrackSummary>,
     snapshot: PlaybackSnapshot,
@@ -240,7 +244,8 @@ pub(crate) fn player_bar(
     let toggle_label = match snapshot.status {
         PlaybackStatus::Playing => "暂停",
         PlaybackStatus::Paused => "继续",
-        PlaybackStatus::Stopped => "播放",
+        PlaybackStatus::Loading => "加载中",
+        PlaybackStatus::Stopped | PlaybackStatus::Error => "播放",
     };
 
     div()

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TrySendError, bounded};
 
 use crate::base::config::HotkeyAction;
 use crate::base::id::TrackId;
@@ -48,8 +48,12 @@ pub enum HotkeyCommand {
 pub enum PlaybackStatus {
     #[default]
     Stopped,
+    /// 已收到播放请求，正在打开/解码音频。
+    Loading,
     Playing,
     Paused,
+    /// 播放失败（文件损坏、设备不可用等）；与用户主动 Stop 区分。
+    Error,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +107,8 @@ pub enum AppEvent {
     PlaybackStatusChanged(PlaybackStatus),
     /// 当前曲目自然播放结束（不包含用户主动停止）。
     PlaybackEnded,
+    /// 播放失败：UI 据此给出可读提示，而不是静默回到 Stopped。
+    PlaybackFailed { path: PathBuf, reason: String },
     /// 系统托盘请求，由 UI 线程处理。
     TrayCommand(TrayCommand),
     /// 全局快捷键按下，由 UI 线程处理。
@@ -119,6 +125,8 @@ pub enum AppEvent {
         position: Duration,
         succeeded: bool,
     },
+    /// 扫描整体失败（目录不可读、数据库错误等）。
+    ScanFailed { reason: String },
     /// 单条曲目无法解析，仅用于诊断面板。
     TrackRejected {
         path: PathBuf,
@@ -183,25 +191,33 @@ fn is_low_value(event: &AppEvent) -> bool {
     )
 }
 
-/// 发送事件。队列满时优先丢弃最旧的进度事件；若没有进度事件，
-/// 则丢弃最旧一条后重发，保证关键状态不会无限积压。
+/// 发送事件。
+///
+/// 队列满时的策略按事件价值区分：
+/// - **进度事件**（扫描 / 播放进度）直接丢弃：下一帧会有更新值，旧值无保留价值；
+/// - **关键事件**（切歌、状态变化、播放结束、失败等）先尝试腾出一个低价值槽位，
+///   再用有限等待发送，避免"高负载下静默丢失状态"导致 UI 与引擎不同步。
 pub fn emit(sender: &EventSender, event: AppEvent) {
     match sender.sender.try_send(event) {
         Ok(()) => {}
         Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(event)) => {
-            let mut requeue = Vec::new();
-            for _ in 0..8 {
-                match sender.receiver.try_recv() {
-                    Ok(old) if is_low_value(&old) => break,
-                    Ok(old) => requeue.push(old),
-                    Err(_) => break,
-                }
+            if is_low_value(&event) {
+                return;
             }
-            for old in requeue {
-                let _ = sender.sender.try_send(old);
+            // 尝试移除并丢弃一条进度事件；若取到的是关键事件则原样放回。
+            if let Ok(old) = sender.receiver.try_recv()
+                && !is_low_value(&old)
+            {
+                let _ = sender.sender.send(old);
             }
-            let _ = sender.sender.try_send(event);
+            // 关键事件最多等待 100ms；正常情况下 UI 每帧都会消费，不会走到超时。
+            if let Err(SendTimeoutError::Timeout(event)) = sender
+                .sender
+                .send_timeout(event, Duration::from_millis(100))
+            {
+                tracing::warn!(?event, "event bus saturated, dropping critical event");
+            }
         }
     }
 }

@@ -10,6 +10,9 @@ use crate::ui::context::ThemeTokens;
 const LOAD_MORE_THRESHOLD: usize = 10;
 const COVER_SIZE: f32 = 32.0;
 
+type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn track_list(
     tokens: &ThemeTokens,
     tracks: &[TrackSummary],
@@ -24,7 +27,7 @@ pub(crate) fn track_list(
     let tokens = *tokens;
     let tracks = tracks.to_vec();
     let item_count = tracks.len();
-    let on_play_track: Arc<dyn Fn(TrackId, &mut App) + 'static> = Arc::new(on_play_track);
+    let on_play_track: PlayCallback = Arc::new(on_play_track);
 
     let mut list = div()
         .flex_1()

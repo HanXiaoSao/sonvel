@@ -114,11 +114,20 @@ impl LibraryService {
 
         let report = outcome.report;
         let upsert = self.repository.upsert_batch(&outcome.tracks)?;
-        for root in roots_to_clean {
-            if root.is_dir() {
-                self.repository
-                    .remove_missing_under(&root, &outcome.seen_paths)?;
+        // 只有完整遍历才允许清理失效记录。部分目录不可读时，
+        // `seen_paths` 缺少的是"没读到"而非"已删除"，贸然清理会丢数据。
+        if outcome.complete {
+            for root in roots_to_clean {
+                if root.is_dir() {
+                    self.repository
+                        .remove_missing_under(&root, &outcome.seen_paths)?;
+                }
             }
+        } else {
+            tracing::warn!(
+                roots = roots.len(),
+                "scan incomplete (unreadable directory or cancelled entry); skipped missing-file cleanup"
+            );
         }
         let total = self.repository.count(&TrackFilter::All)?;
 
@@ -154,9 +163,22 @@ impl LibraryService {
         let service = Arc::clone(self);
         thread::Builder::new()
             .name("sonvel-scan".to_owned())
-            .spawn(move || match service.scan(&roots, &control) {
-                Ok(_) | Err(LibraryError::Scanner(ScannerError::Cancelled)) => {}
-                Err(error) => tracing::warn!("library scan failed: {error}"),
+            .spawn(move || {
+                // 扫描期间的日志自动带 roots 字段，便于和播放/封面任务区分。
+                let span = tracing::info_span!("library_scan", roots = roots.len());
+                let _entered = span.enter();
+                match service.scan(&roots, &control) {
+                    Ok(_) | Err(LibraryError::Scanner(ScannerError::Cancelled)) => {}
+                    Err(error) => {
+                        tracing::warn!("library scan failed: {error}");
+                        bus::emit(
+                            &service.events,
+                            AppEvent::ScanFailed {
+                                reason: error.to_string(),
+                            },
+                        );
+                    }
+                }
             })
     }
 }

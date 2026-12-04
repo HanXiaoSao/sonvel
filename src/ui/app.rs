@@ -34,6 +34,18 @@ use crate::ui::theme::{ThemeChoice, apply_theme};
 const MAX_EVENTS_PER_FRAME: usize = 64;
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// UI 线程发送播放命令的最长等待时间；Actor 卡顿时宁可报错也不冻结界面。
+const PLAYER_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// toast 自动消失时间。
+const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// 全局错误提示。所有用户需要知道的失败都走这里，避免只留终端日志。
+struct Toast {
+    id: u64,
+    message: String,
+}
+
 pub struct Root {
     context: UiContext,
     focus_handle: FocusHandle,
@@ -53,6 +65,8 @@ pub struct Root {
     window_activation: Option<Subscription>,
     initial_library_load_requested: bool,
     event_pump_started: bool,
+    toast: Option<Toast>,
+    toast_seq: u64,
 }
 
 impl Root {
@@ -77,6 +91,8 @@ impl Root {
             window_activation: None,
             initial_library_load_requested: false,
             event_pump_started: false,
+            toast: None,
+            toast_seq: 0,
         }
     }
 
@@ -132,6 +148,16 @@ impl Root {
                 if let Some(id) = next_track {
                     self.request_track_play(id, cx);
                 }
+                None
+            }
+            AppEvent::PlaybackFailed { path, reason } => {
+                tracing::warn!(path = %path.display(), %reason, "playback failed");
+                self.show_toast(format!("无法播放：{reason}"), cx);
+                None
+            }
+            AppEvent::ScanFailed { reason } => {
+                tracing::warn!(%reason, "library scan failed");
+                self.show_toast(format!("扫描失败：{reason}"), cx);
                 None
             }
             AppEvent::PlaybackSeekCompleted {
@@ -372,7 +398,7 @@ impl Root {
                     .context
                     .services
                     .player_commands
-                    .send(PlayerCommand::SetVolume(volume))
+                    .send_timeout(PlayerCommand::SetVolume(volume), PLAYER_COMMAND_TIMEOUT)
                 {
                     tracing::error!(error = %error, "failed to send playback volume command");
                 }
@@ -399,6 +425,29 @@ impl Root {
         }
         let bindings = self.context.config.read(app).app_hotkeys.clone();
         app_action_for_keystroke(&bindings, keystroke)
+    }
+
+    /// 显示统一提示，4 秒后自动消失；新提示会替换旧提示。
+    fn show_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let id = self.toast_seq;
+        self.toast = Some(Toast {
+            id,
+            message: message.into(),
+        });
+        cx.notify();
+
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            executor.timer(TOAST_DURATION).await;
+            let _ = this.update(cx, |root, cx| {
+                if root.toast.as_ref().is_some_and(|toast| toast.id == id) {
+                    root.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn start_event_pump(&mut self, cx: &mut Context<Self>) {
@@ -614,7 +663,9 @@ impl Render for Root {
                         },
                         move |_app| {
                             stop_ui.update(_app, |state, _| state.cancel_playback_requests());
-                            if let Err(error) = stop_commands.send(PlayerCommand::Stop) {
+                            if let Err(error) = stop_commands
+                                .send_timeout(PlayerCommand::Stop, PLAYER_COMMAND_TIMEOUT)
+                            {
                                 tracing::error!(
                                     error = %error,
                                     "failed to send playback stop command"
@@ -626,9 +677,10 @@ impl Render for Root {
                         },
                         move |_app| {
                             let volume = volume_down_bar.read(_app).snapshot().volume;
-                            if let Err(error) = volume_down_commands
-                                .send(PlayerCommand::SetVolume((volume - 0.1).max(0.0)))
-                            {
+                            if let Err(error) = volume_down_commands.send_timeout(
+                                PlayerCommand::SetVolume((volume - 0.1).max(0.0)),
+                                PLAYER_COMMAND_TIMEOUT,
+                            ) {
                                 tracing::error!(
                                     error = %error,
                                     "failed to send playback volume command"
@@ -637,9 +689,10 @@ impl Render for Root {
                         },
                         move |_app| {
                             let volume = volume_up_bar.read(_app).snapshot().volume;
-                            if let Err(error) = volume_up_commands
-                                .send(PlayerCommand::SetVolume((volume + 0.1).min(1.0)))
-                            {
+                            if let Err(error) = volume_up_commands.send_timeout(
+                                PlayerCommand::SetVolume((volume + 0.1).min(1.0)),
+                                PLAYER_COMMAND_TIMEOUT,
+                            ) {
                                 tracing::error!(
                                     error = %error,
                                     "failed to send playback volume command"
@@ -824,15 +877,14 @@ impl Render for Root {
                                         .unwrap_or(Err("全局快捷键注册预检超时".to_owned()))
                                 },
                                 move |capturing, _app| {
-                                    if let Some(updates) = &hotkey_updates_for_capture {
-                                        if let Err(error) = updates
+                                    if let Some(updates) = &hotkey_updates_for_capture
+                                        && let Err(error) = updates
                                             .send(HotkeyCommand::SetCaptureMode(capturing))
-                                        {
-                                            tracing::error!(
-                                                error = %error,
-                                                "failed to suspend or restore global hotkeys for capture"
-                                            );
-                                        }
+                                    {
+                                        tracing::error!(
+                                            error = %error,
+                                            "failed to suspend or restore global hotkeys for capture"
+                                        );
                                     }
                                 },
                             )
@@ -1001,6 +1053,29 @@ impl Render for Root {
         if is_immersive {
             root = root.child(immersive_view);
         }
+        if let Some(toast) = &self.toast {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(64.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .rounded(px(8.0))
+                            .bg(tokens.surface)
+                            .border(px(1.0))
+                            .border_color(tokens.danger)
+                            .text_size(px(13.0 * tokens.font_scale))
+                            .text_color(tokens.danger)
+                            .child(toast.message.clone()),
+                    ),
+            );
+        }
         root
     }
 }
@@ -1030,10 +1105,11 @@ fn toggle_playback(
     let command = match player_bar_state.read(app).snapshot().status {
         PlaybackStatus::Playing => Some(PlayerCommand::Pause),
         PlaybackStatus::Paused => Some(PlayerCommand::Resume),
-        PlaybackStatus::Stopped => None,
+        PlaybackStatus::Loading => None,
+        PlaybackStatus::Stopped | PlaybackStatus::Error => None,
     };
     if let Some(command) = command {
-        if let Err(error) = player_commands.send(command) {
+        if let Err(error) = player_commands.send_timeout(command, PLAYER_COMMAND_TIMEOUT) {
             tracing::error!(error = %error, "failed to send playback toggle command");
         }
     } else if let Some(id) = ui_state.read(app).current_track_id {
@@ -1146,6 +1222,8 @@ fn next_track(
     }
 }
 
+// 播放请求要同时更新 UI 状态、播放条、正在播放面板与服务，属于组合根函数。
+#[allow(clippy::too_many_arguments)]
 fn request_track_play(
     id: TrackId,
     ui_state: gpui_kit::Entity<UiState>,
@@ -1185,7 +1263,7 @@ fn request_track_play(
         app,
     );
 
-    if let Some(player_bar_state) = player_bar_state {
+    if let Some(player_bar_state) = player_bar_state.as_ref() {
         player_bar_state.update(app, |state, cx| state.set_current_track(track, cx));
     }
 
@@ -1210,7 +1288,7 @@ fn request_track_play(
             return;
         }
 
-        match player_commands.send(PlayerCommand::Play(path)) {
+        match player_commands.send_timeout(PlayerCommand::Play(path), PLAYER_COMMAND_TIMEOUT) {
             Ok(()) => {
                 ui_state.update(cx, |state, _| state.mark_playback_started(id, generation));
             }
@@ -1235,10 +1313,13 @@ fn send_seek_command(
     app: &mut App,
 ) {
     ui_state.update(app, |state, _| state.prepare_manual_seek(request_id));
-    match player_commands.send(PlayerCommand::SeekWithId {
-        position,
-        request_id,
-    }) {
+    match player_commands.send_timeout(
+        PlayerCommand::SeekWithId {
+            position,
+            request_id,
+        },
+        PLAYER_COMMAND_TIMEOUT,
+    ) {
         Ok(()) => {}
         Err(error) => {
             progress.update(app, |state, cx| {
@@ -1288,13 +1369,14 @@ fn replay_current_track(
         player_commands.clone(),
         app,
     );
-    if status == PlaybackStatus::Paused {
-        if let Err(error) = player_commands.send(PlayerCommand::Resume) {
-            tracing::error!(
-                error = %error,
-                "failed to resume playback after single-track restart"
-            );
-        }
+    if status == PlaybackStatus::Paused
+        && let Err(error) =
+            player_commands.send_timeout(PlayerCommand::Resume, PLAYER_COMMAND_TIMEOUT)
+    {
+        tracing::error!(
+            error = %error,
+            "failed to resume playback after single-track restart"
+        );
     }
 }
 

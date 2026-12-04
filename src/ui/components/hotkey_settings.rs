@@ -27,6 +27,20 @@ struct CaptureTarget {
     action: HotkeyAction,
 }
 
+type SaveCallback = Box<
+    dyn Fn(
+            HashMap<HotkeyAction, String>,
+            HashMap<HotkeyAction, String>,
+            &mut App,
+        ) -> Result<(), String>
+        + 'static,
+>;
+type CaptureModeCallback = Box<dyn Fn(bool, &mut App) + 'static>;
+type ProbeCallback = Box<
+    dyn Fn(&HashMap<HotkeyAction, String>, &HashMap<HotkeyAction, String>) -> Result<(), String>
+        + 'static,
+>;
+
 pub struct HotkeySettings {
     app_bindings: HashMap<HotkeyAction, String>,
     global_bindings: HashMap<HotkeyAction, String>,
@@ -34,19 +48,9 @@ pub struct HotkeySettings {
     capture_focus: Vec<FocusHandle>,
     panel_focus: FocusHandle,
     tokens: ThemeTokens,
-    on_save: Box<
-        dyn Fn(
-                HashMap<HotkeyAction, String>,
-                HashMap<HotkeyAction, String>,
-                &mut App,
-            ) -> Result<(), String>
-            + 'static,
-    >,
-    on_capture_mode: Box<dyn Fn(bool, &mut App) + 'static>,
-    on_probe: Box<
-        dyn Fn(&HashMap<HotkeyAction, String>, &HashMap<HotkeyAction, String>) -> Result<(), String>
-            + 'static,
-    >,
+    on_save: SaveCallback,
+    on_capture_mode: CaptureModeCallback,
+    on_probe: ProbeCallback,
     message: Option<(String, bool)>,
     _keystroke_interceptor: Option<Subscription>,
 }
@@ -515,6 +519,8 @@ fn settings_section(
         )
 }
 
+// UI 行构建函数，参数即布局输入，拆结构体反而降低可读性。
+#[allow(clippy::too_many_arguments)]
 fn hotkey_row(
     target: CaptureTarget,
     binding: &str,

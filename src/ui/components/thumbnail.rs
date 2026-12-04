@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::{
     App, AppContext, BackgroundExecutor, Context, Entity, FontWeight, InteractiveElement,
@@ -20,18 +21,28 @@ use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::context::ThemeTokens;
 
+/// 行内播放回调类型别名，避免 `Arc<dyn Fn(...)>` 在字段与参数中重复展开。
+type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+
 const MAX_THUMBNAILS: usize = 500;
+/// 同时进行的缩略图解码任务上限。超出的行保持占位，下一次渲染再重试。
+const MAX_CONCURRENT_LOADS: usize = 8;
 const THUMB_SIZE: f32 = 32.0;
 /// 缩略图解码上限：64x64 RGBA 约 16KB，500 张也仅约 8MB。
 const MAX_THUMB_PIXELS: u32 = 64;
 
 struct Entry {
     row: Entity<TrackRowView>,
+    thumbnail: Entity<Thumbnail>,
 }
 
 struct Thumbnail {
     image: Option<Arc<RenderImage>>,
     loading: bool,
+    /// 每次派发加载递增；任务返回时用它判断结果是否已经过期。
+    generation: u64,
+    /// LRU 淘汰或行被复用时置位，任务返回后丢弃结果。
+    cancelled: bool,
 }
 
 impl Thumbnail {
@@ -39,6 +50,8 @@ impl Thumbnail {
         Self {
             image: None,
             loading: false,
+            generation: 0,
+            cancelled: false,
         }
     }
 
@@ -46,6 +59,11 @@ impl Thumbnail {
         self.image = image;
         self.loading = false;
         cx.notify();
+    }
+
+    fn cancel(&mut self) {
+        self.cancelled = true;
+        self.loading = false;
     }
 }
 
@@ -55,6 +73,8 @@ pub(crate) struct ThumbnailStore {
     renderer: SvgRenderer,
     entries: HashMap<TrackId, Entry>,
     order: VecDeque<TrackId>,
+    /// 当前正在解码的任务数，用于限制并发。
+    active: Arc<AtomicUsize>,
 }
 
 impl ThumbnailStore {
@@ -69,6 +89,7 @@ impl ThumbnailStore {
             renderer,
             entries: HashMap::new(),
             order: VecDeque::new(),
+            active: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -79,58 +100,73 @@ impl ThumbnailStore {
         tokens: ThemeTokens,
         index: usize,
         is_current: bool,
-        on_play: Arc<dyn Fn(TrackId, &mut App) + 'static>,
+        on_play: PlayCallback,
         cx: &mut Context<Self>,
     ) -> Entity<TrackRowView> {
         let track_id = track.id;
-        let is_new = !self.entries.contains_key(&track_id);
-        if is_new {
-            let thumbnail = cx.new(|_| Thumbnail::new());
-            let row = cx.new(|cx| TrackRowView::new(thumbnail.clone(), tokens, cx));
-            self.entries.insert(track_id, Entry { row });
-            self.schedule_load(track_id, thumbnail, cx);
-        }
-
-        let row = {
-            let entry = self
-                .entries
-                .get_mut(&track_id)
-                .expect("entry just inserted");
+        let (row, thumbnail) = {
+            let entry = self.entries.entry(track_id).or_insert_with(|| {
+                let thumbnail = cx.new(|_| Thumbnail::new());
+                let row = cx.new(|cx| TrackRowView::new(thumbnail.clone(), tokens, cx));
+                Entry { row, thumbnail }
+            });
             entry.row.update(cx, |row, cx| {
                 row.update_props(track, tokens, index, is_current, on_play, cx);
             });
-            entry.row.clone()
+            (entry.row.clone(), entry.thumbnail.clone())
         };
 
-        self.touch(track_id);
+        // 未加载完成的行每次可见时都尝试派发；超过并发上限时保留占位，
+        // 下一次渲染再重试，而不是一次性创建几百个解码任务。
+        self.schedule_load(track_id, thumbnail, cx);
+        self.touch(track_id, cx);
         row
     }
 
-    fn touch(&mut self, id: TrackId) {
+    fn touch(&mut self, id: TrackId, cx: &mut Context<Self>) {
         if let Some(position) = self.order.iter().position(|item| *item == id) {
             self.order.remove(position);
         }
         self.order.push_back(id);
 
         while self.order.len() > MAX_THUMBNAILS {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&oldest) {
+                // 被淘汰的行即使任务已派发也不再写回结果。
+                entry
+                    .thumbnail
+                    .update(cx, |thumbnail, _| thumbnail.cancel());
             }
         }
     }
 
     fn schedule_load(&self, id: TrackId, thumbnail: Entity<Thumbnail>, cx: &mut Context<Self>) {
-        thumbnail.update(cx, |thumbnail, cx| {
-            if thumbnail.loading {
-                return;
+        let active = self.active.clone();
+        let generation = thumbnail.update(cx, |thumbnail, cx| {
+            if thumbnail.loading || thumbnail.image.is_some() {
+                return None;
+            }
+            // 先占一个并发名额；超限时立即归还，等下一次渲染重试。
+            if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_LOADS {
+                active.fetch_sub(1, Ordering::AcqRel);
+                return None;
             }
             thumbnail.loading = true;
+            thumbnail.cancelled = false;
+            thumbnail.generation = thumbnail.generation.wrapping_add(1);
             cx.notify();
+            Some(thumbnail.generation)
         });
+        let Some(generation) = generation else {
+            return;
+        };
 
         let library = self.library.clone();
         let executor = self.executor.clone();
         let renderer = self.renderer.clone();
+        let active = self.active.clone();
 
         cx.spawn(async move |_, cx| {
             let result = executor
@@ -152,8 +188,14 @@ impl ThumbnailStore {
                 })
                 .await;
 
+            active.fetch_sub(1, Ordering::AcqRel);
             let image = result.flatten();
-            thumbnail.update(cx, |thumbnail, cx| thumbnail.finish(image, cx));
+            thumbnail.update(cx, |thumbnail, cx| {
+                // 行被 LRU 淘汰或已重新派发时，结果已经过期，直接丢弃。
+                if thumbnail.generation == generation && !thumbnail.cancelled {
+                    thumbnail.finish(image, cx);
+                }
+            });
         })
         .detach();
     }
@@ -164,7 +206,7 @@ pub(crate) struct TrackRowView {
     tokens: ThemeTokens,
     index: usize,
     is_current: bool,
-    on_play: Arc<dyn Fn(TrackId, &mut App) + 'static>,
+    on_play: PlayCallback,
     thumbnail: Entity<Thumbnail>,
     _thumbnail_subscription: Subscription,
 }
@@ -195,7 +237,7 @@ impl TrackRowView {
         tokens: ThemeTokens,
         index: usize,
         is_current: bool,
-        on_play: Arc<dyn Fn(TrackId, &mut App) + 'static>,
+        on_play: PlayCallback,
         cx: &mut Context<Self>,
     ) {
         let changed = self.track != track

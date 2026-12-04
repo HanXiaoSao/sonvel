@@ -74,4 +74,16 @@ impl AudioOutputPort for RodioAudioOutput {
     fn is_finished(&self) -> bool {
         self.sink.empty()
     }
+
+    fn recover(&mut self) -> Result<(), AudioError> {
+        let volume = self.sink.volume();
+        let stream = OutputStreamBuilder::open_default_stream()
+            .map_err(|error| AudioError::Output(error.to_string()))?;
+        let sink = Sink::connect_new(stream.mixer());
+        sink.set_volume(volume);
+        // 先替换 sink 再替换 stream：旧 sink 先释放，避免短暂持有已失效的 mixer。
+        self.sink = sink;
+        self._stream = stream;
+        Ok(())
+    }
 }

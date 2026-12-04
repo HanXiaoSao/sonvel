@@ -44,6 +44,13 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_W
 [dev-dependencies]
 gpui-kit = { version = "=0.11.0", features = ["test-support"] }
 
+[profile.release]
+# 发布体积与性能收敛：薄 LTO + 单 codegen 单元 + 去符号。
+# 不启用 panic = "abort"：需先确认 GPUI 是否依赖 unwind 做错误恢复。
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [profile.dev]
 opt-level = 1
 
