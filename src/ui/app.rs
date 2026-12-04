@@ -384,6 +384,11 @@ impl Root {
                     self.context.services.player_commands.clone(),
                     app,
                 );
+                if self.window_focused {
+                    let message = format!("{} / {}", format_clock(target), format_clock(duration));
+                    let ui = self.context.ui.clone();
+                    ui.update(app, |state, cx| state.show_osd(message, cx));
+                }
             }
             HotkeyAction::VolumeUp | HotkeyAction::VolumeDown => {
                 let Some(player_bar) = self.player_bar_state.as_ref() else {
@@ -402,6 +407,16 @@ impl Root {
                     .send_timeout(PlayerCommand::SetVolume(volume), PLAYER_COMMAND_TIMEOUT)
                 {
                     tracing::error!(error = %error, "failed to send playback volume command");
+                }
+                if self.window_focused {
+                    let percent = (volume * 100.0).round() as i32;
+                    let message = if percent == 0 {
+                        "静音".to_owned()
+                    } else {
+                        format!("音量 {percent}%")
+                    };
+                    let ui = self.context.ui.clone();
+                    ui.update(app, |state, cx| state.show_osd(message, cx));
                 }
             }
         }
@@ -529,6 +544,8 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let context = &self.context;
         let tokens = context.tokens(cx);
+        // 提前取出浮层文案：后面的布局会把 `cx` 移进闭包。
+        let hotkey_osd = context.ui.read(cx).osd().map(str::to_owned);
         if self.window_activation.is_none() {
             let focused = window.is_window_active();
             self.window_focused = focused;
@@ -1024,6 +1041,27 @@ impl Render for Root {
         if is_immersive {
             root = root.child(immersive_view);
         }
+        if let Some(osd) = hotkey_osd {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(84.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px_3()
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(tokens.foreground)
+                            .text_color(tokens.background)
+                            .text_size(px(12.0))
+                            .child(osd),
+                    ),
+            );
+        }
         if let Some(toast) = &self.toast {
             root = root.child(
                 div()
@@ -1414,4 +1452,10 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
             .detach();
     })
     .detach();
+}
+
+/// `mm:ss` 时间文本，供快捷键浮层使用。
+fn format_clock(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }

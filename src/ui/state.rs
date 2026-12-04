@@ -272,6 +272,9 @@ pub struct UiState {
     pub show_left_sidebar: bool,
     pub show_right_panel: bool,
     pub is_immersive: bool,
+    /// 快捷键触发的一次性浮层文案。
+    osd: Option<String>,
+    osd_seq: u64,
     pub sidebar_selection: SidebarItem,
     pub settings_tab: SettingsTab,
     pub nav_history: Vec<NavState>,
@@ -332,6 +335,8 @@ impl Default for UiState {
             show_left_sidebar: true,
             show_right_panel: true,
             is_immersive: false,
+            osd: None,
+            osd_seq: 0,
             sidebar_selection: SidebarItem::LocalMusic,
             settings_tab: SettingsTab::Library,
             nav_history: Vec::new(),
@@ -593,6 +598,32 @@ impl UiState {
     }
 
     /// 沉浸页与普通视图之间来回切换。
+    /// 快捷键浮层文案；`show_osd` 写入后会自动清除。
+    pub fn osd(&self) -> Option<&str> {
+        self.osd.as_deref()
+    }
+
+    /// 展示一次快捷键提示，1.2 秒后自动消失。
+    pub fn show_osd(&mut self, message: String, cx: &mut Context<Self>) {
+        self.osd_seq = self.osd_seq.wrapping_add(1);
+        let id = self.osd_seq;
+        self.osd = Some(message);
+        cx.notify();
+
+        cx.spawn(async move |state, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1200))
+                .await;
+            let _ = state.update(cx, |state, cx| {
+                if state.osd_seq == id {
+                    state.osd = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn toggle_immersive(&mut self, cx: &mut Context<Self>) {
         self.set_immersive(!self.is_immersive, cx);
     }
