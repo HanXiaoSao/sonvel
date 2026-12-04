@@ -72,7 +72,9 @@ fn immersive_layout(
         .absolute()
         .top_0()
         .left_0()
-        .size_full()
+        .right_0()
+        // 底部留出播放条高度：沉浸页与播放条同时可见，点播放条空白处可退出。
+        .bottom(px(72.0))
         .occlude()
         .flex()
         .flex_col()

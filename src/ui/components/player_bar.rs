@@ -133,11 +133,10 @@ pub(crate) struct PlayerBarView {
     on_toggle_play: PlayerAction,
     on_previous: PlayerAction,
     on_next: PlayerAction,
-    on_stop: PlayerAction,
     on_cycle_mode: PlayerAction,
     on_volume_down: PlayerAction,
     on_volume_up: PlayerAction,
-    on_enter_immersive: PlayerAction,
+    on_toggle_immersive: PlayerAction,
 }
 
 impl PlayerBarView {
@@ -151,11 +150,10 @@ impl PlayerBarView {
         on_toggle_play: impl Fn(&mut App) + 'static,
         on_previous: impl Fn(&mut App) + 'static,
         on_next: impl Fn(&mut App) + 'static,
-        on_stop: impl Fn(&mut App) + 'static,
         on_cycle_mode: impl Fn(&mut App) + 'static,
         on_volume_down: impl Fn(&mut App) + 'static,
         on_volume_up: impl Fn(&mut App) + 'static,
-        on_enter_immersive: impl Fn(&mut App) + 'static,
+        on_toggle_immersive: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -165,11 +163,10 @@ impl PlayerBarView {
             on_toggle_play: Arc::new(on_toggle_play),
             on_previous: Arc::new(on_previous),
             on_next: Arc::new(on_next),
-            on_stop: Arc::new(on_stop),
             on_cycle_mode: Arc::new(on_cycle_mode),
             on_volume_down: Arc::new(on_volume_down),
             on_volume_up: Arc::new(on_volume_up),
-            on_enter_immersive: Arc::new(on_enter_immersive),
+            on_toggle_immersive: Arc::new(on_toggle_immersive),
         }
     }
 
@@ -205,11 +202,10 @@ impl Render for PlayerBarView {
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
         let on_previous = Arc::clone(&self.on_previous);
         let on_next = Arc::clone(&self.on_next);
-        let on_stop = Arc::clone(&self.on_stop);
         let on_cycle_mode = Arc::clone(&self.on_cycle_mode);
         let on_volume_down = Arc::clone(&self.on_volume_down);
         let on_volume_up = Arc::clone(&self.on_volume_up);
-        let on_enter_immersive = Arc::clone(&self.on_enter_immersive);
+        let on_toggle_immersive = Arc::clone(&self.on_toggle_immersive);
         player_bar(
             current_track,
             snapshot,
@@ -219,11 +215,10 @@ impl Render for PlayerBarView {
             move |app| on_toggle_play(app),
             move |app| on_previous(app),
             move |app| on_next(app),
-            move |app| on_stop(app),
             move |app| on_cycle_mode(app),
             move |app| on_volume_down(app),
             move |app| on_volume_up(app),
-            move |app| on_enter_immersive(app),
+            move |app| on_toggle_immersive(app),
         )
     }
 }
@@ -239,11 +234,10 @@ pub(crate) fn player_bar(
     on_toggle_play: impl Fn(&mut App) + 'static,
     on_previous: impl Fn(&mut App) + 'static,
     on_next: impl Fn(&mut App) + 'static,
-    on_stop: impl Fn(&mut App) + 'static,
     on_cycle_mode: impl Fn(&mut App) + 'static,
     on_volume_down: impl Fn(&mut App) + 'static,
     on_volume_up: impl Fn(&mut App) + 'static,
-    on_enter_immersive: impl Fn(&mut App) + 'static,
+    on_toggle_immersive: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens_value = *tokens;
     let text_size = px(13.0 * tokens.font_scale);
@@ -365,13 +359,6 @@ pub(crate) fn player_bar(
                         .hit_size(32.0)
                         .icon_size(18.0),
                     move |_, app| on_next(app),
-                ))
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new("stop-track", gpui_kit::assets::IconName::Square, "停止")
-                        .hit_size(32.0)
-                        .icon_size(15.0),
-                    move |_, app| on_stop(app),
                 )),
         );
 
@@ -381,7 +368,7 @@ pub(crate) fn player_bar(
         .h(px(PLAYER_BAR_HEIGHT))
         .w_full()
         .bg(tokens.status_bar)
-        .on_click(move |_, _, app| on_enter_immersive(app))
+        .on_click(move |_, _, app| on_toggle_immersive(app))
         .child(
             div()
                 .h_full()

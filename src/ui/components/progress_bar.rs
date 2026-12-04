@@ -15,6 +15,8 @@ pub(crate) struct ProgressBarState {
     is_dragging: bool,
     /// 鼠标是否停在进度层上；决定轨道从细线展开成可拖动的进度条。
     is_hovered: bool,
+    /// 鼠标在轨道上的相对位置，用于悬浮气泡显示时间。
+    hover_fraction: Option<f32>,
     total: Duration,
     next_seek_id: u64,
     pending_seek: Option<(u64, f64)>,
@@ -26,6 +28,7 @@ impl ProgressBarState {
             value: 0.0,
             is_dragging: false,
             is_hovered: false,
+            hover_fraction: None,
             total: Duration::ZERO,
             next_seek_id: 0,
             pending_seek: None,
@@ -157,6 +160,16 @@ impl ProgressBarState {
     pub(crate) fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if self.is_hovered != hovered {
             self.is_hovered = hovered;
+            if !hovered {
+                self.hover_fraction = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_hover_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        if self.hover_fraction != Some(fraction) {
+            self.hover_fraction = Some(fraction);
             cx.notify();
         }
     }
@@ -172,6 +185,11 @@ impl ProgressBarState {
         let track_height = if expanded { 4.0 } else { 2.0 };
         let thumb_size = if self.is_dragging { 14.0 } else { 12.0 };
 
+        // 轨道用前景色压暗，保证明暗主题下都能看出「有一条进度」；
+        // 滑块用前景色并加一圈背景色的环，避免和填充色糊在一起。
+        let track_color = tokens
+            .muted_foreground
+            .opacity(if expanded { 0.35 } else { 0.25 });
         let mut bar = div()
             .relative()
             .w_full()
@@ -183,7 +201,7 @@ impl ProgressBarState {
                     .left_0()
                     .right_0()
                     .h(px(track_height))
-                    .bg(tokens.border),
+                    .bg(track_color),
             )
             .child(
                 div()
@@ -196,16 +214,21 @@ impl ProgressBarState {
             );
 
         if expanded {
-            bar = bar.child(
-                div()
-                    .absolute()
-                    .top(px(track_height / 2.0 - thumb_size / 2.0))
-                    .left(relative(value))
-                    .ml(px(-thumb_size / 2.0))
-                    .size(px(thumb_size))
-                    .rounded_full()
-                    .bg(tokens.accent),
-            );
+            let fraction = self.hover_fraction.unwrap_or(value);
+            bar = bar
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(track_height / 2.0 - thumb_size / 2.0))
+                        .left(relative(value))
+                        .ml(px(-thumb_size / 2.0))
+                        .size(px(thumb_size))
+                        .rounded_full()
+                        .border(px(2.0))
+                        .border_color(tokens.background)
+                        .bg(tokens.foreground),
+                )
+                .child(time_bubble(tokens, fraction, self.total));
         }
         bar
     }
@@ -293,9 +316,18 @@ impl Render for ProgressBarView {
         .left_0()
         .size_full();
         let hover_state = self.state.clone();
+        let hover_state_move = self.state.clone();
+        let move_bounds = Rc::clone(&mouse_bounds);
         element
             .child(global_mouse_events)
             .id("player-progress")
+            .on_mouse_move(move |event, _, app| {
+                let (bar_left, bar_width) = move_bounds.get();
+                let fraction = position_fraction(event.position.x.as_f32(), bar_left, bar_width);
+                hover_state_move.update(app, |progress, cx| {
+                    progress.set_hover_fraction(fraction as f32, cx)
+                });
+            })
             .on_hover(move |hovered, _, app| {
                 let hovered = *hovered;
                 hover_state.update(app, |progress, cx| progress.set_hovered(hovered, cx));
@@ -310,6 +342,33 @@ impl Render for ProgressBarView {
                 }
             })
     }
+}
+
+/// 悬浮 / 拖动时显示在轨道上方的「当前 / 总时长」气泡。
+///
+/// 左右各留 6% 的余量，避免鼠标拖到两端时气泡被窗口裁掉。
+fn time_bubble(tokens: &ThemeTokens, fraction: f32, total: Duration) -> impl IntoElement {
+    let clamped = fraction.clamp(0.06, 0.94);
+    let position = total.mul_f64(f64::from(fraction.clamp(0.0, 1.0)));
+    let label = format!("{} / {}", format_time(position), format_time(total));
+
+    div()
+        .absolute()
+        .top(px(-26.0))
+        .left(relative(clamped))
+        .ml(px(-40.0))
+        .px_2()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(tokens.foreground)
+        .text_color(tokens.background)
+        .text_size(px(11.0))
+        .child(label)
+}
+
+fn format_time(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 fn position_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f64 {

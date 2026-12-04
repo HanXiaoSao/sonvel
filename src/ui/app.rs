@@ -620,8 +620,6 @@ impl Render for Root {
                 let volume_down_commands = context.services.player_commands.clone();
                 let volume_down_bar = player_bar_state.clone();
                 let volume_up_commands = context.services.player_commands.clone();
-                let stop_commands = context.services.player_commands.clone();
-                let stop_ui = context.ui.clone();
                 let volume_up_bar = player_bar_state.clone();
                 let immersive_ui = context.ui.clone();
                 let play_mode = context.ui.read(cx).play_mode();
@@ -662,17 +660,6 @@ impl Render for Root {
                                 next_commands.clone(),
                                 app,
                             );
-                        },
-                        move |_app| {
-                            stop_ui.update(_app, |state, _| state.cancel_playback_requests());
-                            if let Err(error) = stop_commands
-                                .send_timeout(PlayerCommand::Stop, PLAYER_COMMAND_TIMEOUT)
-                            {
-                                tracing::error!(
-                                    error = %error,
-                                    "failed to send playback stop command"
-                                );
-                            }
                         },
                         move |_app| {
                             mode_ui.update(_app, |state, cx| state.cycle_play_mode(cx));

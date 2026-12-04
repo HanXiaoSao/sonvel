@@ -835,13 +835,6 @@ impl UiState {
         self.active_playback_generation = None;
     }
 
-    pub(crate) fn cancel_playback_requests(&mut self) {
-        self.active_playback_generation = None;
-        self.pending_next_track = None;
-        self.pending_seek_playback = None;
-        self.user_stopped = true;
-    }
-
     pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
         self.pending_next_track = None;
         self.active_playback_generation = None;
