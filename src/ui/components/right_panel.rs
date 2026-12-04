@@ -6,38 +6,26 @@ use crate::ui::components::queue_panel::queue_panel;
 use crate::ui::context::ThemeTokens;
 use crate::ui::state::PanelKind;
 
-#[allow(clippy::too_many_arguments)]
+/// 右侧面板。
+///
+/// 「收起」与「切换视图」的入口统一在窗口标题栏 / 顶栏，面板头部不再重复提供，
+/// 避免同一个动作出现两个按钮（旧版本头部同时有 `[视图]` 与 `[收起]`）。
 pub fn right_panel(
     cx: &App,
     tokens: &ThemeTokens,
     panel_kind: PanelKind,
     now_playing: Entity<NowPlayingView>,
-    on_toggle_view: impl Fn(&mut App) + 'static,
     on_enter_fullscreen: impl Fn(&mut App) + 'static,
-    on_close: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     match panel_kind {
         PanelKind::Hidden => div().w(px(0.0)).h_full().into_any_element(),
-        PanelKind::NowPlaying => panel_shell(
-            tokens,
-            "正在播放",
-            now_playing,
-            true,
-            on_toggle_view,
-            on_enter_fullscreen,
-            on_close,
-        )
-        .into_any_element(),
-        PanelKind::Queue => panel_shell(
-            tokens,
-            "播放队列",
-            queue_panel(cx, tokens),
-            true,
-            on_toggle_view,
-            on_enter_fullscreen,
-            on_close,
-        )
-        .into_any_element(),
+        PanelKind::NowPlaying => {
+            panel_shell(tokens, "正在播放", now_playing, on_enter_fullscreen).into_any_element()
+        }
+        PanelKind::Queue => {
+            panel_shell(tokens, "播放队列", queue_panel(cx, tokens), on_enter_fullscreen)
+                .into_any_element()
+        }
     }
 }
 
@@ -46,22 +34,9 @@ fn panel_shell(
     tokens: &ThemeTokens,
     title: &'static str,
     body: impl IntoElement,
-    show_fullscreen: bool,
-    on_toggle_view: impl Fn(&mut App) + 'static,
     on_enter_fullscreen: impl Fn(&mut App) + 'static,
-    on_close: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let text_size = px(13.0 * tokens.font_scale);
-    let mut actions = div().w(px(124.0)).flex().justify_end().gap_1();
-    if show_fullscreen {
-        actions = actions.child(text_button(
-            "enter-immersive",
-            "[全屏]",
-            tokens,
-            on_enter_fullscreen,
-        ));
-    }
-    actions = actions.child(text_button("close-right-panel", "[收起]", tokens, on_close));
 
     div()
         .w(px(320.0))
@@ -79,12 +54,14 @@ fn panel_shell(
                 .px_2()
                 .border_b(px(1.0))
                 .border_color(tokens.border)
-                .child(div().w(px(64.0)).flex().justify_start().child(text_button(
-                    "toggle-right-view",
-                    "[视图]",
-                    tokens,
-                    on_toggle_view,
-                )))
+                .child(
+                    div().w(px(64.0)).flex().justify_start().child(text_button(
+                        "enter-immersive",
+                        "[全屏]",
+                        tokens,
+                        on_enter_fullscreen,
+                    )),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -95,7 +72,7 @@ fn panel_shell(
                         .text_center()
                         .child(title),
                 )
-                .child(actions),
+                .child(div().w(px(64.0))),
         )
         .child(body)
 }

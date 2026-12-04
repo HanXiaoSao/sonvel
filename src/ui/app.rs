@@ -763,9 +763,7 @@ impl Render for Root {
         let back_state = context.ui.clone();
         let left_toggle_state = context.ui.clone();
         let right_toggle_state = context.ui.clone();
-        let view_toggle_state = context.ui.clone();
         let fullscreen_state = context.ui.clone();
-        let close_panel_state = context.ui.clone();
         let panel_kind = context.ui.read(cx).right_panel;
         let show_left_sidebar = context.ui.read(cx).show_left_sidebar;
         let show_right_panel = context.ui.read(cx).show_right_panel;
@@ -792,14 +790,8 @@ impl Render for Root {
         let on_toggle_right_panel = move |app: &mut App| {
             right_toggle_state.update(app, |state, cx| state.toggle_right_panel_visible(cx));
         };
-        let on_toggle_view = move |app: &mut App| {
-            view_toggle_state.update(app, |state, cx| state.toggle_right_panel_view(cx));
-        };
         let on_enter_fullscreen = move |app: &mut App| {
             fullscreen_state.update(app, |state, cx| state.set_immersive(true, cx));
-        };
-        let on_close_right_panel = move |app: &mut App| {
-            close_panel_state.update(app, |state, cx| state.hide_right_panel(cx));
         };
         let main_content = match selected_sidebar {
             SidebarItem::Settings => {
@@ -1042,9 +1034,7 @@ impl Render for Root {
                             &tokens,
                             panel_kind,
                             now_playing_view,
-                            on_toggle_view,
                             on_enter_fullscreen,
-                            on_close_right_panel,
                         ))
                     }),
             )
