@@ -77,57 +77,59 @@ fn main() {
         }
     }
 
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        theme::init_kit_theme(cx, ThemeChoice::parse(&config.theme));
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets::new(""))
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            theme::init_kit_theme(cx, ThemeChoice::parse(&config.theme));
 
-        let tray = match SystemTray::initialize(event_sender.clone()) {
-            Ok(tray) => Some(tray),
-            Err(error) => {
-                tracing::error!(error = %error, "failed to initialize system tray");
-                None
+            let tray = match SystemTray::initialize(event_sender.clone()) {
+                Ok(tray) => Some(tray),
+                Err(error) => {
+                    tracing::error!(error = %error, "failed to initialize system tray");
+                    None
+                }
+            };
+            cx.set_global(SystemIntegrationsLifetime {
+                _tray: tray,
+                _hotkeys: hotkey_runtime,
+            });
+            let config_state = cx.new(|_| config);
+            let theme_state = cx.new(|_| theme_overlay);
+            let ui_state = cx.new(|_| UiState::default());
+            let context = UiContext::new(
+                services.clone(),
+                config_state.clone(),
+                theme_state,
+                ui_state,
+            );
+
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(
+                    None,
+                    size(px(1280.0), px(720.0)),
+                    cx,
+                )),
+                ..Default::default()
+            };
+
+            let window = gpui_kit::open_window(options, cx, move |_, cx| {
+                let context = context;
+                let root = cx.new(|cx| Root::new(context, cx));
+                root.update(cx, |root, cx| root.start_event_pump(cx));
+                root
+            });
+            match window {
+                Ok((window_handle, root_entity)) => {
+                    root_entity.update(cx, |root, _| {
+                        root.set_window_handle(window_handle);
+                    });
+                }
+                Err(error) => {
+                    eprintln!("failed to open window: {error}");
+                }
             }
-        };
-        cx.set_global(SystemIntegrationsLifetime {
-            _tray: tray,
-            _hotkeys: hotkey_runtime,
         });
-        let config_state = cx.new(|_| config);
-        let theme_state = cx.new(|_| theme_overlay);
-        let ui_state = cx.new(|_| UiState::default());
-        let context = UiContext::new(
-            services.clone(),
-            config_state.clone(),
-            theme_state,
-            ui_state,
-        );
-
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(
-                None,
-                size(px(1280.0), px(720.0)),
-                cx,
-            )),
-            ..Default::default()
-        };
-
-        let window = gpui_kit::open_window(options, cx, move |_, cx| {
-            let context = context;
-            let root = cx.new(|cx| Root::new(context, cx));
-            root.update(cx, |root, cx| root.start_event_pump(cx));
-            root
-        });
-        match window {
-            Ok((window_handle, root_entity)) => {
-                root_entity.update(cx, |root, _| {
-                    root.set_window_handle(window_handle);
-                });
-            }
-            Err(error) => {
-                eprintln!("failed to open window: {error}");
-            }
-        }
-    });
     if let Err(error) = player_actor.shutdown() {
         tracing::warn!(error = %error, "player actor did not shut down cleanly");
     }

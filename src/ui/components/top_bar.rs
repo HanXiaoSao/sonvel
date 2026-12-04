@@ -1,11 +1,10 @@
-use gpui_kit::component::Disableable;
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName;
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window, div,
     px,
 };
 
-use crate::ui::components::common::text_button;
+use crate::ui::components::common::{IconButtonSpec, icon_button};
 use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::context::ThemeTokens;
 
@@ -21,15 +20,15 @@ pub(crate) fn top_bar(
     search_box: Entity<SearchBoxState>,
 ) -> impl IntoElement {
     let text_size = px(13.0 * tokens.font_scale);
-    let left_label = if show_left_sidebar {
-        "折叠左栏"
+    let (left_icon, left_label) = if show_left_sidebar {
+        (IconName::PanelLeftClose, "收起侧边栏")
     } else {
-        "展开左栏"
+        (IconName::PanelLeftOpen, "展开侧边栏")
     };
-    let right_label = if show_right_panel {
-        "折叠右栏"
+    let (right_icon, right_label) = if show_right_panel {
+        (IconName::PanelRightClose, "收起右侧面板")
     } else {
-        "展开右栏"
+        (IconName::PanelRightOpen, "展开右侧面板")
     };
 
     div()
@@ -49,19 +48,17 @@ pub(crate) fn top_bar(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(text_button(
-                    "toggle-left-sidebar",
-                    left_label,
+                .child(icon_button(
                     tokens,
-                    on_toggle_left_sidebar,
+                    IconButtonSpec::new("toggle-left-sidebar", left_icon, left_label),
+                    move |_, app| on_toggle_left_sidebar(app),
                 ))
-                .child(
-                    Button::new("top-bar-back")
-                        .label("[<]")
-                        .compact()
-                        .disabled(!can_back)
-                        .on_click(move |_, window, app| on_back(window, app)),
-                )
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new("top-bar-back", IconName::ArrowLeft, "返回上一视图")
+                        .enabled(can_back),
+                    move |window, app| on_back(window, app),
+                ))
                 .child(
                     div()
                         .text_size(text_size)
@@ -84,11 +81,10 @@ pub(crate) fn top_bar(
                 .min_w(px(0.0))
                 .flex()
                 .justify_end()
-                .child(text_button(
-                    "toggle-right-panel",
-                    right_label,
+                .child(icon_button(
                     tokens,
-                    on_toggle_right_panel,
+                    IconButtonSpec::new("toggle-right-panel", right_icon, right_label),
+                    move |_, app| on_toggle_right_panel(app),
                 )),
         )
 }

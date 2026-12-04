@@ -1,6 +1,7 @@
+use gpui_kit::assets::IconName;
 use gpui_kit::{App, Entity, IntoElement, ParentElement, Styled, div, px};
 
-use crate::ui::components::common::text_button;
+use crate::ui::components::common::{IconButtonSpec, icon_button};
 use crate::ui::components::now_playing::NowPlayingView;
 use crate::ui::components::queue_panel::queue_panel;
 use crate::ui::context::ThemeTokens;
@@ -22,10 +23,13 @@ pub fn right_panel(
         PanelKind::NowPlaying => {
             panel_shell(tokens, "正在播放", now_playing, on_enter_fullscreen).into_any_element()
         }
-        PanelKind::Queue => {
-            panel_shell(tokens, "播放队列", queue_panel(cx, tokens), on_enter_fullscreen)
-                .into_any_element()
-        }
+        PanelKind::Queue => panel_shell(
+            tokens,
+            "播放队列",
+            queue_panel(cx, tokens),
+            on_enter_fullscreen,
+        )
+        .into_any_element(),
     }
 }
 
@@ -55,11 +59,12 @@ fn panel_shell(
                 .border_b(px(1.0))
                 .border_color(tokens.border)
                 .child(
-                    div().w(px(64.0)).flex().justify_start().child(text_button(
-                        "enter-immersive",
-                        "[全屏]",
+                    div().w(px(64.0)).flex().justify_start().child(icon_button(
                         tokens,
-                        on_enter_fullscreen,
+                        IconButtonSpec::new("enter-immersive", IconName::Maximize, "沉浸式全屏")
+                            .hit_size(26.0)
+                            .icon_size(14.0),
+                        move |_, app| on_enter_fullscreen(app),
                     )),
                 )
                 .child(
