@@ -1,67 +1,48 @@
-//! 让窗口外框与当前应用主题保持一致。
+//! 窗口外壳的 Windows 适配：客户区铺满窗口 + 外观跟随主题。
 //!
-//! 自绘标题栏后，客户区只覆盖到窗口顶部：`WM_NCCALCSIZE` 只把顶边还原，
-//! 左右下三边各留 1px 非客户区。这 1px 由 DWM 按「沉浸式深色模式」着色，
-//! 而 GPUI 只在创建窗口时按**系统**外观设置一次该属性。
+//! # 为什么要接管 `WM_NCCALCSIZE`
 //!
-//! 于是「系统深色 + 应用浅色」时，浅色界面周围会露出一圈近黑的细边。
-//! 这里把深色模式与边框色都对齐到应用主题，浅色像浅色、深色像深色。
+//! 自绘标题栏时 GPUI 只把客户区往上扩到窗口顶部，左右下三边各留约 1px
+//! 非客户区。那一圈既没有 UI 绘制，也不是想要的描边——浅色主题下会露出
+//! 一条深色细线，而且**只有三条边**，看起来像漏画了顶边。
 //!
-//! 仅 Windows 生效；其他平台是空实现。
+//! DWM 的 `DWMWA_BORDER_COLOR` 改不动它（实测无效），因为那块像素根本不在
+//! 客户区里。所以这里直接接管 `WM_NCCALCSIZE`，把客户区扩到整个窗口矩形；
+//! 作为交换，边缘缩放的命中区必须自己算（`WM_NCHITTEST`），否则窗口拖不动大小。
+//!
+//! 其余消息一律原样转发给 GPUI 自己的窗口过程，不改变任何输入行为。
+//! 仅 Windows 生效；其他平台为空实现。
 
-use gpui_kit::{Hsla, Window};
+use gpui_kit::Window;
 
-/// 把窗口的 DWM 外观（深色模式 + 1px 边框色）对齐到给定主题。
-pub fn sync(window: &Window, is_dark: bool, background: Hsla) {
+/// 边缘缩放的可抓取宽度（DIP，实际物理像素按 DPI 换算）。
+const RESIZE_BAND_DIP: i32 = 5;
+
+/// 把窗口外观与主题对齐，并在首次调用时安装客户区铺满所需的窗口过程。
+pub fn sync(window: &Window, is_dark: bool) {
     #[cfg(windows)]
     {
-        use std::mem::size_of;
-
-        use windows_sys::Win32::Graphics::Dwm::{
-            DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
-        };
-
         let Some(hwnd) = window_hwnd(window) else {
             return;
         };
-        let dark: i32 = i32::from(is_dark);
-        let border = colorref(background);
-
-        // 旧系统可能不支持这两个属性，失败就直接忽略：最坏情况是保留原来的 1px 边。
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-                std::ptr::from_ref(&dark).cast(),
-                size_of::<i32>() as u32,
-            );
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR as u32,
-                std::ptr::from_ref(&border).cast(),
-                size_of::<u32>() as u32,
-            );
-        }
+        imp::install(hwnd);
+        imp::apply_appearance(hwnd, is_dark);
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (window, is_dark, background);
+        let _ = (window, is_dark);
     }
 }
 
-/// 把当前主题的外观同步到所有已打开的窗口。
-///
-/// 主题切换时调用；`Root` 只持有一个窗口，这里仍然按窗口列表处理，
-/// 避免将来加了设置窗口后漏同步。
+/// 把当前主题同步到所有窗口（主题切换时调用）。
 pub fn sync_all(app: &mut gpui_kit::App) {
     use gpui_kit::component::ActiveTheme as _;
 
     let is_dark = app.theme().mode.is_dark();
-    let background = app.theme().background;
     for handle in app.windows() {
         let _ = handle.update(app, |_, window, _| {
-            sync(window, is_dark, background);
+            sync(window, is_dark);
         });
     }
 }
@@ -80,10 +61,167 @@ fn window_hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> 
     }
 }
 
-/// `Hsla` 转 Windows 的 `COLORREF`（0x00BBGGRR）。
 #[cfg(windows)]
-fn colorref(color: Hsla) -> u32 {
-    let rgb = color.to_rgb();
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (channel(rgb.b) << 16) | (channel(rgb.g) << 8) | channel(rgb.r)
+mod imp {
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, GWLP_WNDPROC, GetClientRect, IsZoomed, NCCALCSIZE_PARAMS,
+        SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    };
+
+    use super::RESIZE_BAND_DIP;
+
+    const WM_NCCALCSIZE: u32 = 0x0083;
+    const WM_NCHITTEST: u32 = 0x0084;
+
+    const HTLEFT: LRESULT = 10;
+    const HTRIGHT: LRESULT = 11;
+    const HTTOP: LRESULT = 12;
+    const HTTOPLEFT: LRESULT = 13;
+    const HTTOPRIGHT: LRESULT = 14;
+    const HTBOTTOM: LRESULT = 15;
+    const HTBOTTOMLEFT: LRESULT = 16;
+    const HTBOTTOMRIGHT: LRESULT = 17;
+
+    /// 窗口原本的窗口过程；未拦截的消息全部转给它。
+    static ORIGINAL_PROC: AtomicIsize = AtomicIsize::new(0);
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+    pub fn install(hwnd: HWND) {
+        if INSTALLED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let previous =
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, window_proc as *const () as isize) };
+        ORIGINAL_PROC.store(previous, Ordering::Release);
+    }
+
+    pub fn apply_appearance(hwnd: HWND, is_dark: bool) {
+        unsafe {
+            let value: i32 = i32::from(is_dark);
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                std::ptr::from_ref(&value).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            // 客户区已经铺满整个窗口，DWM 不应该再画任何描边。
+            const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                std::ptr::from_ref(&DWMWA_COLOR_NONE).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            // 让系统按新的客户区规则重算一次外框。
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    unsafe extern "system" fn window_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_NCCALCSIZE if wparam != 0 => {
+                // 客户区 = 窗口矩形。最大化时窗口会被撑出屏幕一圈，需要按边框厚度缩回。
+                let params = lparam as *mut NCCALCSIZE_PARAMS;
+                let mut rect = unsafe { (*params).rgrc[0] };
+                if unsafe { IsZoomed(hwnd) } != 0 {
+                    let (frame_x, frame_y) = unsafe { frame_thickness(hwnd) };
+                    rect.left += frame_x;
+                    rect.top += frame_y;
+                    rect.right -= frame_x;
+                    rect.bottom -= frame_y;
+                }
+                unsafe { (*params).rgrc[0] = rect };
+                0
+            }
+            WM_NCHITTEST if unsafe { IsZoomed(hwnd) } == 0 => {
+                match unsafe { edge_hit(hwnd, lparam) } {
+                    Some(hit) => hit,
+                    None => unsafe { forward(hwnd, msg, wparam, lparam) },
+                }
+            }
+            _ => unsafe { forward(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    unsafe fn forward(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let original = ORIGINAL_PROC.load(Ordering::Acquire);
+        if original == 0 {
+            return 0;
+        }
+        let proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+            unsafe { std::mem::transmute(original) };
+        unsafe { CallWindowProcW(Some(proc), hwnd, msg, wparam, lparam) }
+    }
+
+    /// 鼠标是否落在窗口四边/四角的缩放带上。
+    unsafe fn edge_hit(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        if dpi == 0 {
+            return None;
+        }
+        let band = (RESIZE_BAND_DIP * dpi as i32 / 96).max(3);
+
+        let mut point = POINT {
+            x: (lparam & 0xFFFF) as u16 as i16 as i32,
+            y: ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32,
+        };
+        if unsafe { ScreenToClient(hwnd, &mut point) } == 0 {
+            return None;
+        }
+
+        let mut client = RECT::default();
+        if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+            return None;
+        }
+
+        let on_left = point.x < band;
+        let on_right = point.x >= client.right - band;
+        let on_top = point.y < band;
+        let on_bottom = point.y >= client.bottom - band;
+
+        Some(match (on_left, on_right, on_top, on_bottom) {
+            (true, _, true, _) => HTTOPLEFT,
+            (_, true, true, _) => HTTOPRIGHT,
+            (true, _, _, true) => HTBOTTOMLEFT,
+            (_, true, _, true) => HTBOTTOMRIGHT,
+            (true, ..) => HTLEFT,
+            (_, true, ..) => HTRIGHT,
+            (_, _, true, _) => HTTOP,
+            (_, _, _, true) => HTBOTTOM,
+            _ => return None,
+        })
+    }
+
+    unsafe fn frame_thickness(hwnd: HWND) -> (i32, i32) {
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        if dpi == 0 {
+            return (0, 0);
+        }
+        let padded = unsafe { GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+        let frame_x = unsafe { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) } + padded;
+        let frame_y = unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) } + padded;
+        (frame_x, frame_y)
+    }
 }
