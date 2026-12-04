@@ -42,8 +42,6 @@ pub struct ThemeTokens {
     pub title_bar: Hsla,
     pub title_bar_border: Hsla,
     pub input_background: Hsla,
-    /// 窗口四周的内侧柔和暗边颜色（由背景色压暗得到，随主题变化）。
-    pub shadow: Hsla,
 }
 
 pub struct UiContext {
@@ -70,7 +68,6 @@ impl UiContext {
 
     pub fn tokens(&self, cx: &App) -> ThemeTokens {
         let theme = self.theme.read(cx);
-        let background = cx.theme().background;
         ThemeTokens {
             font_scale: theme.font_scale,
             is_dark: cx.theme().mode.is_dark(),
@@ -92,16 +89,10 @@ impl UiContext {
             list: cx.theme().colors.list,
             hover: cx.theme().colors.list_hover,
             surface: cx.theme().colors.list,
-            background,
+            background: cx.theme().background,
             title_bar: cx.theme().title_bar,
             title_bar_border: cx.theme().title_bar_border,
             input_background: cx.theme().input_background(),
-            // 阴影 = 背景压暗，深色主题下自然趋近纯黑，浅色主题下是低调的灰。
-            shadow: Hsla {
-                l: (background.l * 0.55).max(0.0),
-                a: 0.30,
-                ..background
-            },
         }
     }
 }

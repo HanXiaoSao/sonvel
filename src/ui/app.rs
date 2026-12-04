@@ -12,7 +12,6 @@ use crate::base::bus::{AppEvent, HotkeyCommand, PlaybackStatus, PlayerCommand, T
 use crate::base::config::{Config, HotkeyAction};
 use crate::base::id::TrackId;
 use crate::ui::actions::{UiAction, dispatch};
-use crate::ui::components::common::window_edge_shadow;
 use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
 };
@@ -1044,8 +1043,7 @@ impl Render for Root {
                         ))
                     }),
             )
-            .child(player_bar_view)
-            .child(window_edge_shadow(&tokens));
+            .child(player_bar_view);
 
         if is_immersive {
             root = root.child(immersive_view);
