@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::{
     App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Render, Styled, Window, canvas, div, px, relative,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, relative,
 };
 
 use crate::ui::context::ThemeTokens;
@@ -12,6 +13,8 @@ use crate::ui::context::ThemeTokens;
 pub(crate) struct ProgressBarState {
     value: f64,
     is_dragging: bool,
+    /// 鼠标是否停在进度层上；决定轨道从细线展开成可拖动的进度条。
+    is_hovered: bool,
     total: Duration,
     next_seek_id: u64,
     pending_seek: Option<(u64, f64)>,
@@ -22,6 +25,7 @@ impl ProgressBarState {
         Self {
             value: 0.0,
             is_dragging: false,
+            is_hovered: false,
             total: Duration::ZERO,
             next_seek_id: 0,
             pending_seek: None,
@@ -150,44 +154,60 @@ impl ProgressBarState {
         self.is_dragging
     }
 
+    pub(crate) fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.is_hovered != hovered {
+            self.is_hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    /// 绘制进度层。
+    ///
+    /// 常态是一条贴着播放条顶边的细线（与顶边框同宽），鼠标进入后展开成
+    /// 可拖动的进度条并显示滑块；视觉厚度变化不影响下方布局，因为整个
+    /// 进度层是绝对定位的覆盖层。
     pub(crate) fn render(&self, tokens: &ThemeTokens) -> gpui_kit::Div {
         let value = self.value.clamp(0.0, 1.0) as f32;
-        let thumb_size = if self.is_dragging { 16.0 } else { 12.0 };
+        let expanded = self.is_hovered || self.is_dragging;
+        let track_height = if expanded { 4.0 } else { 2.0 };
+        let thumb_size = if self.is_dragging { 14.0 } else { 12.0 };
 
-        div()
+        let mut bar = div()
             .relative()
             .w_full()
-            .h(px(24.0))
+            .h(px(10.0))
             .child(
                 div()
                     .absolute()
+                    .top_0()
                     .left_0()
                     .right_0()
-                    .top(px(9.0))
-                    .h(px(6.0))
-                    .rounded_full()
+                    .h(px(track_height))
                     .bg(tokens.border),
             )
             .child(
                 div()
                     .absolute()
+                    .top_0()
                     .left_0()
-                    .top(px(9.0))
                     .w(relative(value))
-                    .h(px(6.0))
-                    .rounded_full()
+                    .h(px(track_height))
                     .bg(tokens.accent),
-            )
-            .child(
+            );
+
+        if expanded {
+            bar = bar.child(
                 div()
                     .absolute()
-                    .top(px(12.0 - thumb_size / 2.0))
+                    .top(px(track_height / 2.0 - thumb_size / 2.0))
                     .left(relative(value))
                     .ml(px(-thumb_size / 2.0))
                     .size(px(thumb_size))
                     .rounded_full()
                     .bg(tokens.accent),
-            )
+            );
+        }
+        bar
     }
 }
 
@@ -272,9 +292,14 @@ impl Render for ProgressBarView {
         .top_0()
         .left_0()
         .size_full();
+        let hover_state = self.state.clone();
         element
             .child(global_mouse_events)
             .id("player-progress")
+            .on_hover(move |hovered, _, app| {
+                let hovered = *hovered;
+                hover_state.update(app, |progress, cx| progress.set_hovered(hovered, cx));
+            })
             .on_mouse_down(MouseButton::Left, {
                 let state = state;
                 move |event, _, app| {
@@ -288,9 +313,9 @@ impl Render for ProgressBarView {
 }
 
 fn position_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f64 {
-    let track_start = 12.0;
-    let track_width = (bar_width - 24.0).max(1.0);
-    (f64::from(mouse_x - bar_left - track_start) / f64::from(track_width)).clamp(0.0, 1.0)
+    // 轨道横跨整个播放条宽度，没有左右内边距。
+    let track_width = bar_width.max(1.0);
+    (f64::from(mouse_x - bar_left) / f64::from(track_width)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]

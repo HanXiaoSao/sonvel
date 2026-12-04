@@ -616,13 +616,14 @@ impl Render for Root {
                 let next_progress = progress_bar.clone();
                 let next_library = context.services.library.clone();
                 let next_commands = context.services.player_commands.clone();
-                let stop_commands = context.services.player_commands.clone();
-                let stop_ui = context.ui.clone();
                 let mode_ui = context.ui.clone();
                 let volume_down_commands = context.services.player_commands.clone();
                 let volume_down_bar = player_bar_state.clone();
                 let volume_up_commands = context.services.player_commands.clone();
+                let stop_commands = context.services.player_commands.clone();
+                let stop_ui = context.ui.clone();
                 let volume_up_bar = player_bar_state.clone();
+                let immersive_ui = context.ui.clone();
                 let play_mode = context.ui.read(cx).play_mode();
                 let player_bar_view = cx.new(|_| {
                     PlayerBarView::new(
@@ -699,6 +700,9 @@ impl Render for Root {
                                     "failed to send playback volume command"
                                 );
                             }
+                        },
+                        move |_app| {
+                            immersive_ui.update(_app, |state, cx| state.set_immersive(true, cx));
                         },
                     )
                 });

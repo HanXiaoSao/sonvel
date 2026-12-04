@@ -1,16 +1,25 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::button::Button;
-use gpui_kit::{App, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::{
+    App, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
 use crate::domain::track::TrackSummary;
+use crate::ui::components::common::{IconButtonSpec, cover_placeholder, icon_button};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
+use crate::ui::icons;
 use crate::ui::state::PlayMode;
 
 type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
+
+/// 播放条高度。进度层叠在顶部，不占布局高度。
+const PLAYER_BAR_HEIGHT: f32 = 72.0;
 
 pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
@@ -128,6 +137,7 @@ pub(crate) struct PlayerBarView {
     on_cycle_mode: PlayerAction,
     on_volume_down: PlayerAction,
     on_volume_up: PlayerAction,
+    on_enter_immersive: PlayerAction,
 }
 
 impl PlayerBarView {
@@ -145,6 +155,7 @@ impl PlayerBarView {
         on_cycle_mode: impl Fn(&mut App) + 'static,
         on_volume_down: impl Fn(&mut App) + 'static,
         on_volume_up: impl Fn(&mut App) + 'static,
+        on_enter_immersive: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -158,6 +169,7 @@ impl PlayerBarView {
             on_cycle_mode: Arc::new(on_cycle_mode),
             on_volume_down: Arc::new(on_volume_down),
             on_volume_up: Arc::new(on_volume_up),
+            on_enter_immersive: Arc::new(on_enter_immersive),
         }
     }
 
@@ -197,6 +209,7 @@ impl Render for PlayerBarView {
         let on_cycle_mode = Arc::clone(&self.on_cycle_mode);
         let on_volume_down = Arc::clone(&self.on_volume_down);
         let on_volume_up = Arc::clone(&self.on_volume_up);
+        let on_enter_immersive = Arc::clone(&self.on_enter_immersive);
         player_bar(
             current_track,
             snapshot,
@@ -210,6 +223,7 @@ impl Render for PlayerBarView {
             move |app| on_cycle_mode(app),
             move |app| on_volume_down(app),
             move |app| on_volume_up(app),
+            move |app| on_enter_immersive(app),
         )
     }
 }
@@ -229,122 +243,195 @@ pub(crate) fn player_bar(
     on_cycle_mode: impl Fn(&mut App) + 'static,
     on_volume_down: impl Fn(&mut App) + 'static,
     on_volume_up: impl Fn(&mut App) + 'static,
+    on_enter_immersive: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
-    let text_size = px(12.0 * tokens.font_scale);
-    let duration = current_track
-        .as_ref()
-        .map_or(Duration::ZERO, |track| track.duration);
-    let (title, artist) = match current_track {
-        Some(track) => (track.title, track.artist),
+    let tokens_value = *tokens;
+    let text_size = px(13.0 * tokens.font_scale);
+    let sub_size = px(11.0 * tokens.font_scale);
+    let (title, artist) = match &current_track {
+        Some(track) => (track.title.clone(), track.artist.clone()),
         None => (
             "暂无播放".to_owned(),
             "从曲库选择一首歌曲开始播放".to_owned(),
         ),
     };
-    let toggle_label = match snapshot.status {
-        PlaybackStatus::Playing => "暂停",
-        PlaybackStatus::Paused => "继续",
-        PlaybackStatus::Loading => "加载中",
-        PlaybackStatus::Stopped | PlaybackStatus::Error => "播放",
+    let is_playing = matches!(snapshot.status, PlaybackStatus::Playing);
+    let play_label = if is_playing { "暂停" } else { "播放" };
+    let (mode_icon, mode_label) = match play_mode {
+        PlayMode::LoopAll => (icons::REPEAT, PlayMode::LoopAll.label()),
+        PlayMode::LoopOne => (icons::REPEAT_ONE, PlayMode::LoopOne.label()),
+        PlayMode::Shuffle => (icons::SHUFFLE, PlayMode::Shuffle.label()),
     };
 
-    div()
-        .h(px(92.0))
-        .w_full()
+    // 控件区自己吞掉按下事件，避免触发整条播放条的「进入沉浸页」。
+    let stop_propagation = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+    };
+
+    let cover_and_info = div()
         .flex()
-        .flex_col()
-        .justify_center()
-        .bg(tokens.status_bar)
-        .border_t(px(1.0))
-        .border_color(tokens.status_bar_border)
+        .items_center()
+        .gap_3()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(cover_placeholder(tokens, 40.0))
         .child(
             div()
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .px_3()
+                .flex_col()
+                .min_w(px(0.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
                         .text_size(text_size)
                         .text_color(tokens.foreground)
-                        .child(title)
-                        .child(
-                            div()
-                                .text_size(px(11.0 * tokens.font_scale))
-                                .text_color(tokens.muted_foreground)
-                                .child(artist),
-                        ),
+                        .truncate()
+                        .child(title),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            Button::new("previous-track")
-                                .label("上一首")
-                                .compact()
-                                .on_click(move |_, _, app| on_previous(app)),
-                        )
-                        .child(
-                            Button::new(toggle_label)
-                                .label(toggle_label)
-                                .compact()
-                                .on_click(move |_, _, app| on_toggle_play(app)),
-                        )
-                        .child(
-                            Button::new("next-track")
-                                .label("下一首")
-                                .compact()
-                                .on_click(move |_, _, app| on_next(app)),
-                        )
-                        .child(
-                            Button::new("stop-track")
-                                .label("停止")
-                                .compact()
-                                .on_click(move |_, _, app| on_stop(app)),
-                        )
-                        .child(
-                            Button::new("play-mode")
-                                .label(play_mode.label())
-                                .compact()
-                                .on_click(move |_, _, app| on_cycle_mode(app)),
-                        )
-                        .child(
-                            Button::new("volume-down")
-                                .label("音量−")
-                                .compact()
-                                .on_click(move |_, _, app| on_volume_down(app)),
-                        )
-                        .child(
-                            Button::new("volume-up")
-                                .label("音量+")
-                                .compact()
-                                .on_click(move |_, _, app| on_volume_up(app)),
-                        ),
+                        .text_size(sub_size)
+                        .text_color(tokens.muted_foreground)
+                        .truncate()
+                        .child(artist),
                 ),
-        )
-        .child(div().w_full().px_3().child(progress))
+        );
+
+    let volume = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .justify_end()
         .child(
             div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .on_mouse_down(MouseButton::Left, stop_propagation)
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("volume-down", icons::VOLUME_LOW, "音量减")
+                        .hit_size(32.0)
+                        .icon_size(17.0),
+                    move |_, app| on_volume_down(app),
+                ))
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("volume-up", icons::VOLUME_HIGH, "音量加")
+                        .hit_size(32.0)
+                        .icon_size(17.0),
+                    move |_, app| on_volume_up(app),
+                )),
+        );
+
+    let controls = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .on_mouse_down(MouseButton::Left, stop_propagation)
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
+                        .hit_size(32.0)
+                        .icon_size(17.0),
+                    move |_, app| on_cycle_mode(app),
+                ))
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
+                        .hit_size(32.0)
+                        .icon_size(18.0),
+                    move |_, app| on_previous(app),
+                ))
+                .child(play_button(
+                    tokens_value,
+                    is_playing,
+                    play_label,
+                    move |app| on_toggle_play(app),
+                ))
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
+                        .hit_size(32.0)
+                        .icon_size(18.0),
+                    move |_, app| on_next(app),
+                ))
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new("stop-track", gpui_kit::assets::IconName::Square, "停止")
+                        .hit_size(32.0)
+                        .icon_size(15.0),
+                    move |_, app| on_stop(app),
+                )),
+        );
+
+    div()
+        .id("player-bar")
+        .relative()
+        .h(px(PLAYER_BAR_HEIGHT))
+        .w_full()
+        .bg(tokens.status_bar)
+        .on_click(move |_, _, app| on_enter_immersive(app))
+        .child(
+            div()
+                .h_full()
                 .w_full()
                 .flex()
                 .items_center()
-                .justify_between()
-                .px_3()
-                .child(duration_label(tokens, snapshot.position))
-                .child(duration_label(tokens, duration)),
+                .px_4()
+                .gap_4()
+                .child(cover_and_info)
+                .child(volume)
+                .child(controls),
+        )
+        // 进度层贴在播放条顶边，常态是一条细线，鼠标进入后展开成可拖动的进度条。
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(progress),
         )
 }
 
-fn duration_label(tokens: &ThemeTokens, duration: Duration) -> impl IntoElement {
-    let seconds = duration.as_secs();
-    let label = format!("{}:{:02}", seconds / 60, seconds % 60);
+/// 圆形主按钮：播放 / 暂停。
+fn play_button(
+    tokens: ThemeTokens,
+    is_playing: bool,
+    label: &'static str,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let icon = if is_playing {
+        Icon::new(gpui_kit::assets::IconName::Pause)
+    } else {
+        Icon::new(gpui_kit::assets::IconName::Play)
+    }
+    .with_size(px(19.0));
+
     div()
-        .text_size(px(11.0 * tokens.font_scale))
-        .text_color(tokens.muted_foreground)
-        .child(label)
+        .id("toggle-playback")
+        .flex_none()
+        .size(px(38.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(tokens.accent)
+        .text_color(tokens.accent_foreground)
+        .cursor_pointer()
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .on_click(move |_, _, app| on_click(app))
+        .child(icon)
 }
