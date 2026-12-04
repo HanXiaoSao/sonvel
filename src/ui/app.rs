@@ -1045,11 +1045,13 @@ impl Render for Root {
             root = root.child(
                 div()
                     .absolute()
-                    .bottom(px(84.0))
+                    .top_0()
                     .left_0()
-                    .right_0()
+                    .size_full()
                     .flex()
                     .justify_center()
+                    .items_end()
+                    .pb(px(84.0))
                     .child(
                         div()
                             .px_3()

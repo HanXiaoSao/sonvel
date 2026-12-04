@@ -479,6 +479,8 @@ fn volume_slider(
     let move_state = state.clone();
     let up_state = state.clone();
     let hover_state = state.clone();
+    let wheel_state = state.clone();
+    let wheel_set = Arc::clone(&on_set_volume);
     let down_state = state;
     let move_on_set = Arc::clone(&on_set_volume);
     let down_on_set = Arc::clone(&on_set_volume);
@@ -502,8 +504,8 @@ fn volume_slider(
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(7.0))
-                .h(px(2.0))
+                .top(px(center - track_height / 2.0))
+                .h(px(track_height))
                 .rounded_full()
                 .bg(tokens
                     .foreground
@@ -586,6 +588,22 @@ fn volume_slider(
             .left_0()
             .size_full(),
         )
+        .on_scroll(move |event, _, app| {
+            let delta = match event.delta {
+                gpui_kit::ScrollDelta::Pixels(point) => f32::from(point.y),
+                gpui_kit::ScrollDelta::Lines(point) => -point.y * 40.0,
+            };
+            if delta == 0.0 {
+                return;
+            }
+            // 向上滚（delta > 0）加音量，向下滚减音量。
+            let base = wheel_state.read(app).effective_volume();
+            let next = (base + delta.signum() * 0.05).clamp(0.0, 1.0);
+            wheel_state.update(app, |bar, cx| bar.begin_volume_drag(next, cx));
+            wheel_set(next, app);
+            wheel_state.update(app, |bar, cx| bar.end_volume_drag(cx));
+            app.stop_propagation();
+        })
         .on_hover(move |is_hovered, _, app| {
             let hovered = *is_hovered;
             hover_state.update(app, |bar, cx| bar.set_volume_hovered(hovered, cx));
