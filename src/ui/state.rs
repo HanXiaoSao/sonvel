@@ -580,14 +580,9 @@ impl UiState {
         cx.notify();
     }
 
-    pub fn hide_right_panel(&mut self, cx: &mut Context<Self>) {
-        if self.show_right_panel {
-            self.show_right_panel = false;
-            cx.notify();
-        }
-    }
-
     /// 右侧面板头部的视图切换：正在播放 ↔ 播放队列。
+    ///
+    /// 入口暂时从界面上收起（队列面板还是占位页），保留给后续队列功能接入。
     pub fn toggle_right_panel_view(&mut self, cx: &mut Context<Self>) {
         self.right_panel = match self.right_panel {
             PanelKind::Queue => PanelKind::NowPlaying,
