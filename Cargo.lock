@@ -7075,7 +7075,7 @@ dependencies = [
  "image",
  "lofty",
  "pinyin",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rodio",
  "rusqlite",
  "serde",
