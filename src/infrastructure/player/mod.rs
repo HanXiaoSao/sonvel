@@ -1,15 +1,16 @@
-use std::fs::File;
-use std::io::{self, BufReader};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+mod rodio_output;
+
+use std::io;
+use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, bounded, select, tick, unbounded};
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use crossbeam_channel::{Receiver, Sender, bounded, select, tick};
 
 pub use crate::base::bus::PlayerCommand;
 use crate::base::bus::{self, AppEvent, EventSender, PlaybackSnapshot, PlaybackStatus};
+use crate::domain::ports::AudioOutputPort;
+use rodio_output::RodioAudioOutput;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -28,8 +29,8 @@ pub enum PlayerError {
 }
 
 pub struct PlayerActor {
-    _stream: OutputStream,
-    sink: Arc<Sink>,
+    /// 端口对象只在 Actor 线程内创建和持有，不要求 Send。
+    output: Box<dyn AudioOutputPort>,
     events: EventSender,
     status: PlaybackStatus,
     volume: f32,
@@ -45,22 +46,21 @@ pub struct PlayerHandle {
 
 impl PlayerActor {
     pub fn spawn(events: EventSender) -> Result<PlayerHandle, PlayerError> {
-        let (commands, command_receiver) = unbounded();
+        let (commands, command_receiver) = bounded(100);
         let (shutdown, shutdown_receiver) = bounded(1);
         let (startup_sender, startup_receiver) = bounded(1);
         let worker = thread::Builder::new()
             .name("sonvel-player".to_owned())
             .spawn(move || {
-                let stream = match OutputStreamBuilder::open_default_stream() {
-                    Ok(stream) => stream,
+                let output = match RodioAudioOutput::new() {
+                    Ok(output) => Box::new(output) as Box<dyn AudioOutputPort>,
                     Err(error) => {
                         let _ = startup_sender.send(Err(error.to_string()));
                         return;
                     }
                 };
                 let actor = Self {
-                    sink: Arc::new(Sink::connect_new(stream.mixer())),
-                    _stream: stream,
+                    output,
                     events,
                     status: PlaybackStatus::Stopped,
                     volume: 1.0,
@@ -112,18 +112,18 @@ impl PlayerActor {
             PlayerCommand::Play(path) => self.play(path),
             PlayerCommand::Pause => {
                 if self.status == PlaybackStatus::Playing {
-                    self.sink.pause();
+                    self.output.pause();
                     self.set_status(PlaybackStatus::Paused);
                 }
             }
             PlayerCommand::Resume => {
-                if self.status == PlaybackStatus::Paused && !self.sink.empty() {
-                    self.sink.play();
+                if self.status == PlaybackStatus::Paused && !self.output.is_finished() {
+                    self.output.resume();
                     self.set_status(PlaybackStatus::Playing);
                 }
             }
             PlayerCommand::Stop => {
-                self.sink.clear();
+                self.output.stop();
                 self.current_path = None;
                 self.position_offset = Duration::ZERO;
                 self.set_status(PlaybackStatus::Stopped);
@@ -131,7 +131,7 @@ impl PlayerActor {
             PlayerCommand::SetVolume(volume) => {
                 if volume.is_finite() && (0.0..=1.0).contains(&volume) {
                     self.volume = volume;
-                    self.sink.set_volume(volume);
+                    self.output.set_volume(volume);
                     self.publish_progress();
                 } else {
                     tracing::warn!(volume, "ignoring invalid playback volume");
@@ -150,26 +150,20 @@ impl PlayerActor {
     }
 
     fn play(&mut self, path: PathBuf) {
-        self.sink.clear();
+        self.output.stop();
         self.current_path = None;
         self.position_offset = Duration::ZERO;
-        let decoder = match Self::open_decoder(&path) {
-            Ok(decoder) => decoder,
-            Err(error) => {
-                tracing::error!(path = %path.display(), %error, "failed to open audio file");
-                self.set_status(PlaybackStatus::Stopped);
-                return;
-            }
-        };
-
-        self.sink.append(decoder);
-        self.sink.play();
+        if let Err(error) = self.output.play(&path) {
+            tracing::error!(path = %path.display(), %error, "failed to play audio file");
+            self.set_status(PlaybackStatus::Stopped);
+            return;
+        }
         self.current_path = Some(path);
         self.set_status(PlaybackStatus::Playing);
     }
 
     fn update_progress(&mut self) {
-        if self.status == PlaybackStatus::Playing && self.sink.empty() {
+        if self.status == PlaybackStatus::Playing && self.output.is_finished() {
             self.set_status(PlaybackStatus::Stopped);
             bus::emit(&self.events, AppEvent::PlaybackEnded);
         }
@@ -191,7 +185,9 @@ impl PlayerActor {
             &self.events,
             AppEvent::PlaybackProgress(PlaybackSnapshot {
                 status: self.status,
-                position: self.position_offset.saturating_add(self.sink.get_pos()),
+                position: self
+                    .position_offset
+                    .saturating_add(self.output.get_position()),
                 volume: self.volume,
             }),
         );
@@ -204,16 +200,12 @@ impl PlayerActor {
             return;
         };
         let was_paused = self.status == PlaybackStatus::Paused;
-        self.sink.clear();
-        match Self::open_decoder(&path) {
-            Ok(decoder) => {
-                self.sink.append(decoder.skip_duration(position));
-                self.position_offset = position;
+        match self.output.seek(&path, position) {
+            Ok(()) => {
                 if was_paused {
-                    self.sink.pause();
-                } else {
-                    self.sink.play();
+                    self.output.pause();
                 }
+                self.position_offset = position;
                 self.set_status(if was_paused {
                     PlaybackStatus::Paused
                 } else {
@@ -222,9 +214,10 @@ impl PlayerActor {
                 self.complete_seek(request_id, position, true);
             }
             Err(error) => {
+                self.output.stop();
                 self.current_path = None;
                 self.position_offset = Duration::ZERO;
-                tracing::error!(path = %path.display(), %error, "failed to reopen audio file for seek");
+                tracing::error!(path = %path.display(), %error, "failed to seek audio file");
                 self.set_status(PlaybackStatus::Stopped);
                 self.complete_seek(request_id, position, false);
             }
@@ -242,11 +235,6 @@ impl PlayerActor {
                 },
             );
         }
-    }
-
-    fn open_decoder(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
-        let file = File::open(path).map_err(|error| error.to_string())?;
-        Decoder::try_from(file).map_err(|error| error.to_string())
     }
 }
 

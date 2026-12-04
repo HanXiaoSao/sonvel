@@ -18,6 +18,7 @@ use sonvel::domain::ports::{
 };
 use sonvel::domain::track::{TrackFilter, TrackMetadata};
 use sonvel::infrastructure::db::{connection, migrations, track_repo::SqliteTrackRepository};
+use sonvel::infrastructure::scanner::tag_reader::pinyin_search_text;
 
 struct FakeScanner {
     tracks: Vec<TrackMetadata>,
@@ -50,11 +51,16 @@ impl TrackScanner for FakeScanner {
 }
 
 fn track(path: &str, title: &str, format: AudioFormat) -> TrackMetadata {
+    let artist = "Artist";
+    let album = "Album";
     TrackMetadata {
         path: PathBuf::from(path),
         title: title.to_owned(),
-        artist: Some("Artist".to_owned()),
-        album: Some("Album".to_owned()),
+        artist: Some(artist.to_owned()),
+        album: Some(album.to_owned()),
+        title_pinyin: pinyin_search_text(title),
+        artist_pinyin: pinyin_search_text(artist),
+        album_pinyin: pinyin_search_text(album),
         album_artist: None,
         genre: None,
         year: Some(2026),

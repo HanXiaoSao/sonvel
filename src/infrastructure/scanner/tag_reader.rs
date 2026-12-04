@@ -47,14 +47,26 @@ pub fn read_track(path: &Path, format: AudioFormat) -> Result<TrackMetadata, Tra
         .or_else(|| file_stem_title(path))
         .ok_or(TrackReadError::MissingTitle)?;
 
+    let artist = text(tag.and_then(Accessor::artist));
+    let album = text(tag.and_then(Accessor::album));
+    let title_pinyin = pinyin_search_text(&title);
+    let artist_pinyin = artist
+        .as_deref()
+        .map(pinyin_search_text)
+        .unwrap_or_default();
+    let album_pinyin = album.as_deref().map(pinyin_search_text).unwrap_or_default();
+
     let properties = tagged.properties();
     let duration_ms = u32::try_from(properties.duration().as_millis()).unwrap_or(u32::MAX);
 
     Ok(TrackMetadata {
         path: path.to_path_buf(),
         title,
-        artist: text(tag.and_then(Accessor::artist)),
-        album: text(tag.and_then(Accessor::album)),
+        artist,
+        album,
+        title_pinyin,
+        artist_pinyin,
+        album_pinyin,
         album_artist: text(
             tag.and_then(|tag| tag.get_string(ItemKey::AlbumArtist).map(Into::into)),
         ),
@@ -74,6 +86,35 @@ pub fn read_track(path: &Path, format: AudioFormat) -> Result<TrackMetadata, Tra
         modified_at,
         format,
     })
+}
+
+/// 生成入库用的拼音搜索串：逐字全拼 + 连写全拼 + 首字母。
+///
+/// 只在扫描/入库阶段调用；查询期不转拼音，避免拖慢搜索。
+pub fn pinyin_search_text(value: &str) -> String {
+    use pinyin::ToPinyin;
+
+    let mut syllables = Vec::new();
+    for character in value.chars() {
+        if let Some(pinyin) = character.to_pinyin() {
+            syllables.push(pinyin.plain().to_owned());
+        } else if character.is_ascii_alphanumeric() {
+            syllables.push(character.to_ascii_lowercase().to_string());
+        }
+    }
+    if syllables.is_empty() {
+        return String::new();
+    }
+
+    let mut parts = syllables.clone();
+    parts.push(syllables.concat());
+    parts.push(
+        syllables
+            .iter()
+            .map(|syllable| syllable.chars().next().unwrap_or_default())
+            .collect(),
+    );
+    parts.join(" ")
 }
 
 fn text(value: Option<std::borrow::Cow<'_, str>>) -> Option<String> {

@@ -43,6 +43,10 @@ pub struct HotkeySettings {
             + 'static,
     >,
     on_capture_mode: Box<dyn Fn(bool, &mut App) + 'static>,
+    on_probe: Box<
+        dyn Fn(&HashMap<HotkeyAction, String>, &HashMap<HotkeyAction, String>) -> Result<(), String>
+            + 'static,
+    >,
     message: Option<(String, bool)>,
     _keystroke_interceptor: Option<Subscription>,
 }
@@ -59,6 +63,11 @@ impl HotkeySettings {
             &mut App,
         ) -> Result<(), String>
         + 'static,
+        on_probe: impl Fn(
+            &HashMap<HotkeyAction, String>,
+            &HashMap<HotkeyAction, String>,
+        ) -> Result<(), String>
+        + 'static,
         on_capture_mode: impl Fn(bool, &mut App) + 'static,
     ) -> Self {
         let mut settings = Self {
@@ -72,6 +81,7 @@ impl HotkeySettings {
             tokens,
             on_save: Box::new(on_save),
             on_capture_mode: Box::new(on_capture_mode),
+            on_probe: Box::new(on_probe),
             message: None,
             _keystroke_interceptor: None,
         };
@@ -257,6 +267,14 @@ impl HotkeySettings {
         self.persist_bindings(app_bindings, global_bindings, cx);
     }
 
+    fn clear_all_global(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let global_bindings = HotkeyAction::ALL
+            .iter()
+            .map(|action| (*action, String::new()))
+            .collect();
+        self.persist_bindings(self.app_bindings.clone(), global_bindings, cx);
+    }
+
     fn persist_bindings(
         &mut self,
         app_bindings: HashMap<HotkeyAction, String>,
@@ -271,6 +289,12 @@ impl HotkeySettings {
         }
         if let Some(error) = validate_bindings(&global_bindings, ShortcutScope::Global) {
             self.message = Some((error, true));
+            cx.notify();
+            return;
+        }
+
+        if let Err(error) = (self.on_probe)(&app_bindings, &global_bindings) {
+            self.message = Some((format!("绑定未保存：{error}"), true));
             cx.notify();
             return;
         }
@@ -398,13 +422,19 @@ impl Render for HotkeySettings {
                     settings.restore_defaults(ShortcutScope::App, event, window, cx);
                 })),
         );
-        global_section = global_section.child(
-            Button::new("restore-global-hotkeys")
-                .label("还原全局默认")
-                .on_click(cx.listener(|settings, event, window, cx| {
-                    settings.restore_defaults(ShortcutScope::Global, event, window, cx);
-                })),
-        );
+        global_section = global_section
+            .child(
+                Button::new("restore-global-hotkeys")
+                    .label("还原全局默认")
+                    .on_click(cx.listener(|settings, event, window, cx| {
+                        settings.restore_defaults(ShortcutScope::Global, event, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("clear-global-hotkeys")
+                    .label("清空全部全局快捷键")
+                    .on_click(cx.listener(Self::clear_all_global)),
+            );
 
         let mut content = div()
             .w_full()

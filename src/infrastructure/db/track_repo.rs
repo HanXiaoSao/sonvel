@@ -29,9 +29,10 @@ const UPSERT_SQL: &str = "
 INSERT INTO tracks (
     path, title, artist, album, album_artist, genre, year, track_no, disc_no,
     duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
-    modified_at, added_at
+    modified_at, added_at, title_pinyin, artist_pinyin, album_pinyin
 ) VALUES (
-    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+    ?18, ?19, ?20
 )
 ON CONFLICT(path) DO UPDATE SET
     title           = excluded.title,
@@ -48,13 +49,17 @@ ON CONFLICT(path) DO UPDATE SET
     channels        = excluded.channels,
     file_size       = excluded.file_size,
     format          = excluded.format,
-    modified_at     = excluded.modified_at
+    modified_at     = excluded.modified_at,
+    title_pinyin    = excluded.title_pinyin,
+    artist_pinyin   = excluded.artist_pinyin,
+    album_pinyin    = excluded.album_pinyin
 ";
 
 const FIND_SQL: &str = "
 SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
        duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
-       modified_at, added_at, last_played_at, play_count, favorite, rating
+       modified_at, added_at, last_played_at, play_count, favorite, rating,
+       title_pinyin, artist_pinyin, album_pinyin
 FROM tracks
 WHERE id = ?1
 ";
@@ -62,7 +67,8 @@ WHERE id = ?1
 const FIND_BY_PATH_SQL: &str = "
 SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
        duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
-       modified_at, added_at, last_played_at, play_count, favorite, rating
+       modified_at, added_at, last_played_at, play_count, favorite, rating,
+       title_pinyin, artist_pinyin, album_pinyin
 FROM tracks
 WHERE path = ?1
 ";
@@ -74,14 +80,13 @@ ORDER BY title COLLATE NOCASE ASC, id ASC
 LIMIT ?1 OFFSET ?2
 ";
 
-const TRACKS_PAGE_FTS_SQL: &str = "
-SELECT tracks.id, tracks.title, tracks.artist, tracks.album, tracks.duration_ms
-FROM tracks
-JOIN tracks_fts ON tracks_fts.rowid = tracks.id
-WHERE tracks_fts MATCH ?1
-ORDER BY tracks.title COLLATE NOCASE ASC, tracks.id ASC
-LIMIT ?2 OFFSET ?3
-";
+/// 分页搜索的 SELECT 前缀；WHERE 条件由 `build_track_search_sql` 按关键词数量动态生成。
+///
+/// 性能兜底：本地曲库在数万首级别用 `LIKE` 全表扫描仍可接受；若未来突破 5 万首
+/// 并出现卡顿，应升级为 SQLite trigram 分词器或增加按拼音首字母的索引列，而不是
+/// 继续扩大 `LIKE` 条件数量。
+const TRACKS_PAGE_SEARCH_SELECT: &str =
+    "SELECT id, title, artist, album, duration_ms FROM tracks WHERE 1=1";
 
 const PATHS_UNDER_ROOT_SQL: &str = "
 SELECT id, path
@@ -166,6 +171,9 @@ impl TrackRepository for SqliteTrackRepository {
                         item.format.extension(),
                         item.modified_at.as_millis(),
                         added_at,
+                        item.title_pinyin,
+                        item.artist_pinyin,
+                        item.album_pinyin,
                     ])
                     .map_err(map_sqlite_error)?;
 
@@ -224,24 +232,24 @@ impl TrackRepository for SqliteTrackRepository {
         let offset = i64::try_from(offset)
             .map_err(|_| RepositoryError::Query("page offset exceeds SQLite range".to_owned()))?;
 
-        let search_query = search_query
-            .map(str::trim)
-            .filter(|query| !query.is_empty())
-            .map(|query| format!("\"{}\"", query.replace('"', "\"\"")));
+        let search_patterns: Vec<String> = search_query
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(|term| format!("%{}%", escape_like(term)))
+            .collect();
         let connection = self.lock()?;
-        let sql = if search_query.is_some() {
-            TRACKS_PAGE_FTS_SQL
+        let (sql, values) = if search_patterns.is_empty() {
+            (
+                TRACKS_PAGE_SQL.to_owned(),
+                vec![Value::Integer(limit), Value::Integer(offset)],
+            )
         } else {
-            TRACKS_PAGE_SQL
+            build_track_search_sql(&search_patterns, limit, offset)
         };
-        let mut statement = connection.prepare(sql).map_err(map_sqlite_error)?;
-        let rows = match search_query.as_deref() {
-            Some(search_query) => {
-                statement.query_map(params![search_query, limit, offset], map_summary_row)
-            }
-            None => statement.query_map(params![limit, offset], map_summary_row),
-        }
-        .map_err(map_sqlite_error)?;
+        let mut statement = connection.prepare(&sql).map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map(params_from_iter(values.iter()), map_summary_row)
+            .map_err(map_sqlite_error)?;
 
         let mut summaries = Vec::with_capacity(limit as usize);
         for row in rows {
@@ -360,6 +368,9 @@ fn map_track_row(row: &Row<'_>) -> rusqlite::Result<Track> {
         title: row.get(2)?,
         artist: row.get(3)?,
         album: row.get(4)?,
+        title_pinyin: row.get(22)?,
+        artist_pinyin: row.get(23)?,
+        album_pinyin: row.get(24)?,
         album_artist: row.get(5)?,
         genre: row.get(6)?,
         year: as_option_u16(row.get(7)?),
@@ -449,6 +460,30 @@ fn order_clause(sort: TrackSort) -> &'static str {
     }
 }
 
+/// 按关键词数量生成多词 AND 查询；每个词只绑定一次 `?N`，在三列间复用。
+fn build_track_search_sql(patterns: &[String], limit: i64, offset: i64) -> (String, Vec<Value>) {
+    let mut sql = String::from(TRACKS_PAGE_SEARCH_SELECT);
+    let mut values = Vec::with_capacity(patterns.len() + 2);
+
+    for (index, pattern) in patterns.iter().enumerate() {
+        let param = index + 1;
+        sql.push_str(&format!(
+            " AND (title LIKE ?{param} ESCAPE '\\' OR artist LIKE ?{param} ESCAPE '\\' OR album LIKE ?{param} ESCAPE '\\' \
+             OR title_pinyin LIKE ?{param} ESCAPE '\\' OR artist_pinyin LIKE ?{param} ESCAPE '\\' OR album_pinyin LIKE ?{param} ESCAPE '\\')"
+        ));
+        values.push(Value::Text(pattern.clone()));
+    }
+
+    let limit_param = patterns.len() + 1;
+    let offset_param = limit_param + 1;
+    sql.push_str(&format!(
+        " ORDER BY title COLLATE NOCASE ASC, id ASC LIMIT ?{limit_param} OFFSET ?{offset_param}"
+    ));
+    values.push(Value::Integer(limit));
+    values.push(Value::Integer(offset));
+    (sql, values)
+}
+
 fn escape_like(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for character in input.chars() {
@@ -471,6 +506,7 @@ mod tests {
 
     use super::*;
     use crate::infrastructure::db::{connection, migrations};
+    use crate::infrastructure::scanner::tag_reader::pinyin_search_text;
 
     fn repository() -> SqliteTrackRepository {
         let mut conn = connection::open_memory().unwrap();
@@ -479,11 +515,15 @@ mod tests {
     }
 
     fn metadata(path: &str, title: &str, artist: &str) -> TrackMetadata {
+        let album = "Album";
         TrackMetadata {
             path: PathBuf::from(path),
             title: title.to_owned(),
             artist: Some(artist.to_owned()),
-            album: Some("Album".to_owned()),
+            album: Some(album.to_owned()),
+            title_pinyin: pinyin_search_text(title),
+            artist_pinyin: pinyin_search_text(artist),
+            album_pinyin: pinyin_search_text(album),
             album_artist: None,
             genre: None,
             year: Some(2024),
@@ -604,19 +644,59 @@ mod tests {
     }
 
     #[test]
-    fn query_tracks_page_search_uses_fts_phrase() {
+    fn query_tracks_page_search_matches_substrings() {
         let repo = repository();
         repo.upsert_batch(&[
-            metadata("C:/music/a.mp3", "Blue Sky", "Artist"),
-            metadata("C:/music/b.mp3", "Red Sky", "Artist"),
-            metadata("C:/music/c.mp3", "Blue OR Red", "Artist"),
+            metadata("C:/music/a.mp3", "周杰伦 - 龙卷风", "周杰伦"),
+            metadata("C:/music/b.mp3", "晴天", "周杰伦"),
+            metadata("C:/music/c.mp3", "卷风", "其他艺人"),
         ])
         .unwrap();
 
-        let results = repo.query_tracks_page(0, 50, Some("Blue OR Red")).unwrap();
+        let jay = repo.query_tracks_page(0, 50, Some("杰伦")).unwrap();
+        assert_eq!(jay.len(), 2);
+        assert!(jay.iter().all(|track| track.artist.contains("周杰伦")));
 
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].title, "Blue OR Red");
+        let typhoon = repo.query_tracks_page(0, 50, Some("卷风")).unwrap();
+        assert_eq!(typhoon.len(), 2);
+        assert!(typhoon.iter().all(|track| track.title.contains("卷风")));
+
+        let both = repo
+            .query_tracks_page(0, 50, Some("周杰伦 龙卷风"))
+            .unwrap();
+        assert_eq!(both.len(), 1);
+        assert!(both[0].title.contains("周杰伦"));
+        assert!(both[0].title.contains("龙卷风"));
+
+        let reversed = repo
+            .query_tracks_page(0, 50, Some("龙卷风 周杰伦"))
+            .unwrap();
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].title, both[0].title);
+
+        let pinyin_full = repo.query_tracks_page(0, 50, Some("zhou")).unwrap();
+        assert!(!pinyin_full.is_empty());
+        assert!(
+            pinyin_full
+                .iter()
+                .all(|track| track.artist.contains("周杰伦"))
+        );
+
+        let pinyin_initials = repo.query_tracks_page(0, 50, Some("jl")).unwrap();
+        assert!(!pinyin_initials.is_empty());
+        assert!(
+            pinyin_initials
+                .iter()
+                .all(|track| track.artist.contains("周杰伦"))
+        );
+
+        let pinyin_multi = repo.query_tracks_page(0, 50, Some("zhou jielun")).unwrap();
+        assert!(!pinyin_multi.is_empty());
+        assert!(
+            pinyin_multi
+                .iter()
+                .all(|track| track.artist.contains("周杰伦"))
+        );
     }
 
     #[test]

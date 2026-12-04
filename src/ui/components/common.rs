@@ -3,25 +3,41 @@
 //! 只有**确实被多处复用**的东西才放这里；只被一个 View 用的样式留在那个 View 内，
 //! 避免堆出一个"看起来封装了其实没人复用"的空壳层。
 
-use gpui_kit::component::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::{App, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
+use gpui_kit::component::button::Button;
+use gpui_kit::{
+    App, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, div, px,
+};
 
 use crate::ui::context::ThemeTokens;
 
-/// 顶栏 / 面板头通用的紧凑图标按钮。
-pub fn icon_button(
+/// 顶栏 / 面板头通用的文字按钮。
+///
+/// 不依赖 SVG/字体图标资源；始终显示文字，并用 `tokens.hover` 给出悬停反馈。
+pub fn text_button(
     id: &'static str,
-    icon: IconName,
-    tooltip: &'static str,
+    label: &'static str,
+    tokens: &ThemeTokens,
     on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
-    Button::new(id)
-        .icon(icon)
-        .compact()
-        .ghost()
-        .tooltip(tooltip)
+    let tokens = *tokens;
+    div()
+        .id(id)
+        .h(px(26.0))
+        .min_w(px(28.0))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(tokens.border)
+        .bg(tokens.surface)
+        .text_size(px(12.0 * tokens.font_scale))
+        .text_color(tokens.foreground)
+        .hover(move |style| style.bg(tokens.hover))
         .on_click(move |_, _, app| on_click(app))
+        .child(label)
 }
 
 /// 顶部栏 / 面板头的统一按钮。样式收敛在这里，换皮肤只改一处。
@@ -34,16 +50,6 @@ pub fn toolbar_button(
         .label(label)
         .compact()
         .on_click(move |_, _, app| on_click(app))
-}
-
-pub(crate) fn toolbar_button_with_window(
-    label: &'static str,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    Button::new(label)
-        .label(label)
-        .compact()
-        .on_click(move |_, window, app| on_click(window, app))
 }
 
 pub fn panel_header(

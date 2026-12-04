@@ -1,7 +1,7 @@
 # 本地音乐播放器 — 项目开发文档
 
 > **文档约定**：本文是活文档；每次确认项目状态后，覆盖为最新完整版本，不保留旧版本文件。文末「变更记录」只保留一行摘要。  
-> **当前状态**：P0 / P1、P1.3、P2 播放闭环、P3 系统集成、P4 界面与交互精修已完成；包含双轨快捷键、正在播放封面、浅色/深色主题、左右栏折叠与沉浸式全屏。
+> **当前状态**：P0 / P1、P1.3、P2 播放闭环、P3 系统集成、P4 界面与交互精修、P5 内存治理与底层基建加固已完成；包含双轨快捷键、正在播放封面、拼音搜索、列表缩略图、导航返回栈、浅色/深色主题、左右栏折叠与沉浸式全屏。
 > **版本说明**：当前 `Cargo.toml` 为 `0.0.1`。
 > **文档位置**：`docs/DEVELOPMENT_GUIDE.md`（项目内，随项目一起版本管理）。
 
@@ -42,8 +42,8 @@
 | 编号 | 决策 | 说明 |
 |---|---|---|
 | D-01 | 技术栈 Rust + gpui-kit | 不使用 Electron / Tauri / WinUI / PySide6 / iced / egui |
-| D-02 | 暗色固定为默认 | 不做亮色自动跟随；预留皮肤框架 |
-| D-03 | 皮肤可自定义 | 用户可配置列表背景与控件类型 |
+| D-02 | 暗色为默认 | 已支持 Dark / Light 手动切换并持久化；不做亮色自动跟随 |
+| D-03 | 外观客制化延后 | 当前仅提供 Dark / Light 预设；自定义列表背景与控件类型留待后续阶段讨论 |
 | D-04 | 默认系统字体 | 字体可切换；首版不打包字体 |
 | D-05 | 首版最小可用，功能逐步增加 | 每个阶段都以可运行程序为目标 |
 | D-06 | 依赖稳定且可持续 | 精确锁定版本，评估性能与体积 |
@@ -86,14 +86,15 @@ Infrastructure (SQLite + FTS5 / Scanner + lofty / rodio / 系统集成)
 src/
   lib.rs
   base/            id.rs  time.rs  config.rs  bus.rs
-  domain/          audio_format.rs  error.rs  ports.rs  track.rs (Track / TrackSummary)
+  domain/          audio_format.rs  error.rs  ports.rs (TrackScanner / AudioOutputPort)  track.rs
   application/     library.rs (分页查询、扫描编排、死链清理、正在播放详情)
   infrastructure/  db/(connection, migrations, track_repo)
-                  scanner/(mod, tag_reader)  player/(rodio PlayerActor)
+                  scanner/(mod, tag_reader)  player/(mod PlayerActor, rodio_output 端口实现)
                   system/(tray, hotkey)  image_loader.rs (内嵌封面提取)
   ui/              app.rs  context.rs (ThemeTokens)  state.rs  actions.rs  theme.rs
-                  components/(now_playing, immersive_view, track_list, player_bar,
-                              progress_bar, queue_panel, settings_view, hotkey_settings...)
+                  components/(now_playing, immersive_view, track_list, thumbnail,
+                              player_bar, progress_bar, queue_panel, settings_view,
+                              hotkey_settings, top_bar...)
   main.rs          读配置、装配服务、开窗
 ```
 
@@ -106,44 +107,81 @@ src/
 5. `NowPlayingState` 是独立最小 Entity，只保存当前曲目的标题/艺人/专辑与已解码封面句柄；封面异步加载完成后只刷新该 Entity 的订阅视图。
 6. 主题由 gpui-kit 全局 `Theme` + `ThemeRegistry` 驱动；`Config.theme` 持久化 `Dark` / `Light`，`ThemeTokens` 每帧从全局主题重新生成。
 7. 布局可见性由 `show_left_sidebar` / `show_right_panel` / `is_immersive` 控制；全屏为覆盖层，不销毁三栏组件树。
+8. `ThumbnailStore` 管理列表缩略图：按 `TrackId` 去重，LRU 上限 500；每行是独立 Entity，只订阅自身缩略图，加载完成不触发整表重绘。
+9. `UiState` 维护 `nav_history`（上限 64）：侧栏 / 设置 Tab 切换前压栈，顶栏返回时弹栈恢复；导航会清空搜索并重建列表。
+10. 所有跨线程通道均为有界队列，进度事件在队列满时丢弃最旧项，避免无界积压。
 
 ---
 
 ## 5. 已实现功能与核心设计
 
-### 5.1 事件总线与并发
+### 5.1 线程边界与并发模型
 
-- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。
-- 播放命令通过专用 `PlayerCommand` 通道进入 `PlayerActor`；`Sink` 与输出流只由 Actor 线程持有。
-- Seek 在 Actor 内清空 Sink、重开当前文件并通过 `Source::skip_duration` 重建解码源；Actor 记录偏移用于进度快照。带请求 ID 的 Seek 完成事件用于确认进度条解锁，丢弃旧进度和过期确认。用户 Stop 与自然结束使用不同事件语义，避免手动停止触发自动连播。
+```text
+        ┌──────────────────────┐
+        │      UI 线程         │
+        │ Root / GPUI Entity   │
+        └──────────┬───────────┘
+                   │ crossbeam AppEvent（后台 → UI）
+   ┌───────────────┼────────────────┬─────────────────┐
+   │               │                │                 │
+┌──▼───────┐  ┌────▼─────┐  ┌───────▼──────┐  ┌──────▼───────┐
+│Scanner   │  │PlayerActor│  │Hotkey Thread│  │GPUI Background│
+│专用线程   │  │专用线程    │  │专用线程      │  │Executor      │
+└──┬───────┘  └────┬─────┘  └───────┬──────┘  └──────┬───────┘
+   │               │                │                 │
+   └───── AppEvent ┴──── AppEvent ───┴──── AppEvent ───┘
+                   │
+            ┌──────▼───────┐
+            │ SQLite / DB  │
+            │ 读写串行化    │
+            └──────────────┘
+```
+
+- **UI 线程**：只负责渲染与事件消费；后台结果统一通过 `crossbeam_channel` 的 `AppEvent` 回流。
+- **PlayerActor**：独占 `AudioOutputPort` 实现（`RodioAudioOutput`），外部只通过 `PlayerCommand` channel 控制，不直接持有 `rodio` 对象。
+- **Scanner / 后台执行器**：解析标签、解码封面、访问 DB；不得直接修改 UI Entity。
+- **Hotkey Thread**：拥有全局热键注册与 Windows 消息泵，只向 UI 发送 `AppEvent::HotkeyPressed`。
+- **DB**：由 `SqliteTrackRepository` 内的 `Mutex<Connection>` 串行化；不跨线程共享连接。
+
+### 5.2 事件总线与并发
+
+- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。所有 `crossbeam_channel` 通道均为 `bounded(100)`；`AppEvent` 满时优先丢弃最旧的 `ScanProgress` / `PlaybackProgress`，`PlayerCommand` 与热键更新通道同样有界，防止事件无界积压。
+- 播放命令通过专用 `PlayerCommand` 通道进入 `PlayerActor`；输出流与 `Sink` 只由 Actor 线程持有。Actor 仅依赖 `Box<dyn AudioOutputPort>`，具体实现为 `RodioAudioOutput`；因 `OutputStream` 不 `Send`，端口在 Actor 专属线程内实例化，外部无法接触 `rodio` 类型。Seek 在 Actor 内清空 Sink、重开当前文件并通过 `Source::skip_duration` 重建解码源；Actor 记录偏移用于进度快照。带请求 ID 的 Seek 完成事件用于确认进度条解锁，丢弃旧进度和过期确认。用户 Stop 与自然结束使用不同事件语义，避免手动停止触发自动连播。
 - 托盘菜单回调只向 `AppEvent` 发送命令，UI 事件泵在 UI 线程执行窗口及播放操作；托盘句柄由 GPUI App Global 持有，随应用生命周期释放。托盘依赖精确锁定为 `tray-icon = 0.24.2`，关闭默认 features。
 - 全局快捷键 manager 与 Windows 消息泵同属专用线程；该线程通过 `AppEvent::HotkeyPressed` 通知 UI。`HotkeyCommand` 更新应用内/全局映射并控制捕获暂停、窗口激活状态；窗口聚焦时，冲突的全局注册会暂时让位给应用内按键。
 - Config 分别持久化 `app_hotkeys` 与 `global_hotkeys` 两张 `HashMap<HotkeyAction, String>`。应用内默认绑定 Space、Ctrl+Left/Right、Left/Right、Ctrl+Up/Down；全局默认基于应用内绑定增加 Ctrl+Alt，且至少要求三键组合。配置版本升级时为旧空全局表补入默认绑定，并丢弃不足三键的旧绑定。
 - 应用内按键由 Root 的 GPUI `on_key_down` 处理，并忽略 `KeyDownEvent::is_held` 重复事件；搜索框获得焦点或快捷键正在捕获时不处理，避免影响文本输入。设置页分为两个可滚动区块，支持捕获、清除、分区还原默认、重复校验及显式保存。
-- 全局快捷键注册失败通过 `AppEvent::HotkeyRegistrationFailed` 返回 UI，以红色提示“注册失败（可能被占用）”；配置仍保持持久化，后台同时记录具体注册错误。
+- 焦点管理：Root 持有 `FocusHandle` 并实现 `Focusable`，根容器 `.track_focus()`；点击列表 / 空白处时 `window.focus(&root_focus, app)` 显式把焦点归还 Root，不再调用 `window.blur(cx)`。后者会让整个窗口失焦，导致应用内快捷键失效。
+- 快捷键保存前通过 `HotkeyCommand::ProbeBindings` 预检：后台临时卸载当前全局热键、试注册候选键位、全部注销并恢复原配置；注册失败则拦截保存并提示“注册失败（可能被其他软件占用）”，不写配置。设置页另提供「清空全部全局快捷键」按钮，走同一保存 / 预检链路作为冲突退路。运行期注册失败通过 `AppEvent::HotkeyRegistrationFailed` 返回 UI，并以红色提示。
 - `Throttled` 用于发送侧节流高频事件；扫描进度目标为 10Hz。
 - 不引入 tokio；后台工作使用 GPUI 后台执行器或专用线程，避免阻塞 UI executor。
 
-### 5.2 配置与数据目录
+### 5.3 配置与数据目录
 
 - 配置读取失败时备份损坏文件为 `.bad`；配置写入采用临时文件与重命名。
 - 快捷键配置随 Config TOML 保存；global-hotkey 精确锁定为 `0.11.0`，Windows 消息泵所需 `windows-sys = 0.61.2` 限定在 `cfg(windows)` 并只开启必要 features。
 - 数据目录按 `%LOCALAPPDATA%\\sonvel` → Roaming → Documents → 当前目录 `.sonvel_data` 降级。
 - 创建目录失败时记录原因并尝试下一路径；全部失败时返回明确错误，不 panic、不要求管理员权限。
+- 日志同时写 stdout 与文件：由 `tracing_appender` 按天轮转（`Rotation::DAILY`），保留最近 7 天，`WorkerGuard` 存活至进程结束。
+- 日志路径：`%LOCALAPPDATA%\sonvel\logs\` → 当前目录 `.sonvel_data\logs` → 临时目录 `sonvel\logs` 逐级降级。
 - SQLite 打开现存数据库遇到只读或权限错误时，尝试清理 `-wal` / `-shm` 后最多重试一次。
 - 曾遇到本机用户目录 ACL 拒绝访问；回退到项目目录成功。回退日志不等于程序启动失败，不得通过提权或更改 ACL 处理。
 
-### 5.3 数据库、曲库与搜索
+### 5.4 数据库、曲库与搜索
 
 - `TrackSummary` 只含列表所需字段，不包含封面或路径。
 - Repository 支持 `query_tracks_page(offset, limit, search_query)`，每批最多取所需页数据，不做全表加载。
 - UI 使用 GPUI `uniform_list` 虚拟化可见行；接近已加载末尾时按 50 首一批追加，实现滚动加载而非上一页/下一页按钮。
 - 列表使用数据库总数和分页结果控制加载；搜索结果通过短页/空页确定结束。
 - FTS5 索引由 Repository 的 `sync_fts` 在写事务中同步，不使用触发器。
-- 关键词查询使用 `tracks_fts MATCH ?` 和参数绑定；用户输入转义为词组，避免 FTS 运算符意外改变查询语义，也不拼接 SQL。
+- 关键词查询采用多词 AND 的 `LIKE ... ESCAPE '\'` 子串匹配：按 `split_whitespace` 拆词，每词在 `title / artist / album / title_pinyin / artist_pinyin / album_pinyin` 六列 OR 中复用同一 `?N` 绑定参数；`% _ \` 由 `escape_like` 转义，不拼接裸 SQL。拼音在扫描入库时生成（全拼 + 连写 + 首字母），查询期不做转换；超过 5 万首再考虑 trigram 或首字母索引。
+- 迁移由 `PRAGMA user_version` 唯一标识（当前 v3），启动时按顺序执行未应用版本，每步在独立事务内完成并写入版本号；`user_version` 高于支持版本时明确报错，不降级、不删库。
+- V1 / V2 使用 `CREATE ... IF NOT EXISTS` 与 `INSERT ... WHERE NOT EXISTS` 保证幂等；V3 因 SQLite 不支持 `ADD COLUMN IF NOT EXISTS`，在事务内检查 `PRAGMA table_info(tracks)` 后逐列补齐 `title_pinyin` / `artist_pinyin` / `album_pinyin` 并建索引。旧库升级不丢失已扫描曲目，拼音列默认空串，重新扫描即回填。
+- `loaded_tracks` 配合 `loaded_start` 做滑动窗口裁剪：当前曲目上下各保留 200 首，总上限 600，避免长时间滚动导致列表数据无界增长。
 - 扫描完成后使用 `seen_paths` 与 `remove_missing_under` 清理死链；路径须经 `Path::starts_with` 边界校验，禁止误删扫描根目录外或兄弟目录数据。
 
-### 5.4 UI 性能与交互
+### 5.5 UI 性能与交互
 
 - `ProgressBarState` 是最小 Entity，只保存进度值和拖动状态；时间文本与进度条分离。
 - `PlayerBarState` 与曲库 `UiState` 分离；高频播放快照只重绘播放条/进度条，播放时间文本按整秒变化更新。
@@ -159,11 +197,12 @@ src/
 - 扫描在后台执行；按钮显示扫描状态并防止重复启动。完成后刷新曲库分页。
 - 空曲库有“音乐库为空”引导；搜索无结果显示对应关键词提示。
 - 曲目列表列宽使用 5% / 35% / 30% / 20% / 10% 的显式百分比：序号、标题（内含 32px 封面）、艺人、专辑、时长；行高统一取 `row_height`，长文本一律截断，避免 `uniform_list` 内 flex 宽度塌缩。
-- 列表悬停背景使用 `tokens.hover`，当前播放行使用 `accent` 低透明度背景与 accent 文字；列表背景跟随 `tokens.background`，不再使用固定的深色值。
-- 正在播放封面由 `infrastructure/image_loader` 用 lofty 读取内嵌图片，后台任务完成解码后交给独立 `NowPlayingState`；`render()` 不做文件 IO，generation 防止快速切歌串图。
+- 列表悬停背景使用 `tokens.hover`；当前播放行常驻背景按主题取 `tokens.foreground.opacity()`（暗色 0.20 / 悬浮 0.28，浅色 0.16 / 悬浮 0.24），标题与序号加粗并统一用 `tokens.foreground`（暗色近白、浅色近黑），避免 `accent` 在明暗主题下明度反向导致隐形。列表背景跟随 `tokens.background`，根容器 `overflow_hidden()` 防止越界遮挡。
+- 列表封面缩略图由 `ThumbnailStore` 在后台经 `image_loader` + `decode_cover` 提取解码：按 `TrackId` 去重、同一曲只启动一次任务；解码前等比缩放到 64×64（右侧大图 512×512），LRU 上限 500。行是独立 Entity，只订阅自身缩略图，加载完成只通知该行；`render()` 不含磁盘 IO 或图片解码。
+- 正在播放封面由 `infrastructure/image_loader` 用 lofty 读取内嵌图片，后台任务完成缩放解码后交给独立 `NowPlayingState`；`render()` 不做文件 IO，generation 防止快速切歌串图。
 - 主题切换使用 gpui-kit `ThemeRegistry` 内置的 Dark / Light 默认主题：`Config.theme` 持久化选择，设置页“外观”卡片调用 `Theme::change`，全局 `ThemeTokens` 重新生成并刷新窗口。
-- 左侧导航栏与右侧播放面板均可折叠；顶栏提供左右栏图标按钮，主内容区保持 `flex_1`。
-- 右侧面板头部为三段式：视图切换、标题、全屏 + 收起；全屏页是绝对定位覆盖层，复用 `cover_art` / `track_info`，支持按钮与 `Esc` 退出，不销毁三栏组件树。
+- 顶栏为三段式等宽布局：左侧折叠左栏 + 返回 + 软件名，中间搜索框窗口级居中，右侧折叠右栏贴最右；按钮统一用等宽文字占位（如 `[<]` / `[>]`）。返回按钮依据 `nav_history` 是否为空禁用。
+- 左侧导航栏与右侧播放面板均可折叠；主内容区保持 `flex_1`。右侧面板头部为三段式：视图切换、标题、全屏 + 收起；全屏页是绝对定位覆盖层，复用 `cover_art` / `track_info`，支持按钮与 `Esc` 退出，不销毁三栏组件树。
 - 主题通过 `Copy` 类型 `ThemeTokens` 下发；颜色、字号、圆角不得在组件中裸取主题或硬编码颜色。
 
 ---
@@ -213,11 +252,11 @@ src/
 
 ## 8. 数据模型与格式策略
 
-- `tracks` 保存唯一文件路径、标题、艺人、专辑、时长及扫描/播放元数据；不存封面 BLOB。
+- `tracks` 保存唯一文件路径、标题、艺人、专辑、时长及扫描/播放元数据；不存封面 BLOB。另存 `title_pinyin` / `artist_pinyin` / `album_pinyin` 供中文检索，旧数据默认空串，重新扫描即回填。
 - 列表查询使用精简 `TrackSummary`（id、标题、艺人、专辑、时长），不加载封面和路径字段。
 - Tier 1 目标格式由 symphonia 覆盖 MP3 / M4A / FLAC / OGG / WAV。
 - Tier 2 格式通过可选 feature 扩展；不打包 FFmpeg。
-- WASAPI 独占输出暂不实现，接口预留于领域层。
+- WASAPI 独占输出暂不实现，接口预留于领域层 `AudioOutputPort`。
 
 ---
 
@@ -241,7 +280,8 @@ src/
 - **发布准备（持续）**：公开 GitHub 仓库已建立并推送；后续继续完善 README、依赖许可证核对与发布检查。当前 manifest 版本为 `0.0.1`。
 - **P2（播放控制已完成）**：rodio `PlayerActor` 负责播放、Seek 重建、音量与停止；UI 已接通列表播放/高亮、异步路径查询、播放/暂停、上下曲、三种播放模式、分页自动连播和进度拖动。
 - **P3（核心系统集成已完成）**：进度条窗口级拖拽捕获、系统托盘、全局媒体键/组合键监听和快捷键持久化。
-- **P4（界面与交互精修已完成）**：设置页二级导航、应用内/全局双轨快捷键、正在播放面板与内嵌封面、曲目列表精修、Dark/Light 全局主题、左右栏折叠、右侧三段式头部与沉浸式全屏（见 10.4）均已完成；桌面歌词、LRC 解析与性能验收仍待后续。
+- **P4（界面与交互精修已完成）**：设置页二级导航、应用内/全局双轨快捷键、正在播放面板与内嵌封面、曲目列表精修、Dark/Light 全局主题、左右栏折叠、顶栏三段式与返回栈、右侧三段式头部与沉浸式全屏（见 10.4）均已完成；桌面歌词、LRC 解析与性能验收仍待后续。
+- **P5（内存治理与底层基建加固已完成）**：缩略图解码前 64×64 / 大图 512×512 缩放 + LRU 500、列表滑动窗口 600、事件通道有界化与旧进度丢弃；`AudioOutputPort` 端口抽象与 `RodioAudioOutput` 解耦 rodio；DB `user_version` 幂等迁移；`tracing-appender` 日志落盘轮转（保留 7 天）；拼音检索、快捷键冲突预检与一键清空。
 
 ### 10.4 P4 阶段交互进阶（已实现，待实机验收）
 
@@ -250,7 +290,7 @@ src/
 #### 10.4.1 左右侧栏折叠
 
 - 左侧导航栏与右侧播放面板均支持折叠 / 展开。
-- 顶栏左侧提供 `PanelLeftClose/Open` 图标按钮，右侧提供 `PanelRightClose/Open` 图标按钮。
+- 顶栏采用三段式等宽布局：左侧折叠左栏 + 返回 + 软件名，中间搜索框窗口级居中，右侧折叠右栏贴最右；按钮统一用等宽文字占位，避免图标资源缺失导致视觉跳动。
 - 折叠后主内容区（曲目列表 / 设置页）通过 `flex_1` 自动撑满剩余宽度，不保留固定宽度占位。
 - 状态约束：右面板以 `UiState.show_right_panel` 作为可见性来源，`PanelKind` 只表达“正在播放 / 播放队列”的内容类型；左栏使用 `show_left_sidebar`。
 - 折叠只改变布局，不销毁 `NowPlayingView` / `NowPlayingState`；再次展开立即恢复当前曲目与封面。
@@ -310,6 +350,7 @@ src/
 4. **播放 CPU 占用**：连续播放 5 分钟的 CPU 均值。
 5. 用户报告实机扫描 323 首成功；这是功能验证反馈，不是性能基线数据。
 6. 性能比较使用同一普通用户权限、同一设备、同一构建配置和相同数据；记录 p50 / p95，不以单次结果作为回归结论。
+7. **内存治理记录**：实机曾出现 Release 840MB / Debug 411MB，主因是全分辨率封面 `RenderImage` 句柄缓存 + 列表无界增长 + 无界事件通道。现已将缩略图解码前缩放到 64×64、大图 512×512、LRU 500（约 8MB 量级），列表滑动窗口上限 600，所有跨线程通道有界；仍待用户实机复测确认。
 
 ---
 
@@ -322,9 +363,13 @@ src/
 5. **发布仓库边界**：sonvel 使用自己的 GitHub 仓库；`inventory-system` 是另一个项目，禁止将 sonvel 内容覆盖推送到该仓库。
 6. **主题切换走全局 Theme**：组件只读 `ThemeTokens`，切换 Dark/Light 时由 `Theme::change` 刷新窗口；禁止在组件内硬编码主题色或直接读 `cx.theme()`。
 7. **虚拟列表行必须显式定宽**：`uniform_list` 的行需要 `w_full`，列宽使用明确百分比或像素值；避免 `flex_basis(0)` 在行内容测量阶段塌缩成 0 宽。
+8. **主题强调色明度方向不稳定**：`accent` 在明暗主题下明度反向，曾导致当前行白底白字 / 黑底灰字。当前行前景改用 `tokens.foreground`（随主题自动反向），背景用其低透明度；缩略图解码统一在后台完成，`render()` 严禁 IO。
+9. **不要用 `window.blur` 释放输入焦点**：那会让整个应用窗口失焦，表现为应用内快捷键失效与鼠标异常；应显式把焦点归还 Root 的 `FocusHandle`。
+10. **图片句柄必须解码前缩放**：直接缓存全分辨率 `RenderImage` 是内存失控的主因；缩略图 / 大图分别限制 64px / 512px，并配合 LRU 上限。
+11. **事件通道不可无界**：扫描与播放进度在后台高频产生，必须使用有界通道并丢弃最旧进度事件，否则长时运行会持续积压。
 
 ---
 
 ## 13. 变更记录
 
-- P4 界面闭环：正在播放封面、列表精修、Dark/Light 全局主题、左右栏折叠与沉浸式全屏已完成；文档同步 10.4 实现状态与仓库边界。
+- P4 界面闭环与 P5 内存治理 / 基建加固完成：拼音检索、列表缩略图、导航返回栈、有界事件通道、AudioOutputPort 解耦、user_version 迁移、日志落盘轮转；文档同步至当前代码。

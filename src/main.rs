@@ -3,7 +3,17 @@
 //! 只做三件事：读配置、装配服务、开窗。任何业务逻辑都不允许写在这里。
 
 use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+use directories::BaseDirs;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use gpui_kit::*;
 use sonvel::application::{LibraryService, Services};
@@ -22,7 +32,7 @@ use sonvel::ui::state::UiState;
 use sonvel::ui::theme::{self, SkinPreset, ThemeChoice};
 
 fn main() {
-    init_tracing();
+    let _log_guard = init_tracing();
 
     let mut config = Config::load();
     if config.ensure_default_library_path() {
@@ -170,9 +180,57 @@ fn build_services(
     ))
 }
 
-fn init_tracing() {
-    let subscriber = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO);
+fn log_directory() -> PathBuf {
+    if let Some(dirs) = BaseDirs::new() {
+        let directory = dirs.data_local_dir().join("sonvel").join("logs");
+        if fs::create_dir_all(&directory).is_ok() {
+            return directory;
+        }
+    }
+
+    let fallback = env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".sonvel_data")
+        .join("logs");
+    if fs::create_dir_all(&fallback).is_ok() {
+        return fallback;
+    }
+
+    let temporary = env::temp_dir().join("sonvel").join("logs");
+    if let Err(error) = fs::create_dir_all(&temporary) {
+        eprintln!("cannot create any log directory: {error}");
+    }
+    temporary
+}
+
+/// 初始化日志：stdout + 按天轮转的文件，保留最近 7 天。
+/// 返回的 guard 必须活到进程结束，否则后台写日志线程会被提前关闭。
+fn init_tracing() -> Option<WorkerGuard> {
+    let directory = log_directory();
+    let appender = match RollingFileAppender::builder()
+        .rotation(Rotation::DAILY)
+        .max_log_files(7)
+        .filename_prefix("sonvel")
+        .filename_suffix("log")
+        .build(directory)
+    {
+        Ok(appender) => appender,
+        Err(error) => {
+            eprintln!("failed to initialize file logger: {error}");
+            return None;
+        }
+    };
+    let (writer, guard) = tracing_appender::non_blocking(appender);
+    let subscriber = tracing_subscriber::registry()
+        .with(LevelFilter::INFO)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stdout))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(writer),
+        );
     if let Err(error) = subscriber.try_init() {
         eprintln!("failed to init tracing: {error}");
     }
+    Some(guard)
 }

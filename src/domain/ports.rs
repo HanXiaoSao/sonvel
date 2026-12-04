@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::base::id::TrackId;
 use crate::domain::error::{RepositoryError, ScannerError};
@@ -116,6 +117,30 @@ pub trait TrackScanner: Send + Sync {
         control: &ScanControl,
         on_progress: &mut dyn FnMut(ScanProgress),
     ) -> Result<ScanOutcome, ScannerError>;
+}
+
+/// 音频输出领域错误。基础设施实现必须把自身错误映射到这里。
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("audio output unavailable: {0}")]
+    Output(String),
+    #[error("cannot decode audio source: {0}")]
+    Decode(String),
+}
+
+/// 音频输出端口。
+///
+/// `rodio` 的 `OutputStream` 不保证 `Send`，因此实现只在 PlayerActor 专属线程内创建，
+/// 不跨越线程边界；外部仍然只通过 `PlayerCommand` channel 与 Actor 通信。
+pub trait AudioOutputPort {
+    fn play(&mut self, path: &Path) -> Result<(), AudioError>;
+    fn pause(&mut self);
+    fn resume(&mut self);
+    fn stop(&mut self);
+    fn seek(&mut self, path: &Path, position: Duration) -> Result<(), AudioError>;
+    fn set_volume(&mut self, volume: f32);
+    fn get_position(&self) -> Duration;
+    fn is_finished(&self) -> bool;
 }
 
 #[allow(dead_code, reason = "独占输出后端本期不实现，仅保留接口以固定分层边界")]

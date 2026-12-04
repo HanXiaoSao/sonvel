@@ -10,6 +10,10 @@ use crate::domain::track::TrackSummary;
 
 const TRACKS_PAGE_SIZE: usize = 50;
 const PLAY_HISTORY_LIMIT: usize = 500;
+/// 列表最多保留当前曲目上下各 200 首，避免长曲库无限增长。
+const MAX_LOADED_TRACKS: usize = 600;
+const LOADED_WINDOW: usize = 200;
+const NAV_HISTORY_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
@@ -215,6 +219,22 @@ impl NowPlayingState {
     }
 }
 
+/// 设置页当前 Tab。放在领域状态层，供导航栈与设置页共用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Library,
+    Appearance,
+    Hotkeys,
+}
+
+/// 可回退的导航位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavState {
+    Sidebar(SidebarItem),
+    Settings(SettingsTab),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarItem {
     LocalMusic,
@@ -253,12 +273,16 @@ pub struct UiState {
     pub show_right_panel: bool,
     pub is_immersive: bool,
     pub sidebar_selection: SidebarItem,
+    pub settings_tab: SettingsTab,
+    pub nav_history: Vec<NavState>,
     pub search_query: String,
     pub(crate) current_search_query: String,
     pub(crate) current_track_id: Option<TrackId>,
     pub(crate) play_mode: PlayMode,
     pub(crate) play_history: Vec<TrackId>,
     pub(crate) loaded_tracks: Vec<TrackSummary>,
+    /// `loaded_tracks[0]` 在完整查询结果中的下标；裁剪窗口后用于保持分页语义。
+    pub(crate) loaded_start: usize,
     pub(crate) total_tracks: usize,
     pub(crate) current_offset: usize,
     pub(crate) is_loading_more: bool,
@@ -283,12 +307,15 @@ impl std::fmt::Debug for UiState {
             .field("show_right_panel", &self.show_right_panel)
             .field("is_immersive", &self.is_immersive)
             .field("sidebar_selection", &self.sidebar_selection)
+            .field("settings_tab", &self.settings_tab)
+            .field("nav_history_len", &self.nav_history.len())
             .field("search_query", &self.search_query)
             .field("current_search_query", &self.current_search_query)
             .field("current_track_id", &self.current_track_id)
             .field("play_mode", &self.play_mode)
             .field("play_history", &self.play_history)
             .field("loaded_tracks", &self.loaded_tracks)
+            .field("loaded_start", &self.loaded_start)
             .field("total_tracks", &self.total_tracks)
             .field("current_offset", &self.current_offset)
             .field("is_loading_more", &self.is_loading_more)
@@ -306,12 +333,15 @@ impl Default for UiState {
             show_right_panel: true,
             is_immersive: false,
             sidebar_selection: SidebarItem::LocalMusic,
+            settings_tab: SettingsTab::Library,
+            nav_history: Vec::new(),
             search_query: String::new(),
             current_search_query: String::new(),
             current_track_id: None,
             play_mode: PlayMode::LoopAll,
             play_history: Vec::new(),
             loaded_tracks: Vec::new(),
+            loaded_start: 0,
             total_tracks: 0,
             current_offset: 0,
             is_loading_more: false,
@@ -357,6 +387,7 @@ impl UiState {
         self.pending_next_track = None;
         self.play_history.clear();
         self.loaded_tracks.clear();
+        self.loaded_start = 0;
         self.total_tracks = 0;
         self.current_offset = 0;
         self.is_loading_more = false;
@@ -364,6 +395,27 @@ impl UiState {
         self.library_generation = self.library_generation.wrapping_add(1);
         cx.notify();
         self.load_next_page(cx);
+    }
+
+    fn trim_loaded_tracks(&mut self) {
+        if self.loaded_tracks.len() <= MAX_LOADED_TRACKS {
+            return;
+        }
+
+        let center = self
+            .loaded_tracks
+            .iter()
+            .position(|track| Some(track.id) == self.current_track_id)
+            .unwrap_or(self.loaded_tracks.len().saturating_sub(1));
+        let start = center.saturating_sub(LOADED_WINDOW);
+        let end = center
+            .saturating_add(LOADED_WINDOW)
+            .min(self.loaded_tracks.len() - 1);
+        let keep = end.saturating_sub(start) + 1;
+
+        self.loaded_tracks.drain(..start);
+        self.loaded_tracks.truncate(keep);
+        self.loaded_start = self.loaded_start.saturating_add(start);
     }
 
     pub(crate) fn load_next_page(&mut self, cx: &mut Context<Self>) {
@@ -422,6 +474,7 @@ impl UiState {
                             state.has_total_tracks = true;
                         }
                         state.loaded_tracks.extend(tracks);
+                        state.trim_loaded_tracks();
                         state.is_loading_more = false;
                         cx.notify();
                     }) {
@@ -496,6 +549,7 @@ impl UiState {
                 state.is_scanning = false;
                 state.pending_next_track = None;
                 state.loaded_tracks.clear();
+                state.loaded_start = 0;
                 state.total_tracks = 0;
                 state.current_offset = 0;
                 state.is_loading_more = false;
@@ -550,8 +604,75 @@ impl UiState {
         }
     }
 
-    pub fn select_sidebar(&mut self, item: SidebarItem) {
-        self.sidebar_selection = item;
+    pub fn current_nav(&self) -> NavState {
+        if self.sidebar_selection == SidebarItem::Settings {
+            NavState::Settings(self.settings_tab)
+        } else {
+            NavState::Sidebar(self.sidebar_selection)
+        }
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.nav_history.is_empty()
+    }
+
+    /// 记录一次导航：先把当前位置压栈，再切换到目标位置并清空搜索列表。
+    pub fn navigate(&mut self, target: NavState, cx: &mut Context<Self>) {
+        let current = self.current_nav();
+        if current == target {
+            return;
+        }
+        if self.nav_history.last() != Some(&current) {
+            self.nav_history.push(current);
+            if self.nav_history.len() > NAV_HISTORY_LIMIT {
+                self.nav_history.remove(0);
+            }
+        }
+        self.apply_nav(target);
+        self.reset_list_for_navigation(cx);
+    }
+
+    pub fn navigate_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.navigate(NavState::Settings(tab), cx);
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(previous) = self.nav_history.pop() else {
+            return false;
+        };
+        self.apply_nav(previous);
+        self.reset_list_for_navigation(cx);
+        true
+    }
+
+    fn apply_nav(&mut self, nav: NavState) {
+        match nav {
+            NavState::Sidebar(item) => self.sidebar_selection = item,
+            NavState::Settings(tab) => {
+                self.sidebar_selection = SidebarItem::Settings;
+                self.settings_tab = tab;
+            }
+        }
+    }
+
+    fn reset_list_for_navigation(&mut self, cx: &mut Context<Self>) {
+        if !self.current_search_query.is_empty() {
+            self.apply_search(String::new(), cx);
+            return;
+        }
+        self.loaded_tracks.clear();
+        self.loaded_start = 0;
+        self.total_tracks = 0;
+        self.current_offset = 0;
+        self.is_loading_more = false;
+        self.has_total_tracks = false;
+        self.library_generation = self.library_generation.wrapping_add(1);
+        cx.notify();
+        self.load_next_page(cx);
+    }
+
+    pub fn select_sidebar(&mut self, item: SidebarItem, cx: &mut Context<Self>) {
+        self.navigate(NavState::Sidebar(item), cx);
     }
 
     pub fn on_track_changed(

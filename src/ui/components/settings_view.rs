@@ -13,12 +13,7 @@ use crate::ui::components::hotkey_settings::HotkeySettings;
 use crate::ui::context::ThemeTokens;
 use crate::ui::theme::{ThemeChoice, control_radius};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsTab {
-    Library,
-    Appearance,
-    Hotkeys,
-}
+pub use crate::ui::state::SettingsTab;
 
 pub fn settings_view(
     tokens: &ThemeTokens,

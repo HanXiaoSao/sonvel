@@ -3,14 +3,15 @@
 //! 后台线程（扫描、播放、文件监听）只通过这里把结果交给 UI 线程，
 //! **不允许**后台线程持有 `Entity` / `Window`，也不允许 UI 在 `render` 里阻塞等待。
 //!
-//! 通道用 `crossbeam-channel` 的无界队列；高频进度由生产端节流，
-//! UI 端按帧限制消费数量，避免单次更新占满 UI 线程。
+//! 通道使用有界队列（100 条）：高频进度由生产端节流，队列满时优先丢弃旧进度，
+//! 避免事件无上限积压导致内存增长。UI 端按帧限制消费数量。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 
 use crate::base::config::HotkeyAction;
 use crate::base::id::TrackId;
@@ -35,6 +36,12 @@ pub enum HotkeyCommand {
     },
     SetCaptureMode(bool),
     SetWindowFocused(bool),
+    /// 后台试注册候选全局热键；结果通过 response 返回，不改动当前生效配置。
+    ProbeBindings {
+        app_bindings: HashMap<HotkeyAction, String>,
+        global_bindings: HashMap<HotkeyAction, String>,
+        response: Sender<Result<(), String>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,8 +127,14 @@ pub enum AppEvent {
     },
 }
 
-pub type EventSender = Sender<AppEvent>;
-pub type EventReceiver = Receiver<AppEvent>;
+pub type EventReceiver = Arc<Receiver<AppEvent>>;
+
+/// 发送端持有接收端的共享引用，便于队列满时丢弃最旧的进度事件。
+#[derive(Clone)]
+pub struct EventSender {
+    sender: Sender<AppEvent>,
+    receiver: Arc<Receiver<AppEvent>>,
+}
 
 pub(crate) struct Throttled {
     last_sent: Option<Instant>,
@@ -150,12 +163,45 @@ impl Throttled {
     }
 }
 
-/// 创建一条新的总线。
+/// 创建一条有界总线（最多 100 条待处理事件）。
 pub fn channel() -> (EventSender, EventReceiver) {
-    unbounded()
+    let (sender, receiver) = bounded(100);
+    let receiver = Arc::new(receiver);
+    (
+        EventSender {
+            sender,
+            receiver: receiver.clone(),
+        },
+        receiver,
+    )
 }
 
-/// 发送事件。接收端已销毁时静默丢弃——应用正在退出，不值得记日志。
+fn is_low_value(event: &AppEvent) -> bool {
+    matches!(
+        event,
+        AppEvent::ScanProgress { .. } | AppEvent::PlaybackProgress(_)
+    )
+}
+
+/// 发送事件。队列满时优先丢弃最旧的进度事件；若没有进度事件，
+/// 则丢弃最旧一条后重发，保证关键状态不会无限积压。
 pub fn emit(sender: &EventSender, event: AppEvent) {
-    let _ = sender.send(event);
+    match sender.sender.try_send(event) {
+        Ok(()) => {}
+        Err(TrySendError::Disconnected(_)) => {}
+        Err(TrySendError::Full(event)) => {
+            let mut requeue = Vec::new();
+            for _ in 0..8 {
+                match sender.receiver.try_recv() {
+                    Ok(old) if is_low_value(&old) => break,
+                    Ok(old) => requeue.push(old),
+                    Err(_) => break,
+                }
+            }
+            for old in requeue {
+                let _ = sender.sender.try_send(old);
+            }
+            let _ = sender.sender.try_send(event);
+        }
+    }
 }

@@ -9,5 +9,6 @@ pub mod right_panel;
 pub(crate) mod search_box;
 pub mod settings_view;
 pub mod sidebar;
+pub(crate) mod thumbnail;
 pub mod top_bar;
 pub mod track_list;

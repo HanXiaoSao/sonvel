@@ -17,7 +17,7 @@ pub fn dispatch(action: UiAction, state: &Entity<UiState>, cx: &mut App) {
             ui.set_right_panel(panel);
             cx.notify();
         }
-        UiAction::SelectSidebar(item) => ui.select_sidebar(item),
+        UiAction::SelectSidebar(item) => ui.select_sidebar(item, cx),
         UiAction::SetSearch(query) => ui.search_query = query,
     });
 }

@@ -1,7 +1,6 @@
-use gpui_kit::component::IconName;
 use gpui_kit::{App, Entity, IntoElement, ParentElement, Styled, div, px};
 
-use crate::ui::components::common::icon_button;
+use crate::ui::components::common::text_button;
 use crate::ui::components::now_playing::NowPlayingView;
 use crate::ui::components::queue_panel::queue_panel;
 use crate::ui::context::ThemeTokens;
@@ -53,21 +52,16 @@ fn panel_shell(
     on_close: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let text_size = px(13.0 * tokens.font_scale);
-    let mut actions = div().w(px(76.0)).flex().justify_end().gap_1();
+    let mut actions = div().w(px(124.0)).flex().justify_end().gap_1();
     if show_fullscreen {
-        actions = actions.child(icon_button(
+        actions = actions.child(text_button(
             "enter-immersive",
-            IconName::Maximize,
-            "进入全屏",
+            "[全屏]",
+            tokens,
             on_enter_fullscreen,
         ));
     }
-    actions = actions.child(icon_button(
-        "close-right-panel",
-        IconName::PanelRightClose,
-        "收起右栏",
-        on_close,
-    ));
+    actions = actions.child(text_button("close-right-panel", "[收起]", tokens, on_close));
 
     div()
         .w(px(320.0))
@@ -85,10 +79,10 @@ fn panel_shell(
                 .px_2()
                 .border_b(px(1.0))
                 .border_color(tokens.border)
-                .child(div().w(px(76.0)).flex().justify_start().child(icon_button(
+                .child(div().w(px(64.0)).flex().justify_start().child(text_button(
                     "toggle-right-view",
-                    IconName::LayoutDashboard,
-                    "切换正在播放 / 播放队列",
+                    "[视图]",
+                    tokens,
                     on_toggle_view,
                 )))
                 .child(

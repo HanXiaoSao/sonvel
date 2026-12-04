@@ -3,7 +3,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
 };
 
-use crate::base::bus::{AppEvent, EventSender, TrayCommand};
+use crate::base::bus::{self, AppEvent, EventSender, TrayCommand};
 
 pub struct SystemTray {
     _icon: TrayIcon,
@@ -54,12 +54,7 @@ impl SystemTray {
         ];
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             if let Some((_, command)) = menu_commands.iter().find(|(id, _)| id == event.id()) {
-                if let Err(error) = events.send(AppEvent::TrayCommand(*command)) {
-                    tracing::error!(
-                        error = %error,
-                        "failed to forward system tray command"
-                    );
-                }
+                bus::emit(&events, AppEvent::TrayCommand(*command));
             }
         }));
 

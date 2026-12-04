@@ -19,6 +19,7 @@ use crate::ui::theme::{AppTheme, ControlStyle};
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeTokens {
     pub font_scale: f32,
+    pub is_dark: bool,
     pub row_height: f32,
     pub control_style: ControlStyle,
     pub list_background: Hsla,
@@ -69,6 +70,7 @@ impl UiContext {
         let theme = self.theme.read(cx);
         ThemeTokens {
             font_scale: theme.font_scale,
+            is_dark: cx.theme().mode.is_dark(),
             row_height: theme.row_height,
             control_style: theme.control_style,
             list_background: cx.theme().colors.list,

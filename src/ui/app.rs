@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, PathPromptOptions, Render, Styled, Subscription, Window, div, px,
+    AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, PathPromptOptions, Render, Styled,
+    Subscription, Window, div, px,
 };
 
 use crate::base::bus::{AppEvent, HotkeyCommand, PlaybackStatus, PlayerCommand, TrayCommand};
@@ -20,8 +21,9 @@ use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::right_panel::right_panel;
 use crate::ui::components::search_box::SearchBoxState;
-use crate::ui::components::settings_view::{SettingsTab, settings_view};
+use crate::ui::components::settings_view::settings_view;
 use crate::ui::components::sidebar::sidebar;
+use crate::ui::components::thumbnail::ThumbnailStore;
 use crate::ui::components::top_bar::top_bar;
 use crate::ui::components::track_list::track_list;
 use crate::ui::context::UiContext;
@@ -34,6 +36,7 @@ const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct Root {
     context: UiContext,
+    focus_handle: FocusHandle,
     progress_bar: Option<gpui_kit::Entity<ProgressBarState>>,
     progress_bar_view: Option<gpui_kit::Entity<ProgressBarView>>,
     player_bar_state: Option<Entity<PlayerBarState>>,
@@ -41,10 +44,10 @@ pub struct Root {
     now_playing_state: Entity<NowPlayingState>,
     now_playing_view: Option<Entity<NowPlayingView>>,
     immersive_view: Option<Entity<ImmersiveView>>,
+    thumbnail_store: Option<Entity<ThumbnailStore>>,
     search_box: Option<gpui_kit::Entity<SearchBoxState>>,
     hotkey_settings: Option<Entity<HotkeySettings>>,
     hotkey_registration_failures: HashMap<HotkeyAction, (String, String)>,
-    settings_tab: SettingsTab,
     window_handle: Option<AnyWindowHandle>,
     window_focused: bool,
     window_activation: Option<Subscription>,
@@ -57,6 +60,7 @@ impl Root {
         let now_playing_state = cx.new(|_| NowPlayingState::default());
         Self {
             context,
+            focus_handle: cx.focus_handle(),
             progress_bar: None,
             progress_bar_view: None,
             player_bar_state: None,
@@ -64,10 +68,10 @@ impl Root {
             now_playing_state,
             now_playing_view: None,
             immersive_view: None,
+            thumbnail_store: None,
             search_box: None,
             hotkey_settings: None,
             hotkey_registration_failures: HashMap::new(),
-            settings_tab: SettingsTab::Library,
             window_handle: None,
             window_focused: false,
             window_activation: None,
@@ -465,6 +469,12 @@ impl Root {
     }
 }
 
+impl Focusable for Root {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let context = &self.context;
@@ -667,6 +677,17 @@ impl Render for Root {
             }
         };
         immersive_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
+        let thumbnail_store = match &self.thumbnail_store {
+            Some(store) => store.clone(),
+            None => {
+                let library = context.services.library.clone();
+                let executor = cx.background_executor().clone();
+                let renderer = cx.svg_renderer();
+                let store = cx.new(|_| ThumbnailStore::new(library, executor, renderer));
+                self.thumbnail_store = Some(store.clone());
+                store
+            }
+        };
         progress_bar_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
         player_bar_view.update(cx, |view, cx| {
             view.update_tokens(tokens, cx);
@@ -682,6 +703,10 @@ impl Render for Root {
             }
         };
         search_box.update(cx, |state, cx| state.update_tokens(tokens, cx));
+        let root_focus = self.focus_handle.clone();
+        let on_root_mouse_down = cx.listener(move |_, _, window, app| {
+            window.focus(&root_focus, app);
+        });
         let back_state = context.ui.clone();
         let left_toggle_state = context.ui.clone();
         let right_toggle_state = context.ui.clone();
@@ -693,15 +718,20 @@ impl Render for Root {
         let show_right_panel = context.ui.read(cx).show_right_panel;
         let is_immersive = context.ui.read(cx).is_immersive;
         let selected_sidebar = context.ui.read(cx).sidebar_selection;
+        let can_back = context.ui.read(cx).can_go_back();
         let is_scanning = context.ui.read(cx).is_scanning;
         let is_loading_tracks = context.ui.read(cx).is_loading_more;
         let current_search_query = context.ui.read(cx).current_search_query.clone();
         let track_state = context.ui.clone();
 
         let back_search_box = search_box.clone();
+        let root_focus_for_back = self.focus_handle.clone();
         let on_back = move |window: &mut Window, app: &mut App| {
-            dispatch(UiAction::SetSearch(String::new()), &back_state, app);
-            back_search_box.update(app, |state, cx| state.clear(window, cx));
+            let went_back = back_state.update(app, |state, cx| state.go_back(cx));
+            if went_back {
+                back_search_box.update(app, |state, cx| state.clear(window, cx));
+                window.focus(&root_focus_for_back, app);
+            }
         };
         let on_toggle_left_sidebar = move |app: &mut App| {
             left_toggle_state.update(app, |state, cx| state.toggle_left_sidebar(cx));
@@ -730,6 +760,7 @@ impl Render for Root {
                         let config_state = context.config.clone();
                         let hotkey_updates = context.services.hotkey_updates.clone();
                         let hotkey_updates_for_capture = hotkey_updates.clone();
+                        let hotkey_updates_for_probe = hotkey_updates.clone();
                         let registration_failures = self.hotkey_registration_failures.clone();
                         let hotkey_settings = cx.new(|cx| {
                             HotkeySettings::new(
@@ -774,6 +805,24 @@ impl Render for Root {
                                     }
                                     Ok(())
                                 },
+                                move |app_bindings, global_bindings| {
+                                    let Some(updates) = &hotkey_updates_for_probe else {
+                                        return Ok(());
+                                    };
+                                    let (response, receiver) = crossbeam_channel::bounded(1);
+                                    updates
+                                        .send(HotkeyCommand::ProbeBindings {
+                                            app_bindings: app_bindings.clone(),
+                                            global_bindings: global_bindings.clone(),
+                                            response,
+                                        })
+                                        .map_err(|_| {
+                                            "快捷键监听线程不可用，无法预检冲突".to_owned()
+                                        })?;
+                                    receiver
+                                        .recv_timeout(Duration::from_secs(2))
+                                        .unwrap_or(Err("全局快捷键注册预检超时".to_owned()))
+                                },
                                 move |capturing, _app| {
                                     if let Some(updates) = &hotkey_updates_for_capture {
                                         if let Err(error) = updates
@@ -801,15 +850,12 @@ impl Render for Root {
                     }
                 };
                 hotkey_settings.update(cx, |state, cx| state.update_tokens(tokens, cx));
-                let root = cx.entity();
+                let ui_state_for_tab = context.ui.clone();
                 let hotkey_settings_for_tab = hotkey_settings.clone();
                 let on_tab_change = move |tab, app: &mut App| {
                     hotkey_settings_for_tab.update(app, |state, cx| state.cancel_capture(cx));
-                    root.update(app, |root, cx| {
-                        if root.settings_tab != tab {
-                            root.settings_tab = tab;
-                            cx.notify();
-                        }
+                    ui_state_for_tab.update(app, |state, cx| {
+                        state.navigate_settings_tab(tab, cx);
                     });
                 };
                 let ui_state = context.ui.clone();
@@ -835,7 +881,7 @@ impl Render for Root {
                     &tokens,
                     library_path.as_deref(),
                     is_scanning,
-                    self.settings_tab,
+                    context.ui.read(cx).settings_tab,
                     theme_choice,
                     hotkey_settings,
                     on_tab_change,
@@ -873,6 +919,7 @@ impl Render for Root {
                     &current_search_query,
                     state.current_track_id,
                     is_loading_tracks,
+                    thumbnail_store.clone(),
                     on_load_more,
                     on_play_track,
                 )
@@ -880,11 +927,15 @@ impl Render for Root {
             }
         };
 
+        let root_focus_for_element = self.focus_handle.clone();
         let mut root = div()
             .size_full()
+            .overflow_hidden()
+            .track_focus(&root_focus_for_element)
             .flex()
             .flex_col()
             .bg(tokens.background)
+            .on_mouse_down(MouseButton::Left, on_root_mouse_down)
             .on_key_down(cx.listener(move |root, event: &KeyDownEvent, window, app| {
                 if event.is_held {
                     return;
@@ -908,6 +959,7 @@ impl Render for Root {
                 &tokens,
                 show_left_sidebar,
                 show_right_panel,
+                can_back,
                 on_back,
                 on_toggle_left_sidebar,
                 on_toggle_right_panel,

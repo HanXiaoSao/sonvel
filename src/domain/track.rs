@@ -24,6 +24,10 @@ pub struct TrackMetadata {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// 入库时生成的搜索串：全拼 + 首字母 + 连写全拼，如 "tao zhe tz taozhe"。
+    pub title_pinyin: String,
+    pub artist_pinyin: String,
+    pub album_pinyin: String,
     pub album_artist: Option<String>,
     pub genre: Option<String>,
     pub year: Option<u16>,

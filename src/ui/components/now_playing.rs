@@ -3,13 +3,14 @@
 //! 文字与封面来自独立的 [`NowPlayingState`] Entity；本文件只负责排版与
 //! 把「提取 → 解码」串成后台任务。`render()` 里没有任何 IO 与时间判断。
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, BackgroundExecutor, Context, Entity, FontWeight, Image, ImageFormat,
-    IntoElement, ObjectFit, ParentElement, Render, RenderImage, Styled, StyledImage, SvgRenderer,
-    Window, div, img, linear_color_stop, linear_gradient, px,
+    AnyElement, App, BackgroundExecutor, Context, Entity, FontWeight, Image as GpuiImage,
+    ImageFormat, IntoElement, ObjectFit, ParentElement, Render, RenderImage, Styled, StyledImage,
+    SvgRenderer, Window, div, img, linear_color_stop, linear_gradient, px,
 };
 
 use crate::application::{LibraryError, LibraryService};
@@ -19,6 +20,8 @@ use crate::ui::context::ThemeTokens;
 use crate::ui::state::NowPlayingState;
 
 const COVER_SIZE: f32 = 240.0;
+/// 大图解码上限；原图可能上千像素，解码成 RGBA 会吃掉数十 MB。
+const MAX_COVER_SIZE: u32 = 512;
 
 pub struct NowPlayingView {
     state: Entity<NowPlayingState>,
@@ -216,7 +219,7 @@ pub(crate) fn request_cover_load(
             .spawn(async move {
                 let details = library.get_track_details(id)?;
                 let cover = match image_loader::load_cover_art(&details.path) {
-                    Ok(Some(art)) => decode_cover(art, renderer),
+                    Ok(Some(art)) => decode_cover(art, renderer, MAX_COVER_SIZE),
                     Ok(None) => None,
                     Err(error) => {
                         tracing::debug!(
@@ -249,19 +252,59 @@ pub(crate) fn request_cover_load(
     .detach();
 }
 
-fn decode_cover(art: CoverArt, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
+/// 解码封面，并在解码前把像素尺寸限制在 `max_size` 内。
+///
+/// 1000x1000 的 RGBA 图约 4MB；不缩放直接解码会迅速吃满内存。
+pub(crate) fn decode_cover(
+    art: CoverArt,
+    renderer: SvgRenderer,
+    max_size: u32,
+) -> Option<Arc<RenderImage>> {
     let Some(format) = cover_format(&art) else {
         tracing::warn!("unsupported embedded cover format");
         return None;
     };
+    let (bytes, decode_format) = resize_cover_bytes(&art, format, max_size)?;
 
-    match Image::from_bytes(format, art.bytes).to_image_data(renderer) {
+    match GpuiImage::from_bytes(decode_format, bytes).to_image_data(renderer) {
         Ok(image) => Some(image),
         Err(error) => {
             tracing::warn!(error = %error, "failed to decode embedded cover");
             None
         }
     }
+}
+
+fn resize_cover_bytes(
+    art: &CoverArt,
+    format: ImageFormat,
+    max_size: u32,
+) -> Option<(Vec<u8>, ImageFormat)> {
+    use image::{GenericImageView, ImageFormat as RasterFormat};
+
+    let raster_format = match format {
+        ImageFormat::Png => RasterFormat::Png,
+        ImageFormat::Jpeg => RasterFormat::Jpeg,
+        ImageFormat::Gif => RasterFormat::Gif,
+        ImageFormat::Bmp => RasterFormat::Bmp,
+        ImageFormat::Tiff => RasterFormat::Tiff,
+        ImageFormat::Webp => RasterFormat::WebP,
+        _ => return None,
+    };
+
+    let source = image::load_from_memory_with_format(&art.bytes, raster_format).ok()?;
+    let (width, height) = source.dimensions();
+    if width <= max_size && height <= max_size {
+        return Some((art.bytes.clone(), format));
+    }
+
+    // thumbnail() 等比缩放并保留宽高比，最长边不超过 max_size。
+    let scaled = source.thumbnail(max_size, max_size);
+    let mut bytes = Vec::new();
+    scaled
+        .write_to(&mut Cursor::new(&mut bytes), RasterFormat::Png)
+        .ok()?;
+    Some((bytes, ImageFormat::Png))
 }
 
 fn cover_format(art: &CoverArt) -> Option<ImageFormat> {

@@ -7,9 +7,9 @@ use std::sync::{
 use std::thread;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 
-use crate::base::bus::{AppEvent, EventSender, HotkeyCommand};
+use crate::base::bus::{self, AppEvent, EventSender, HotkeyCommand};
 use crate::base::config::HotkeyAction;
 
 pub struct HotkeyRuntime {
@@ -25,7 +25,7 @@ impl HotkeyRuntime {
     ) -> io::Result<Self> {
         #[cfg(windows)]
         {
-            let (updates, receiver) = unbounded();
+            let (updates, receiver) = bounded(100);
             let shutdown = Arc::new(AtomicBool::new(false));
             let worker_shutdown = Arc::clone(&shutdown);
             thread::Builder::new()
@@ -117,10 +117,8 @@ fn run_hotkey_thread(
             if event.state() != HotKeyState::Pressed {
                 continue;
             }
-            if let Some(action) = hotkeys_by_id.get(&event.id())
-                && let Err(error) = events.send(AppEvent::HotkeyPressed(*action))
-            {
-                tracing::error!(error = %error, "failed to forward global hotkey event");
+            if let Some(action) = hotkeys_by_id.get(&event.id()) {
+                bus::emit(&events, AppEvent::HotkeyPressed(*action));
             }
         }
 
@@ -158,6 +156,35 @@ fn run_hotkey_thread(
                         window_focused,
                     );
                 }
+            }
+            Ok(HotkeyCommand::ProbeBindings {
+                app_bindings: candidate_app,
+                global_bindings: candidate_global,
+                response,
+            }) => {
+                // 临时卸载当前热键，避免把软件自己的占用误判为外部冲突。
+                replace_hotkeys(
+                    &manager,
+                    &mut registered_hotkeys,
+                    &mut hotkeys_by_id,
+                    &events,
+                    &app_bindings,
+                    &global_bindings,
+                    true,
+                    window_focused,
+                );
+                let result = probe_global_bindings(&manager, &candidate_app, &candidate_global);
+                replace_hotkeys(
+                    &manager,
+                    &mut registered_hotkeys,
+                    &mut hotkeys_by_id,
+                    &events,
+                    &app_bindings,
+                    &global_bindings,
+                    capture_mode,
+                    window_focused,
+                );
+                let _ = response.send(result);
             }
             Ok(HotkeyCommand::SetWindowFocused(focused)) => {
                 if window_focused != focused {
@@ -273,11 +300,64 @@ fn report_registration_failure(
         reason = %reason,
         "failed to register global hotkey"
     );
-    if let Err(error) = events.send(AppEvent::HotkeyRegistrationFailed {
-        action,
-        binding: binding.to_owned(),
-        reason,
-    }) {
-        tracing::error!(error = %error, "failed to forward global hotkey registration failure");
+    bus::emit(
+        events,
+        AppEvent::HotkeyRegistrationFailed {
+            action,
+            binding: binding.to_owned(),
+            reason,
+        },
+    );
+}
+
+/// 在后台试注册候选全局热键；无论成功与否都不保留注册，结果仅用于拦截保存。
+#[cfg(windows)]
+fn probe_global_bindings(
+    manager: &global_hotkey::GlobalHotKeyManager,
+    _app_bindings: &HashMap<HotkeyAction, String>,
+    global_bindings: &HashMap<HotkeyAction, String>,
+) -> Result<(), String> {
+    use global_hotkey::hotkey::HotKey;
+    use std::collections::HashSet;
+    use std::str::FromStr;
+
+    let mut registered = Vec::new();
+    let mut seen = HashSet::new();
+    let mut result = Ok(());
+
+    for action in HotkeyAction::ALL {
+        let binding = global_bindings
+            .get(&action)
+            .map(|value| value.trim())
+            .unwrap_or("");
+        if binding.is_empty() {
+            continue;
+        }
+        let hotkey = match HotKey::from_str(binding) {
+            Ok(hotkey) => hotkey,
+            Err(error) => {
+                result = Err(format!("{} {}：{}", action.label(), binding, error));
+                break;
+            }
+        };
+        if !seen.insert(hotkey.id()) {
+            result = Err(format!("{} {}：全局快捷键重复", action.label(), binding));
+            break;
+        }
+        if let Err(error) = manager.register(hotkey) {
+            result = Err(format!(
+                "注册失败（可能被其他软件占用）：{} {}；{}",
+                action.label(),
+                binding,
+                error
+            ));
+            break;
+        }
+        registered.push(hotkey);
     }
+
+    for hotkey in registered {
+        let _ = manager.unregister(hotkey);
+    }
+    result
 }

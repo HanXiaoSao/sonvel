@@ -5,13 +5,12 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::{
     App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, linear_color_stop, linear_gradient, px,
 };
 
+use crate::ui::components::common::text_button;
 use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
 use crate::ui::context::ThemeTokens;
 use crate::ui::state::NowPlayingState;
@@ -65,11 +64,9 @@ fn immersive_layout(
     on_exit: &Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
     let exit = Arc::clone(on_exit);
-    let exit_button = Button::new("exit-immersive")
-        .icon(IconName::Minimize)
-        .label("退出全屏")
-        .ghost()
-        .on_click(move |_, _, app| exit(app));
+    let exit_button = text_button("exit-immersive", "[退出全屏]", tokens, move |app| {
+        exit(app)
+    });
 
     div()
         .absolute()

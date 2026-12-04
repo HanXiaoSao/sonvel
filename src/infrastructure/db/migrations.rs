@@ -16,10 +16,10 @@ pub struct Migration {
 }
 
 /// 当前 schema 版本，与 `MIGRATIONS` 最后一项一致。
-pub const LATEST_VERSION: i64 = 2;
+pub const LATEST_VERSION: i64 = 3;
 
 const V1_INITIAL_SCHEMA: &str = r#"
-CREATE TABLE tracks (
+CREATE TABLE IF NOT EXISTS tracks (
     id              INTEGER PRIMARY KEY,
     path            TEXT    NOT NULL UNIQUE,
     title           TEXT    NOT NULL,
@@ -44,10 +44,10 @@ CREATE TABLE tracks (
     rating          INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX idx_tracks_artist   ON tracks (artist);
-CREATE INDEX idx_tracks_album    ON tracks (album);
-CREATE INDEX idx_tracks_added_at ON tracks (added_at DESC);
-CREATE INDEX idx_tracks_favorite ON tracks (favorite) WHERE favorite = 1;
+CREATE INDEX IF NOT EXISTS idx_tracks_artist   ON tracks (artist);
+CREATE INDEX IF NOT EXISTS idx_tracks_album    ON tracks (album);
+CREATE INDEX IF NOT EXISTS idx_tracks_added_at ON tracks (added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracks_favorite ON tracks (favorite) WHERE favorite = 1;
 "#;
 
 const V2_FTS5_INDEX: &str = r#"
@@ -59,7 +59,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5 (
 
 INSERT INTO tracks_fts (rowid, title, artist, album)
 SELECT id, title, COALESCE(artist, ''), COALESCE(album, '')
-FROM tracks;
+FROM tracks
+WHERE NOT EXISTS (SELECT 1 FROM tracks_fts WHERE tracks_fts.rowid = tracks.id);
+"#;
+
+const V3_PINYIN_COLUMNS: &str = r#"
+ALTER TABLE tracks ADD COLUMN title_pinyin TEXT NOT NULL DEFAULT '';
+ALTER TABLE tracks ADD COLUMN artist_pinyin TEXT NOT NULL DEFAULT '';
+ALTER TABLE tracks ADD COLUMN album_pinyin TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX idx_tracks_title_pinyin  ON tracks (title_pinyin);
+CREATE INDEX idx_tracks_artist_pinyin ON tracks (artist_pinyin);
+CREATE INDEX idx_tracks_album_pinyin  ON tracks (album_pinyin);
 "#;
 
 pub const MIGRATIONS: &[Migration] = &[
@@ -70,6 +81,12 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 2,
         sql: V2_FTS5_INDEX,
+    },
+    // 旧库升级后这三列默认空串；扫描器每次扫描都会重读标签并写入拼音，
+    // 因此用户重新扫描一次音乐目录即可完成回填，无需单独的迁移脚本。
+    Migration {
+        version: 3,
+        sql: V3_PINYIN_COLUMNS,
     },
 ];
 
@@ -84,9 +101,15 @@ pub fn apply(connection: &mut Connection) -> Result<i64, RepositoryError> {
 
     for migration in MIGRATIONS.iter().filter(|it| it.version > current) {
         let transaction = connection.transaction().map_err(map_sqlite_error)?;
-        transaction
-            .execute_batch(migration.sql)
-            .map_err(map_sqlite_error)?;
+        if migration.version == 3 {
+            // SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS；
+            // 对 user_version=0 但已有 tracks 表的旧库逐列检查，绝不删表。
+            apply_v3_pinyin_columns(&transaction).map_err(map_sqlite_error)?;
+        } else {
+            transaction
+                .execute_batch(migration.sql)
+                .map_err(map_sqlite_error)?;
+        }
         transaction
             .pragma_update(None, "user_version", migration.version)
             .map_err(map_sqlite_error)?;
@@ -95,6 +118,29 @@ pub fn apply(connection: &mut Connection) -> Result<i64, RepositoryError> {
     }
 
     schema_version(connection)
+}
+
+fn apply_v3_pinyin_columns(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let mut statement = transaction.prepare("PRAGMA table_info(tracks)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+
+    for column in ["title_pinyin", "artist_pinyin", "album_pinyin"] {
+        if !columns.iter().any(|existing| existing == column) {
+            transaction.execute(
+                &format!("ALTER TABLE tracks ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"),
+                [],
+            )?;
+        }
+    }
+
+    transaction.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_tracks_title_pinyin  ON tracks (title_pinyin);
+         CREATE INDEX IF NOT EXISTS idx_tracks_artist_pinyin ON tracks (artist_pinyin);
+         CREATE INDEX IF NOT EXISTS idx_tracks_album_pinyin  ON tracks (album_pinyin);",
+    )
 }
 
 pub fn schema_version(connection: &Connection) -> Result<i64, RepositoryError> {
