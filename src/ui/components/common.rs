@@ -68,8 +68,8 @@ impl<'a> IconButtonSpec<'a> {
             label,
             shortcut: None,
             enabled: true,
-            hit_size: 28.0,
-            icon_size: 15.0,
+            hit_size: 30.0,
+            icon_size: 16.0,
         }
     }
 
@@ -84,8 +84,8 @@ impl<'a> IconButtonSpec<'a> {
             label,
             shortcut: None,
             enabled: true,
-            hit_size: 28.0,
-            icon_size: 15.0,
+            hit_size: 30.0,
+            icon_size: 16.0,
         }
     }
 
@@ -135,7 +135,9 @@ pub fn icon_button(
     let tokens = *tokens;
     let enabled = spec.enabled;
     let idle_foreground = tokens.muted_foreground;
-    let hover_background = tokens.hover;
+    // 底色用前景色叠加：浅色主题变淡灰、深色主题变淡白，避免依赖各主题的 hover 色。
+    let hover_background = tokens.foreground.opacity(0.10);
+    let active_background = tokens.foreground.opacity(0.18);
     let active_foreground = tokens.foreground;
     let label = SharedString::from(spec.label.to_owned());
     let shortcut = spec.shortcut;
@@ -157,6 +159,7 @@ pub fn icon_button(
         .when(enabled, move |this| {
             this.cursor_pointer()
                 .hover(move |style| style.bg(hover_background).text_color(active_foreground))
+                .active(move |style| style.bg(active_background))
                 .on_click(move |_, window, app| on_click(window, app))
         })
         .tooltip(move |window, cx| {

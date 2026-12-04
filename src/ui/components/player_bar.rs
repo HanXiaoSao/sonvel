@@ -402,15 +402,15 @@ pub(crate) fn player_bar(
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
-                        .hit_size(32.0)
-                        .icon_size(17.0),
+                        .hit_size(34.0)
+                        .icon_size(19.0),
                     move |_, app| on_cycle_mode(app),
                 ))
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
-                        .hit_size(32.0)
-                        .icon_size(18.0),
+                        .hit_size(34.0)
+                        .icon_size(19.0),
                     move |_, app| on_previous(app),
                 ))
                 .child(play_button(
@@ -422,8 +422,8 @@ pub(crate) fn player_bar(
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
-                        .hit_size(32.0)
-                        .icon_size(18.0),
+                        .hit_size(34.0)
+                        .icon_size(19.0),
                     move |_, app| on_next(app),
                 )),
         );
@@ -617,6 +617,8 @@ fn play_button(
         .bg(tokens.accent)
         .text_color(tokens.accent_foreground)
         .cursor_pointer()
+        .hover(|style| style.opacity(0.92))
+        .active(|style| style.opacity(0.82))
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .on_click(move |_, _, app| on_click(app))
         .child(icon)
