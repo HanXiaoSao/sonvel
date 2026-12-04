@@ -617,10 +617,7 @@ impl Render for Root {
                 let next_library = context.services.library.clone();
                 let next_commands = context.services.player_commands.clone();
                 let mode_ui = context.ui.clone();
-                let volume_down_commands = context.services.player_commands.clone();
-                let volume_down_bar = player_bar_state.clone();
-                let volume_up_commands = context.services.player_commands.clone();
-                let volume_up_bar = player_bar_state.clone();
+                let volume_commands = context.services.player_commands.clone();
                 let immersive_ui = context.ui.clone();
                 let play_mode = context.ui.read(cx).play_mode();
                 let player_bar_view = cx.new(|_| {
@@ -664,22 +661,9 @@ impl Render for Root {
                         move |_app| {
                             mode_ui.update(_app, |state, cx| state.cycle_play_mode(cx));
                         },
-                        move |_app| {
-                            let volume = volume_down_bar.read(_app).snapshot().volume;
-                            if let Err(error) = volume_down_commands.send_timeout(
-                                PlayerCommand::SetVolume((volume - 0.1).max(0.0)),
-                                PLAYER_COMMAND_TIMEOUT,
-                            ) {
-                                tracing::error!(
-                                    error = %error,
-                                    "failed to send playback volume command"
-                                );
-                            }
-                        },
-                        move |_app| {
-                            let volume = volume_up_bar.read(_app).snapshot().volume;
-                            if let Err(error) = volume_up_commands.send_timeout(
-                                PlayerCommand::SetVolume((volume + 0.1).min(1.0)),
+                        move |value: f32, _app| {
+                            if let Err(error) = volume_commands.send_timeout(
+                                PlayerCommand::SetVolume(value.clamp(0.0, 1.0)),
                                 PLAYER_COMMAND_TIMEOUT,
                             ) {
                                 tracing::error!(

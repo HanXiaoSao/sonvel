@@ -224,8 +224,6 @@ impl ProgressBarState {
                         .ml(px(-thumb_size / 2.0))
                         .size(px(thumb_size))
                         .rounded_full()
-                        .border(px(2.0))
-                        .border_color(tokens.background)
                         .bg(tokens.foreground),
                 )
                 .child(time_bubble(tokens, fraction, self.total));

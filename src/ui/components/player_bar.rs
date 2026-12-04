@@ -1,11 +1,14 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px,
+    App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, relative,
 };
 
 use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
@@ -17,6 +20,7 @@ use crate::ui::icons;
 use crate::ui::state::PlayMode;
 
 type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
+type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
 
 /// 播放条高度。进度层叠在顶部，不占布局高度。
 const PLAYER_BAR_HEIGHT: f32 = 72.0;
@@ -25,6 +29,9 @@ pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
     snapshot: PlaybackSnapshot,
     progress: Entity<ProgressBarState>,
+    /// 音量滑块是否正在拖动；拖动期间用本地预览值，避免等 Actor 回包导致手感发飘。
+    is_volume_dragging: bool,
+    volume_preview: Option<f32>,
 }
 
 impl PlayerBarState {
@@ -33,6 +40,8 @@ impl PlayerBarState {
             current_track: None,
             snapshot: PlaybackSnapshot::default(),
             progress,
+            is_volume_dragging: false,
+            volume_preview: None,
         }
     }
 
@@ -99,6 +108,37 @@ impl PlayerBarState {
         }
     }
 
+    /// 当前展示用音量：拖动中优先用预览值。
+    pub(crate) fn effective_volume(&self) -> f32 {
+        self.volume_preview.unwrap_or(self.snapshot.volume)
+    }
+
+    pub(crate) fn is_volume_dragging(&self) -> bool {
+        self.is_volume_dragging
+    }
+
+    pub(crate) fn begin_volume_drag(&mut self, value: f32, cx: &mut Context<Self>) {
+        self.is_volume_dragging = true;
+        self.volume_preview = Some(value.clamp(0.0, 1.0));
+        cx.notify();
+    }
+
+    pub(crate) fn update_volume_drag(&mut self, value: f32, cx: &mut Context<Self>) {
+        let value = value.clamp(0.0, 1.0);
+        if self.volume_preview != Some(value) {
+            self.volume_preview = Some(value);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn end_volume_drag(&mut self, cx: &mut Context<Self>) {
+        if self.is_volume_dragging {
+            self.is_volume_dragging = false;
+            self.volume_preview = None;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> PlaybackSnapshot {
         self.snapshot
     }
@@ -134,8 +174,7 @@ pub(crate) struct PlayerBarView {
     on_previous: PlayerAction,
     on_next: PlayerAction,
     on_cycle_mode: PlayerAction,
-    on_volume_down: PlayerAction,
-    on_volume_up: PlayerAction,
+    on_set_volume: VolumeAction,
     on_toggle_immersive: PlayerAction,
 }
 
@@ -151,8 +190,7 @@ impl PlayerBarView {
         on_previous: impl Fn(&mut App) + 'static,
         on_next: impl Fn(&mut App) + 'static,
         on_cycle_mode: impl Fn(&mut App) + 'static,
-        on_volume_down: impl Fn(&mut App) + 'static,
-        on_volume_up: impl Fn(&mut App) + 'static,
+        on_set_volume: impl Fn(f32, &mut App) + 'static,
         on_toggle_immersive: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
@@ -164,8 +202,7 @@ impl PlayerBarView {
             on_previous: Arc::new(on_previous),
             on_next: Arc::new(on_next),
             on_cycle_mode: Arc::new(on_cycle_mode),
-            on_volume_down: Arc::new(on_volume_down),
-            on_volume_up: Arc::new(on_volume_up),
+            on_set_volume: Arc::new(on_set_volume),
             on_toggle_immersive: Arc::new(on_toggle_immersive),
         }
     }
@@ -194,21 +231,30 @@ impl PlayerBarView {
 
 impl Render for PlayerBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state.read(cx);
-        let current_track = state.current_track.clone();
-        let snapshot = state.snapshot();
+        let state = self.state.clone();
+        let (current_track, snapshot, volume, volume_dragging) = {
+            let bar = state.read(cx);
+            (
+                bar.current_track.clone(),
+                bar.snapshot(),
+                bar.effective_volume(),
+                bar.is_volume_dragging(),
+            )
+        };
         let progress = self.progress.clone();
         let play_mode = self.play_mode;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
         let on_previous = Arc::clone(&self.on_previous);
         let on_next = Arc::clone(&self.on_next);
         let on_cycle_mode = Arc::clone(&self.on_cycle_mode);
-        let on_volume_down = Arc::clone(&self.on_volume_down);
-        let on_volume_up = Arc::clone(&self.on_volume_up);
+        let on_set_volume = Arc::clone(&self.on_set_volume);
         let on_toggle_immersive = Arc::clone(&self.on_toggle_immersive);
         player_bar(
+            state,
             current_track,
             snapshot,
+            volume,
+            volume_dragging,
             play_mode,
             &self.tokens,
             progress,
@@ -216,8 +262,7 @@ impl Render for PlayerBarView {
             move |app| on_previous(app),
             move |app| on_next(app),
             move |app| on_cycle_mode(app),
-            move |app| on_volume_down(app),
-            move |app| on_volume_up(app),
+            move |value, app| on_set_volume(value, app),
             move |app| on_toggle_immersive(app),
         )
     }
@@ -226,8 +271,11 @@ impl Render for PlayerBarView {
 // 播放条把当前快照与全部回调一次传入，属于组合根函数。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn player_bar(
+    state: Entity<PlayerBarState>,
     current_track: Option<TrackSummary>,
     snapshot: PlaybackSnapshot,
+    volume: f32,
+    volume_dragging: bool,
     play_mode: PlayMode,
     tokens: &ThemeTokens,
     progress: Entity<ProgressBarView>,
@@ -235,8 +283,7 @@ pub(crate) fn player_bar(
     on_previous: impl Fn(&mut App) + 'static,
     on_next: impl Fn(&mut App) + 'static,
     on_cycle_mode: impl Fn(&mut App) + 'static,
-    on_volume_down: impl Fn(&mut App) + 'static,
-    on_volume_up: impl Fn(&mut App) + 'static,
+    on_set_volume: impl Fn(f32, &mut App) + 'static,
     on_toggle_immersive: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens_value = *tokens;
@@ -256,24 +303,32 @@ pub(crate) fn player_bar(
         PlayMode::LoopOne => (icons::REPEAT_ONE, PlayMode::LoopOne.label()),
         PlayMode::Shuffle => (icons::SHUFFLE, PlayMode::Shuffle.label()),
     };
-
-    // 控件区自己吞掉按下事件，避免触发整条播放条的「进入沉浸页」。
-    let stop_propagation = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-        cx.stop_propagation();
+    let volume_icon = if volume < 0.5 {
+        icons::VOLUME_LOW
+    } else {
+        icons::VOLUME_HIGH
     };
+    let on_set_volume = Arc::new(on_set_volume);
 
-    let cover_and_info = div()
+    // 只有左侧「封面 + 歌名」这一小块可以进沉浸页，避免整条播放条都是热区导致误触。
+    let now_playing_entry = div()
+        .id("enter-immersive")
         .flex()
         .items_center()
         .gap_3()
-        .flex_1()
-        .min_w(px(0.0))
+        .px_2()
+        .py_1()
+        .rounded(px(8.0))
+        .flex_none()
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens_value.hover))
+        .on_click(move |_, _, app| on_toggle_immersive(app))
         .child(cover_placeholder(tokens, 40.0))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .min_w(px(0.0))
+                .max_w(px(200.0))
                 .child(
                     div()
                         .text_size(text_size)
@@ -290,33 +345,24 @@ pub(crate) fn player_bar(
                 ),
         );
 
-    let volume = div()
-        .flex_1()
-        .min_w(px(0.0))
+    let volume_group = div()
+        .flex_none()
         .flex()
         .items_center()
-        .justify_end()
+        .gap_2()
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .on_mouse_down(MouseButton::Left, stop_propagation)
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new_data("volume-down", icons::VOLUME_LOW, "音量减")
-                        .hit_size(32.0)
-                        .icon_size(17.0),
-                    move |_, app| on_volume_down(app),
-                ))
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new_data("volume-up", icons::VOLUME_HIGH, "音量加")
-                        .hit_size(32.0)
-                        .icon_size(17.0),
-                    move |_, app| on_volume_up(app),
-                )),
-        );
+                .flex_none()
+                .text_color(tokens.muted_foreground)
+                .child(Icon::default().data(volume_icon).with_size(px(17.0))),
+        )
+        .child(volume_slider(
+            tokens,
+            volume,
+            volume_dragging,
+            state,
+            on_set_volume,
+        ));
 
     let controls = div()
         .absolute()
@@ -332,7 +378,6 @@ pub(crate) fn player_bar(
                 .flex()
                 .items_center()
                 .gap_2()
-                .on_mouse_down(MouseButton::Left, stop_propagation)
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
@@ -368,7 +413,6 @@ pub(crate) fn player_bar(
         .h(px(PLAYER_BAR_HEIGHT))
         .w_full()
         .bg(tokens.status_bar)
-        .on_click(move |_, _, app| on_toggle_immersive(app))
         .child(
             div()
                 .h_full()
@@ -377,20 +421,123 @@ pub(crate) fn player_bar(
                 .items_center()
                 .px_4()
                 .gap_4()
-                .child(cover_and_info)
-                .child(volume)
+                .child(now_playing_entry)
+                .child(div().flex_1())
+                .child(volume_group)
                 .child(controls),
         )
         // 进度层贴在播放条顶边，常态是一条细线，鼠标进入后展开成可拖动的进度条。
+        .child(div().absolute().top_0().left_0().right_0().child(progress))
+}
+
+/// 横向音量滑块：与进度条同一套拖拽机制（窗口级鼠标捕获）。
+fn volume_slider(
+    tokens: &ThemeTokens,
+    value: f32,
+    dragging: bool,
+    state: Entity<PlayerBarState>,
+    on_set_volume: VolumeAction,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let value = value.clamp(0.0, 1.0);
+
+    let bounds = Rc::new(Cell::new((0.0_f32, 1.0_f32)));
+    let prepaint_bounds = Rc::clone(&bounds);
+    let paint_bounds = Rc::clone(&bounds);
+    let down_bounds = Rc::clone(&bounds);
+
+    let move_state = state.clone();
+    let up_state = state.clone();
+    let down_state = state;
+    let move_on_set = Arc::clone(&on_set_volume);
+    let down_on_set = Arc::clone(&on_set_volume);
+
+    let thumb_size = if dragging { 12.0 } else { 10.0 };
+
+    div()
+        .id("volume-slider")
+        .relative()
+        .w(px(96.0))
+        .h(px(16.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
         .child(
             div()
                 .absolute()
-                .top_0()
                 .left_0()
                 .right_0()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(progress),
+                .top(px(7.0))
+                .h(px(2.0))
+                .rounded_full()
+                .bg(tokens.muted_foreground.opacity(0.25)),
         )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(7.0))
+                .w(relative(value))
+                .h(px(2.0))
+                .rounded_full()
+                .bg(tokens.accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(8.0 - thumb_size / 2.0))
+                .left(relative(value))
+                .ml(px(-thumb_size / 2.0))
+                .size(px(thumb_size))
+                .rounded_full()
+                .bg(tokens.foreground),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    prepaint_bounds.set((bounds.origin.x.as_f32(), bounds.size.width.as_f32()));
+                },
+                move |_, _, window, _| {
+                    let (left, width) = paint_bounds.get();
+
+                    let state = move_state.clone();
+                    let on_set = Arc::clone(&move_on_set);
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, app| {
+                        if phase != DispatchPhase::Capture
+                            || !event.dragging()
+                            || !state.read(app).is_volume_dragging()
+                        {
+                            return;
+                        }
+                        let value = slider_fraction(event.position.x.as_f32(), left, width);
+                        state.update(app, |bar, cx| bar.update_volume_drag(value, cx));
+                        on_set(value, app);
+                    });
+
+                    let state = up_state.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, app| {
+                        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                            return;
+                        }
+                        state.update(app, |bar, cx| bar.end_volume_drag(cx));
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .on_mouse_down(MouseButton::Left, move |event, _, app| {
+            let (left, width) = down_bounds.get();
+            let value = slider_fraction(event.position.x.as_f32(), left, width);
+            down_state.update(app, |bar, cx| bar.begin_volume_drag(value, cx));
+            down_on_set(value, app);
+        })
+}
+
+fn slider_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f32 {
+    ((mouse_x - bar_left) / bar_width.max(1.0)).clamp(0.0, 1.0)
 }
 
 /// 圆形主按钮：播放 / 暂停。
