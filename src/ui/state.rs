@@ -1,0 +1,872 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{Context, RenderImage};
+
+use crate::application::{LibraryError, LibraryService};
+use crate::base::id::TrackId;
+use crate::domain::ports::ScanControl;
+use crate::domain::track::TrackSummary;
+
+const TRACKS_PAGE_SIZE: usize = 50;
+const PLAY_HISTORY_LIMIT: usize = 500;
+/// 列表最多保留当前曲目上下各 200 首，避免长曲库无限增长。
+const MAX_LOADED_TRACKS: usize = 600;
+const LOADED_WINDOW: usize = 200;
+const NAV_HISTORY_LIMIT: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKind {
+    Hidden,
+    NowPlaying,
+    Queue,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PlayMode, UiState};
+    use crate::base::id::TrackId;
+    use crate::domain::track::TrackSummary;
+    use std::time::Duration;
+
+    fn track(id: i64) -> TrackSummary {
+        TrackSummary {
+            id: TrackId::from_raw(id),
+            title: format!("Track {id}"),
+            artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
+            duration: Duration::from_secs(60),
+        }
+    }
+
+    fn state_with_tracks() -> UiState {
+        let mut state = UiState::default();
+        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.current_track_id = Some(TrackId::from_raw(3));
+        state.current_offset = state.loaded_tracks.len();
+        state.total_tracks = state.loaded_tracks.len();
+        state.has_total_tracks = true;
+        state
+    }
+
+    #[test]
+    fn loop_modes_choose_the_expected_automatic_track() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::LoopAll;
+        assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(1)));
+
+        state.play_mode = PlayMode::LoopOne;
+        assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(3)));
+    }
+
+    #[test]
+    fn shuffle_previous_pops_play_history() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::Shuffle;
+        state.play_history = vec![TrackId::from_raw(1), TrackId::from_raw(2)];
+        assert_eq!(state.request_previous_track(), Some(TrackId::from_raw(2)));
+        assert_eq!(state.play_history, vec![TrackId::from_raw(1)]);
+    }
+
+    #[test]
+    fn shuffle_does_not_immediately_repeat_the_current_track() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::Shuffle;
+        assert_ne!(state.next_track_candidate(true), state.current_track_id);
+    }
+
+    #[test]
+    fn stale_playback_end_cannot_advance_a_new_selection() {
+        let mut state = state_with_tracks();
+        state.play_request_generation = 2;
+        state.active_playback_generation = Some(1);
+        assert!(!state.is_active_playback_request());
+
+        state.active_playback_generation = Some(2);
+        assert!(state.is_active_playback_request());
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayMode {
+    #[default]
+    LoopAll,
+    LoopOne,
+    Shuffle,
+}
+
+impl PlayMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::LoopAll => Self::LoopOne,
+            Self::LoopOne => Self::Shuffle,
+            Self::Shuffle => Self::LoopAll,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LoopAll => "列表循环",
+            Self::LoopOne => "单曲循环",
+            Self::Shuffle => "随机",
+        }
+    }
+}
+
+impl PanelKind {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Hidden => Self::NowPlaying,
+            Self::NowPlaying => Self::Queue,
+            Self::Queue => Self::Hidden,
+        }
+    }
+}
+
+/// 右侧「正在播放」面板的独立状态。
+///
+/// 只保存当前曲目的展示字段与已解码封面句柄。封面字节在后台任务里提取、
+/// 解码后以 `Arc<RenderImage>` 交回，**不进入 [`UiState`]**，因此换封面只
+/// 刷新本 Entity，不会触发整页重绘。
+#[derive(Default)]
+pub struct NowPlayingState {
+    track_id: Option<TrackId>,
+    title: String,
+    artist: String,
+    album: String,
+    cover: Option<Arc<RenderImage>>,
+    generation: u64,
+}
+
+impl NowPlayingState {
+    pub fn track_id(&self) -> Option<TrackId> {
+        self.track_id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn artist(&self) -> &str {
+        &self.artist
+    }
+
+    pub fn album(&self) -> &str {
+        &self.album
+    }
+
+    pub fn cover(&self) -> Option<Arc<RenderImage>> {
+        self.cover.clone()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.track_id.is_none()
+    }
+
+    /// 切歌时先落文字信息并清空旧封面，返回本次加载的 generation。
+    pub(crate) fn begin_track(
+        &mut self,
+        id: TrackId,
+        title: String,
+        artist: String,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let same_track = self.track_id == Some(id);
+        self.track_id = Some(id);
+        self.title = title;
+        self.artist = artist;
+        if !same_track {
+            self.album.clear();
+            self.cover = None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        cx.notify();
+        self.generation
+    }
+
+    /// 异步详情/封面返回。generation 不匹配说明用户已切歌，直接丢弃。
+    pub(crate) fn apply_details(
+        &mut self,
+        generation: u64,
+        artist: String,
+        album: String,
+        cover: Option<Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+
+        let mut changed = false;
+        if self.artist != artist {
+            self.artist = artist;
+            changed = true;
+        }
+        if self.album != album {
+            self.album = album;
+            changed = true;
+        }
+        if let Some(cover) = cover
+            && self.cover.is_none()
+        {
+            self.cover = Some(cover);
+            changed = true;
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+}
+
+/// 设置页当前 Tab。放在领域状态层，供导航栈与设置页共用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Library,
+    Appearance,
+    Hotkeys,
+}
+
+/// 可回退的导航位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavState {
+    Sidebar(SidebarItem),
+    Settings(SettingsTab),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarItem {
+    LocalMusic,
+    Artists,
+    Albums,
+    Playlists,
+    Folders,
+    Settings,
+}
+
+impl SidebarItem {
+    pub const ALL: [Self; 5] = [
+        Self::LocalMusic,
+        Self::Artists,
+        Self::Albums,
+        Self::Playlists,
+        Self::Folders,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LocalMusic => "本地音乐",
+            Self::Artists => "歌手",
+            Self::Albums => "专辑",
+            Self::Playlists => "歌单",
+            Self::Folders => "文件夹",
+            Self::Settings => "设置",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct UiState {
+    pub right_panel: PanelKind,
+    pub show_left_sidebar: bool,
+    pub show_right_panel: bool,
+    pub is_immersive: bool,
+    pub sidebar_selection: SidebarItem,
+    pub settings_tab: SettingsTab,
+    pub nav_history: Vec<NavState>,
+    pub search_query: String,
+    pub(crate) current_search_query: String,
+    pub(crate) current_track_id: Option<TrackId>,
+    pub(crate) play_mode: PlayMode,
+    pub(crate) play_history: Vec<TrackId>,
+    pub(crate) loaded_tracks: Vec<TrackSummary>,
+    /// `loaded_tracks[0]` 在完整查询结果中的下标；裁剪窗口后用于保持分页语义。
+    pub(crate) loaded_start: usize,
+    pub(crate) total_tracks: usize,
+    pub(crate) current_offset: usize,
+    pub(crate) is_loading_more: bool,
+    pub(crate) is_scanning: bool,
+    pub(crate) library_path: Option<PathBuf>,
+    library_service: Option<Arc<LibraryService>>,
+    has_total_tracks: bool,
+    library_generation: u64,
+    play_request_generation: u64,
+    active_playback_generation: Option<u64>,
+    pending_next_track: Option<bool>,
+    pending_seek_playback: Option<(u64, TrackId, u64)>,
+    user_stopped: bool,
+}
+
+impl std::fmt::Debug for UiState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("UiState")
+            .field("right_panel", &self.right_panel)
+            .field("show_left_sidebar", &self.show_left_sidebar)
+            .field("show_right_panel", &self.show_right_panel)
+            .field("is_immersive", &self.is_immersive)
+            .field("sidebar_selection", &self.sidebar_selection)
+            .field("settings_tab", &self.settings_tab)
+            .field("nav_history_len", &self.nav_history.len())
+            .field("search_query", &self.search_query)
+            .field("current_search_query", &self.current_search_query)
+            .field("current_track_id", &self.current_track_id)
+            .field("play_mode", &self.play_mode)
+            .field("play_history", &self.play_history)
+            .field("loaded_tracks", &self.loaded_tracks)
+            .field("loaded_start", &self.loaded_start)
+            .field("total_tracks", &self.total_tracks)
+            .field("current_offset", &self.current_offset)
+            .field("is_loading_more", &self.is_loading_more)
+            .field("is_scanning", &self.is_scanning)
+            .field("library_path", &self.library_path)
+            .finish()
+    }
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            right_panel: PanelKind::NowPlaying,
+            show_left_sidebar: true,
+            show_right_panel: true,
+            is_immersive: false,
+            sidebar_selection: SidebarItem::LocalMusic,
+            settings_tab: SettingsTab::Library,
+            nav_history: Vec::new(),
+            search_query: String::new(),
+            current_search_query: String::new(),
+            current_track_id: None,
+            play_mode: PlayMode::LoopAll,
+            play_history: Vec::new(),
+            loaded_tracks: Vec::new(),
+            loaded_start: 0,
+            total_tracks: 0,
+            current_offset: 0,
+            is_loading_more: false,
+            is_scanning: false,
+            library_path: None,
+            library_service: None,
+            has_total_tracks: false,
+            library_generation: 0,
+            play_request_generation: 0,
+            active_playback_generation: None,
+            pending_next_track: None,
+            pending_seek_playback: None,
+            user_stopped: false,
+        }
+    }
+}
+
+impl UiState {
+    pub(crate) fn set_library_path(
+        &mut self,
+        library_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library_path != library_path {
+            self.library_path = library_path;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_library_service(&mut self, library_service: Arc<LibraryService>) {
+        if self.library_service.is_none() {
+            self.library_service = Some(library_service);
+        }
+    }
+
+    pub(crate) fn apply_search(&mut self, query: String, cx: &mut Context<Self>) {
+        if query == self.current_search_query {
+            return;
+        }
+
+        self.search_query.clone_from(&query);
+        self.current_search_query = query;
+        self.pending_next_track = None;
+        self.play_history.clear();
+        self.loaded_tracks.clear();
+        self.loaded_start = 0;
+        self.total_tracks = 0;
+        self.current_offset = 0;
+        self.is_loading_more = false;
+        self.has_total_tracks = false;
+        self.library_generation = self.library_generation.wrapping_add(1);
+        cx.notify();
+        self.load_next_page(cx);
+    }
+
+    fn trim_loaded_tracks(&mut self) {
+        if self.loaded_tracks.len() <= MAX_LOADED_TRACKS {
+            return;
+        }
+
+        let center = self
+            .loaded_tracks
+            .iter()
+            .position(|track| Some(track.id) == self.current_track_id)
+            .unwrap_or(self.loaded_tracks.len().saturating_sub(1));
+        let start = center.saturating_sub(LOADED_WINDOW);
+        let end = center
+            .saturating_add(LOADED_WINDOW)
+            .min(self.loaded_tracks.len() - 1);
+        let keep = end.saturating_sub(start) + 1;
+
+        self.loaded_tracks.drain(..start);
+        self.loaded_tracks.truncate(keep);
+        self.loaded_start = self.loaded_start.saturating_add(start);
+    }
+
+    pub(crate) fn load_next_page(&mut self, cx: &mut Context<Self>) {
+        if self.is_loading_more
+            || self.is_scanning
+            || (self.has_total_tracks && self.current_offset >= self.total_tracks)
+        {
+            return;
+        }
+
+        let Some(library_service) = self.library_service.clone() else {
+            tracing::error!("cannot load library tracks: LibraryService is not configured");
+            return;
+        };
+
+        self.is_loading_more = true;
+        cx.notify();
+
+        let offset = self.current_offset;
+        let generation = self.library_generation;
+        let search_query = self.current_search_query.clone();
+        let is_search = !search_query.trim().is_empty();
+        let load_total = !self.has_total_tracks && !is_search;
+        let background_executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = background_executor
+                .spawn(async move {
+                    let total = if load_total {
+                        Some(library_service.total()?)
+                    } else {
+                        None
+                    };
+                    let tracks = library_service.query_tracks_page(
+                        offset,
+                        TRACKS_PAGE_SIZE,
+                        Some(&search_query),
+                    )?;
+                    Ok::<_, LibraryError>((total, tracks))
+                })
+                .await;
+
+            match result {
+                Ok((total, tracks)) => {
+                    let page_len = tracks.len();
+                    if let Err(error) = this.update(cx, |state, cx| {
+                        if state.library_generation != generation {
+                            return;
+                        }
+                        if let Some(total) = total {
+                            state.total_tracks = usize::try_from(total).unwrap_or(usize::MAX);
+                            state.has_total_tracks = true;
+                        }
+                        state.current_offset = state.current_offset.saturating_add(page_len);
+                        if is_search && page_len < TRACKS_PAGE_SIZE {
+                            state.total_tracks = offset.saturating_add(page_len);
+                            state.has_total_tracks = true;
+                        }
+                        state.loaded_tracks.extend(tracks);
+                        state.trim_loaded_tracks();
+                        state.is_loading_more = false;
+                        cx.notify();
+                    }) {
+                        tracing::debug!(
+                            error = %error,
+                            "track page completed after the UI state was dropped"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(error = %error, "failed to load library track page");
+                    if let Err(update_error) = this.update(cx, |state, cx| {
+                        if state.library_generation != generation {
+                            return;
+                        }
+                        state.is_loading_more = false;
+                        state.pending_next_track = None;
+                        cx.notify();
+                    }) {
+                        tracing::debug!(
+                            error = %update_error,
+                            "track page failure arrived after the UI state was dropped"
+                        );
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn scan_library(&mut self, cx: &mut Context<Self>) {
+        if self.is_scanning {
+            return;
+        }
+
+        let Some(library_path) = self.library_path.clone() else {
+            tracing::warn!("cannot scan library: no music directory has been selected");
+            return;
+        };
+
+        let Some(library_service) = self.library_service.clone() else {
+            tracing::error!("cannot scan library: LibraryService is not configured");
+            return;
+        };
+
+        self.library_generation = self.library_generation.wrapping_add(1);
+        self.pending_next_track = None;
+        self.play_history.clear();
+        self.is_loading_more = false;
+        self.is_scanning = true;
+        cx.notify();
+
+        let generation = self.library_generation;
+        let background_executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = background_executor
+                .spawn(async move {
+                    library_service.scan(&[library_path], &ScanControl::new())
+                })
+                .await;
+
+            if let Err(error) = &result {
+                tracing::error!(error = %error, "library scan failed");
+            }
+
+            if let Err(error) = this.update(cx, |state, cx| {
+                if state.library_generation != generation {
+                    return;
+                }
+
+                state.library_generation = state.library_generation.wrapping_add(1);
+                state.is_scanning = false;
+                state.pending_next_track = None;
+                state.loaded_tracks.clear();
+                state.loaded_start = 0;
+                state.total_tracks = 0;
+                state.current_offset = 0;
+                state.is_loading_more = false;
+                state.has_total_tracks = false;
+                state.load_next_page(cx);
+            }) {
+                tracing::debug!(error = %error, "library scan completed after the UI state was dropped");
+            }
+        })
+        .detach();
+    }
+
+    pub fn cycle_right_panel(&mut self) {
+        self.right_panel = self.right_panel.next();
+    }
+
+    pub fn set_right_panel(&mut self, panel: PanelKind) {
+        self.right_panel = panel;
+    }
+
+    pub fn toggle_left_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.show_left_sidebar = !self.show_left_sidebar;
+        cx.notify();
+    }
+
+    pub fn toggle_right_panel_visible(&mut self, cx: &mut Context<Self>) {
+        self.show_right_panel = !self.show_right_panel;
+        cx.notify();
+    }
+
+    pub fn hide_right_panel(&mut self, cx: &mut Context<Self>) {
+        if self.show_right_panel {
+            self.show_right_panel = false;
+            cx.notify();
+        }
+    }
+
+    /// 右侧面板头部的视图切换：正在播放 ↔ 播放队列。
+    pub fn toggle_right_panel_view(&mut self, cx: &mut Context<Self>) {
+        self.right_panel = match self.right_panel {
+            PanelKind::Queue => PanelKind::NowPlaying,
+            PanelKind::NowPlaying | PanelKind::Hidden => PanelKind::Queue,
+        };
+        self.show_right_panel = true;
+        cx.notify();
+    }
+
+    pub fn set_immersive(&mut self, immersive: bool, cx: &mut Context<Self>) {
+        if self.is_immersive != immersive {
+            self.is_immersive = immersive;
+            cx.notify();
+        }
+    }
+
+    pub fn current_nav(&self) -> NavState {
+        if self.sidebar_selection == SidebarItem::Settings {
+            NavState::Settings(self.settings_tab)
+        } else {
+            NavState::Sidebar(self.sidebar_selection)
+        }
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.nav_history.is_empty()
+    }
+
+    /// 记录一次导航：先把当前位置压栈，再切换到目标位置并清空搜索列表。
+    pub fn navigate(&mut self, target: NavState, cx: &mut Context<Self>) {
+        let current = self.current_nav();
+        if current == target {
+            return;
+        }
+        if self.nav_history.last() != Some(&current) {
+            self.nav_history.push(current);
+            if self.nav_history.len() > NAV_HISTORY_LIMIT {
+                self.nav_history.remove(0);
+            }
+        }
+        self.apply_nav(target);
+        self.reset_list_for_navigation(cx);
+    }
+
+    pub fn navigate_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.navigate(NavState::Settings(tab), cx);
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(previous) = self.nav_history.pop() else {
+            return false;
+        };
+        self.apply_nav(previous);
+        self.reset_list_for_navigation(cx);
+        true
+    }
+
+    fn apply_nav(&mut self, nav: NavState) {
+        match nav {
+            NavState::Sidebar(item) => self.sidebar_selection = item,
+            NavState::Settings(tab) => {
+                self.sidebar_selection = SidebarItem::Settings;
+                self.settings_tab = tab;
+            }
+        }
+    }
+
+    fn reset_list_for_navigation(&mut self, cx: &mut Context<Self>) {
+        if !self.current_search_query.is_empty() {
+            self.apply_search(String::new(), cx);
+            return;
+        }
+        self.loaded_tracks.clear();
+        self.loaded_start = 0;
+        self.total_tracks = 0;
+        self.current_offset = 0;
+        self.is_loading_more = false;
+        self.has_total_tracks = false;
+        self.library_generation = self.library_generation.wrapping_add(1);
+        cx.notify();
+        self.load_next_page(cx);
+    }
+
+    pub fn select_sidebar(&mut self, item: SidebarItem, cx: &mut Context<Self>) {
+        self.navigate(NavState::Sidebar(item), cx);
+    }
+
+    pub fn on_track_changed(
+        &mut self,
+        id: TrackId,
+        record_history: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.pending_next_track = None;
+        self.pending_seek_playback = None;
+        self.play_request_generation = self.play_request_generation.wrapping_add(1);
+        if record_history
+            && self.current_track_id.is_some_and(|current| current != id)
+            && let Some(current) = self.current_track_id
+        {
+            self.play_history.push(current);
+            if self.play_history.len() > PLAY_HISTORY_LIMIT {
+                self.play_history.remove(0);
+            }
+        }
+        self.current_track_id = Some(id);
+        cx.notify();
+        self.play_request_generation
+    }
+
+    pub(crate) fn cycle_play_mode(&mut self, cx: &mut Context<Self>) {
+        self.play_mode = self.play_mode.next();
+        cx.notify();
+    }
+
+    pub(crate) fn play_mode(&self) -> PlayMode {
+        self.play_mode
+    }
+
+    pub(crate) fn request_next_track(
+        &mut self,
+        automatic: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<TrackId> {
+        if let Some(id) = self.next_track_candidate(automatic) {
+            self.pending_next_track = None;
+            return Some(id);
+        }
+
+        if self.has_more_tracks() && !self.is_scanning {
+            self.pending_next_track = Some(automatic);
+            self.load_next_page(cx);
+        }
+        None
+    }
+
+    pub(crate) fn request_previous_track(&mut self) -> Option<TrackId> {
+        if self.loaded_tracks.is_empty() {
+            return None;
+        }
+
+        if self.play_mode == PlayMode::Shuffle {
+            while let Some(id) = self.play_history.pop() {
+                if self.loaded_tracks.iter().any(|track| track.id == id) {
+                    return Some(id);
+                }
+            }
+            return None;
+        }
+
+        let current_index = self
+            .current_track_id
+            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+        match current_index {
+            Some(index) if index > 0 => Some(self.loaded_tracks[index - 1].id),
+            Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
+                self.loaded_tracks.last().map(|track| track.id)
+            }
+            None => self.loaded_tracks.first().map(|track| track.id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resolve_pending_next_track(&mut self, cx: &mut Context<Self>) -> Option<TrackId> {
+        let automatic = self.pending_next_track?;
+        if self.is_loading_more || self.is_scanning {
+            return None;
+        }
+
+        if let Some(id) = self.next_track_candidate(automatic) {
+            self.pending_next_track = None;
+            return Some(id);
+        }
+
+        if self.has_more_tracks() {
+            self.load_next_page(cx);
+        } else {
+            self.pending_next_track = None;
+        }
+        None
+    }
+
+    fn next_track_candidate(&self, automatic: bool) -> Option<TrackId> {
+        if self.loaded_tracks.is_empty() {
+            return None;
+        }
+
+        if automatic && self.play_mode == PlayMode::LoopOne {
+            return self.current_track_id;
+        }
+        if self.play_mode == PlayMode::Shuffle {
+            return self.random_track_except(self.current_track_id);
+        }
+
+        let current_index = self
+            .current_track_id
+            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+        match current_index {
+            Some(index) if index + 1 < self.loaded_tracks.len() => {
+                Some(self.loaded_tracks[index + 1].id)
+            }
+            Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
+                self.loaded_tracks.first().map(|track| track.id)
+            }
+            Some(_) => None,
+            None => self.loaded_tracks.first().map(|track| track.id),
+        }
+    }
+
+    fn random_track_except(&self, excluded: Option<TrackId>) -> Option<TrackId> {
+        let candidates: Vec<_> = self
+            .loaded_tracks
+            .iter()
+            .filter(|track| Some(track.id) != excluded)
+            .map(|track| track.id)
+            .collect();
+        if candidates.is_empty() {
+            if excluded.is_some() && self.has_more_tracks() {
+                None
+            } else {
+                self.loaded_tracks.first().map(|track| track.id)
+            }
+        } else {
+            Some(candidates[rand::random_range(0..candidates.len())])
+        }
+    }
+
+    fn has_more_tracks(&self) -> bool {
+        !self.has_total_tracks || self.current_offset < self.total_tracks
+    }
+
+    pub(crate) fn is_current_play_request(&self, id: TrackId, generation: u64) -> bool {
+        self.current_track_id == Some(id) && self.play_request_generation == generation
+    }
+
+    pub(crate) fn mark_playback_started(&mut self, id: TrackId, generation: u64) {
+        if self.is_current_play_request(id, generation) {
+            self.active_playback_generation = Some(generation);
+            self.pending_seek_playback = None;
+            self.user_stopped = false;
+        }
+    }
+
+    pub(crate) fn is_active_playback_request(&self) -> bool {
+        self.active_playback_generation == Some(self.play_request_generation)
+            && self.current_track_id.is_some()
+    }
+
+    pub(crate) fn clear_active_playback(&mut self) {
+        self.active_playback_generation = None;
+    }
+
+    pub(crate) fn cancel_playback_requests(&mut self) {
+        self.active_playback_generation = None;
+        self.pending_next_track = None;
+        self.pending_seek_playback = None;
+        self.user_stopped = true;
+    }
+
+    pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
+        self.pending_next_track = None;
+        self.active_playback_generation = None;
+        self.pending_seek_playback = if self.user_stopped {
+            None
+        } else {
+            self.current_track_id
+                .map(|id| (request_id, id, self.play_request_generation))
+        };
+    }
+
+    pub(crate) fn complete_manual_seek(&mut self, request_id: u64, succeeded: bool) {
+        let Some((pending_id, track_id, generation)) = self.pending_seek_playback else {
+            return;
+        };
+        if pending_id == request_id {
+            self.pending_seek_playback = None;
+            if succeeded {
+                self.mark_playback_started(track_id, generation);
+            }
+        }
+    }
+}

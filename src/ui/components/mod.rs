@@ -1,0 +1,14 @@
+pub mod common;
+pub mod hotkey_settings;
+pub mod immersive_view;
+pub mod now_playing;
+pub mod player_bar;
+pub(crate) mod progress_bar;
+pub mod queue_panel;
+pub mod right_panel;
+pub(crate) mod search_box;
+pub mod settings_view;
+pub mod sidebar;
+pub(crate) mod thumbnail;
+pub mod top_bar;
+pub mod track_list;

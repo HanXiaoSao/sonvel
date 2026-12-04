@@ -1,0 +1,108 @@
+# sonvel
+
+[![CI](https://github.com/HanXiaoSao/sonvel/actions/workflows/ci.yml/badge.svg)](https://github.com/HanXiaoSao/sonvel/actions/workflows/ci.yml)
+
+一款使用 Rust 与 [gpui-kit](https://crates.io/crates/gpui-kit) 开发的 Windows 桌面本地音乐播放器。纯原生渲染，不使用 WebView / Electron / Tauri。
+
+当前已完成 P4 界面精修、P5 内存治理与底层基建加固，并完成一轮全量代码体检与问题修复。
+
+## 特性
+
+### 曲库与搜索
+
+- 扫描用户选择的音乐目录，建立本地曲库
+- SQLite + FTS5 管理曲目与索引，`PRAGMA user_version` 版本化迁移，升级不删库、不丢数据
+- 多关键词搜索，支持中文全拼 / 连写 / 首字母（「周杰伦」→ `zhou` / `jl` / `zjl`）
+- 虚拟列表滚动加载，列表封面异步缩略图（64×64、LRU 500、最多 8 并发解码）
+- 扫描完整性保护：目录不可读或扫描被取消时，不清理曲库记录，避免移动硬盘/NAS 离线误删
+
+### 播放
+
+- 本地播放引擎：播放 / 暂停、停止、上一首 / 下一首、进度拖动与音量控制
+- 列表循环、单曲循环、随机播放；播放队列查看
+- 播放状态机：`Stopped / Loading / Playing / Paused / Error`
+- 音频设备切换或拔出后自动重建输出流并重试一次
+- 播放失败、扫描失败通过全局 toast 提示，失败原因中文化，不再只留终端日志
+
+### 界面
+
+- 深色 / 浅色全局主题，设置页即时切换并持久化
+- 左右侧栏折叠；右侧「正在播放」面板与沉浸式全屏（“退出全屏”/Esc）
+- 顶栏三段式布局：搜索框窗口级居中；返回按钮基于导航栈恢复上一视图
+- 列表当前播放行高亮，适配明暗主题对比度
+
+### 系统与工程
+
+- 应用内与全局双轨快捷键、系统托盘、配置持久化
+- 全局快捷键保存前冲突预检，支持「清空全部全局快捷键」
+- stdout + 按天轮转文件日志（保留 7 天），带线程信息与扫描 span
+- GitHub Actions：fmt / clippy / check / test；Dependabot 定期更新依赖
+- Release 构建启用 thin LTO、单 codegen 单元与符号剥离
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| UI | gpui-kit（内含固定版本 GPUI） |
+| 音频 | rodio + symphonia |
+| 存储 | SQLite（bundled）+ FTS5 |
+| 元数据 | lofty |
+| 并发 | crossbeam-channel 有界通道 + 专用线程 Actor |
+| 日志 | tracing + tracing-appender |
+
+架构分四层：`domain`（实体与端口 trait）、`application`（用例编排）、`infrastructure`（SQLite / 扫描器 / rodio / 系统集成）、`ui`（GPUI 视图与状态）。依赖方向单向，领域层不依赖具体实现。
+
+## 开发环境
+
+- Rust 1.89 或更新版本（Edition 2024）
+- Windows 与 Visual Studio C++ Build Tools（构建 GPUI 与 bundled SQLite）
+
+## 常用命令
+
+```powershell
+cargo run                                  # 开发运行
+cargo check --all-targets                  # 编译检查
+cargo fmt --all --check                    # 格式检查
+cargo clippy --all-targets -- -D warnings  # Lint
+cargo test --all-targets                   # 测试
+cargo build --release                      # 发布构建
+```
+
+`player::tests::actor_starts_and_accepts_stop` 需要真实音频设备，默认 `#[ignore]`。
+
+## 数据与日志
+
+- 应用数据：`%LOCALAPPDATA%\sonvel`
+- 日志：`%LOCALAPPDATA%\sonvel\logs\`，按天轮转、保留 7 天
+- 降级路径：当前目录 `.sonvel_data\logs` → 临时目录 `sonvel\logs`
+- 本机 `.sonvel_data` 等运行数据不会纳入版本控制
+
+## 项目结构
+
+```text
+src/
+  base/            配置、事件总线、ID、时间
+  domain/          实体、值对象、端口 trait（TrackRepository / TrackScanner / AudioOutputPort）
+  application/     曲库扫描编排、分页查询、正在播放详情
+  infrastructure/  SQLite、扫描器、rodio 输出、系统托盘与全局热键、封面提取
+  ui/              GPUI 视图、状态、主题、组件
+tests/             扫描 / 迁移 / 搜索 / 队列等集成测试
+docs/              开发文档与协作规范
+```
+
+## 文档
+
+- [开发文档](docs/DEVELOPMENT_GUIDE.md)：架构、线程模型、代码规范、体检结论与优化路线（第 14 节）
+- [Agent 接手开发规范](docs/Agent%20接手开发规范.md)
+
+## 已知限制与路线
+
+- 歌词解析与沉浸页真实歌词内容仍在开发中
+- 持久化歌单、收藏、最近播放尚未实现
+- Windows SMTC、安装包与自动更新尚未接入
+- 搜索当前为 `LIKE` 子串匹配；曲库达到数万首后需按第 14.2 节压测并选型 FTS5 trigram 或前缀索引
+- 项目当前仅面向 Windows
+
+## 开源许可
+
+本项目按 MIT License 发布，详见 [LICENSE](LICENSE)。

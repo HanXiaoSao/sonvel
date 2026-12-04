@@ -1,0 +1,134 @@
+//! 曲目领域模型。
+//!
+//! 分两类类型，职责不混：
+//! - [`TrackMetadata`]：扫描器从文件与标签里读出的原始信息，**尚未入库**，没有 ID；
+//! - [`Track`]：已经持久化的曲目，带 ID、入库时间与播放统计。
+//!
+//! 仓储只接受 `TrackMetadata` 做写操作，避免调用方伪造 ID。
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::base::id::TrackId;
+use crate::base::time::Timestamp;
+use crate::domain::audio_format::AudioFormat;
+
+pub const UNKNOWN_ARTIST: &str = "未知艺人";
+pub const UNKNOWN_ALBUM: &str = "未知专辑";
+
+/// 文件与标签解析结果，未持久化。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackMetadata {
+    pub path: PathBuf,
+    /// 标签标题；缺失时由扫描器用文件名兜底，因此这里不允许为空。
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// 入库时生成的搜索串：全拼 + 首字母 + 连写全拼，如 "tao zhe tz taozhe"。
+    pub title_pinyin: String,
+    pub artist_pinyin: String,
+    pub album_pinyin: String,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u16>,
+    pub track_no: Option<u16>,
+    pub disc_no: Option<u16>,
+    pub duration_ms: u32,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub channels: Option<u8>,
+    pub file_size: u64,
+    /// 文件 mtime，增量扫描据此判断是否需要重读标签。
+    pub modified_at: Timestamp,
+    pub format: AudioFormat,
+}
+
+/// 已持久化的曲目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub id: TrackId,
+    pub metadata: TrackMetadata,
+    pub added_at: Timestamp,
+    pub last_played_at: Option<Timestamp>,
+    pub play_count: u32,
+    pub favorite: bool,
+    pub rating: u8,
+}
+
+/// 列表读模型：只包含渲染一行所需字段，避免把整个实体搬进 UI。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackSummary {
+    pub id: TrackId,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: Duration,
+}
+
+/// 过滤条件。由 UI 构造，仓储翻译成 SQL，**不允许**调用方拼接 SQL 片段。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TrackFilter {
+    #[default]
+    All,
+    /// 标题 / 艺人 / 专辑 的大小写不敏感模糊匹配。
+    Keyword(String),
+    Artist(String),
+    Album(String),
+    FavoriteOnly,
+}
+
+impl TrackFilter {
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+}
+
+/// 排序键。仓储负责映射为 ORDER BY，枚举是封闭集合，不存在注入面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackSort {
+    #[default]
+    TitleAsc,
+    ArtistAsc,
+    AlbumAsc,
+    AddedDesc,
+    DurationAsc,
+    DurationDesc,
+}
+
+/// 查询对象：过滤 + 排序 + 分页，一次描述完整意图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackQuery {
+    pub filter: TrackFilter,
+    pub sort: TrackSort,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+impl Default for TrackQuery {
+    fn default() -> Self {
+        Self {
+            filter: TrackFilter::All,
+            sort: TrackSort::TitleAsc,
+            limit: 500,
+            offset: 0,
+        }
+    }
+}
+
+impl TrackQuery {
+    pub const MAX_LIMIT: u32 = 10_000;
+
+    pub fn new(filter: TrackFilter, sort: TrackSort) -> Self {
+        Self {
+            filter,
+            sort,
+            ..Self::default()
+        }
+    }
+
+    pub fn page(mut self, limit: u32, offset: u32) -> Self {
+        self.limit = limit.min(Self::MAX_LIMIT);
+        self.offset = offset;
+        self
+    }
+}
