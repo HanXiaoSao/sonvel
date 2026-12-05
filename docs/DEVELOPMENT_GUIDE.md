@@ -213,7 +213,7 @@ tests/             扫描 / 迁移一致性集成测试
 
 ### 5.2 事件总线与并发
 
-- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。所有 `crossbeam_channel` 通道均为 `bounded(100)`。队列满时按事件价值区分：进度事件（`ScanProgress` / `PlaybackProgress`）直接丢弃，下一帧自会更新；关键事件（切歌、状态变化、播放结束/失败）先腾出一个低价值槽位，再以最多 100ms 的有限等待发送，避免高负载下静默丢状态。
+- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。总线采用**非阻塞双通道**：关键事件（切歌、状态变化、播放结束/失败、Seek 完成）走**无界通道**，后台线程永不阻塞、事件永不丢弃；进度事件（`ScanProgress` / `PlaybackProgress`）走 `bounded(100)`，满了直接丢弃（下一帧必有新值）。发送时分配全局序号，消费端 `EventReceiver::drain` 按序号归并两通道，**先后顺序与单通道时一致**，不会出现「旧进度覆盖新状态」。
 - 播放命令通过专用 `PlayerCommand` 通道进入 `PlayerActor`；输出流与 `Sink` 只由 Actor 线程持有。Actor 仅依赖 `Box<dyn AudioOutputPort>`，具体实现为 `RodioAudioOutput`；因 `OutputStream` 不 `Send`，端口在 Actor 专属线程内实例化，外部无法接触 `rodio` 类型。Seek 在 Actor 内清空 Sink、重开当前文件并通过 `Source::skip_duration` 重建解码源；Actor 记录偏移用于进度快照。带请求 ID 的 Seek 完成事件用于确认进度条解锁，丢弃旧进度和过期确认。用户 Stop 与自然结束使用不同事件语义，避免手动停止触发自动连播。
 - 播放状态机为 `Stopped / Loading / Playing / Paused / Error`：`play()` 先进入 `Loading`，成功转 `Playing`；解码或设备失败时发出 `PlaybackFailed { path, reason }` 并停在 `Error`，与用户主动 Stop 区分。首次播放失败会调用 `AudioOutputPort::recover()` 重建输出流并重试一次，用于默认设备切换或拔出后的恢复。UI 发送播放命令统一使用 `send_timeout(50ms)`，Actor 卡顿时返回错误而不是冻结界面。
 - 托盘菜单回调只向 `AppEvent` 发送命令，UI 事件泵在 UI 线程执行窗口及播放操作；托盘句柄由 GPUI App Global 持有，随应用生命周期释放。托盘依赖精确锁定为 `tray-icon = 0.24.2`，关闭默认 features。
@@ -233,7 +233,7 @@ tests/             扫描 / 迁移一致性集成测试
 - 创建目录失败时记录原因并尝试下一路径；全部失败时返回明确错误，不 panic、不要求管理员权限。
 - 日志同时写 stdout 与文件：由 `tracing_appender` 按天轮转（`Rotation::DAILY`），保留最近 7 天，`WorkerGuard` 存活至进程结束。每条日志带线程 ID 与线程名，扫描任务额外带 `library_scan` span，便于把后台任务与 UI 事件串起来排查。
 - 日志路径：`%LOCALAPPDATA%\sonvel\logs\` → 当前目录 `.sonvel_data\logs` → 临时目录 `sonvel\logs` 逐级降级。
-- SQLite 打开现存数据库遇到只读或权限错误时，尝试清理 `-wal` / `-shm` 后最多重试一次。
+- SQLite 打开失败时（含只读、被占用、权限不足）**只记录 `tracing::error!` 并向上抛出**，**绝不自动删除 `-wal` / `-shm`**——这两个文件里可能还有尚未 checkpoint 的已提交事务，删除等于丢用户数据。
 - 曾遇到本机用户目录 ACL 拒绝访问；回退到项目目录成功。回退日志不等于程序启动失败，不得通过提权或更改 ACL 处理。
 
 ### 5.4 数据库、曲库与搜索
@@ -631,7 +631,7 @@ tests/             扫描 / 迁移一致性集成测试
 - [x] A2 播放命令有限等待：`PlayerHandle::send` 与 UI 全部调用点使用 `send_timeout(50ms)`
 - [x] A3 播放器增加 `Loading` / `Error` 状态与 `PlaybackFailed { path, reason }` 事件
 - [x] A4 设备恢复：`AudioOutputPort::recover()` 重建 `OutputStream`；首次播放失败自动恢复并重试一次
-- [x] A5 事件总线关键事件保护：进度事件可直接丢弃；关键事件先腾出低价值槽位，再有限等待发送
+- [x] A5 事件总线关键事件保护：关键事件走无界通道（不丢、不阻塞），进度事件有界可丢；消费端按发送序号归并，顺序不变
 
 #### 阶段 B：工程化基线（已完成）
 

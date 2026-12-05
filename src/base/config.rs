@@ -386,8 +386,8 @@ impl Config {
     /// - 进程内再用 [`SAVE_LOCK`] 串行化，避免同进程多个保存路径互相覆盖；
     /// - `rename` 在同一目录内是原子替换，中途失败时原文件仍然完好，
     ///   不会出现旧版本「先删原文件、再改名」导致的配置丢失；
-    /// - 目标文件被其他程序短暂占用导致 rename 失败时，退化为原地复制，
-    ///   宁可非原子也不能丢配置。
+    /// - rename 失败**不做任何降级**：不复制、不删除、不触碰原文件，直接报错。
+    ///   临时文件保留下来便于排查，用户下次保存会重新生成新的临时文件。
     pub fn save(&self) -> Result<(), ConfigError> {
         let _guard = SAVE_LOCK
             .lock()
@@ -409,15 +409,17 @@ impl Config {
         let temp = app_dir.join(format!("config.toml.{}.{seq}.tmp", std::process::id()));
         fs::write(&temp, &text)?;
 
+        // rename 是唯一允许的替换方式：它要么成功、要么什么都不改。
+        // 绝不做「复制覆盖」之类的中途可中断操作——那会在断电/崩溃时把原配置写坏。
+        // 失败时保留临时文件供排查，错误向上传递，由 UI 提示用户。
         if let Err(error) = fs::rename(&temp, &path) {
-            tracing::warn!(
+            tracing::error!(
+                temp = %temp.display(),
                 target = %path.display(),
                 error = %error,
-                "atomic replace failed; falling back to in-place copy"
+                "atomic config replace failed; original file left untouched"
             );
-            let copied = fs::copy(&temp, &path).map(|_| ());
-            let _ = fs::remove_file(&temp);
-            copied?;
+            return Err(error.into());
         }
         Ok(())
     }

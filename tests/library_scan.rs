@@ -105,7 +105,7 @@ fn scan_indexes_tracks_and_emits_events() {
     assert_eq!(report.indexed, 2);
     assert_eq!(service.total().unwrap(), 2);
 
-    let events: Vec<AppEvent> = receiver.try_iter().collect();
+    let events: Vec<AppEvent> = receiver.drain(1024);
     assert!(
         events
             .iter()

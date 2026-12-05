@@ -553,7 +553,8 @@ impl Root {
         let receiver = self.context.services.events.clone();
         let mut unhandled = Vec::new();
 
-        for event in receiver.try_iter().take(MAX_EVENTS_PER_FRAME) {
+        // 关键事件优先（无界通道），再用剩余额度消费进度事件。
+        for event in receiver.drain(MAX_EVENTS_PER_FRAME) {
             if let Some(event) = self.apply_event(event, cx) {
                 unhandled.push(event);
             }

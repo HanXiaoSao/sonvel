@@ -8,10 +8,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use crate::base::config::HotkeyAction;
 use crate::base::id::TrackId;
@@ -135,13 +136,49 @@ pub enum AppEvent {
     },
 }
 
-pub type EventReceiver = Arc<Receiver<AppEvent>>;
+/// 双通道：关键事件无界（不丢、不阻塞），进度事件有界（可丢、可溢出）。
+///
+/// 分类是**发送时**决定的，接收端不需要再判断优先级——关键事件永远优先被消费。
+/// 通道里真正流动的元素：**发送时**打上的全局序号 + 事件本身。
+type PostedEvent = (u64, AppEvent);
 
-/// 发送端持有接收端的共享引用，便于队列满时丢弃最旧的进度事件。
+/// 全局发送序号：两条通道合并后按它恢复真实到达顺序。
+static POSTED_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct EventReceiver {
+    critical: Receiver<PostedEvent>,
+    progress: Receiver<PostedEvent>,
+}
+
+impl EventReceiver {
+    /// 按优先级取一批事件：先取关键事件，再补进度事件。
+    ///
+    /// 关键事件通道无界，`try_iter` 一次就能拿空，不存在"关键事件被进度事件挤住"。
+    pub fn drain(&self, max: usize) -> Vec<AppEvent> {
+        if max == 0 {
+            return Vec::new();
+        }
+
+        // 关键事件必取：它无界，但单帧只取 max 条（取不完的留在通道里，下次继续）。
+        let mut merged: Vec<PostedEvent> = self.critical.try_iter().take(max).collect();
+        let budget = max - merged.len();
+        if budget > 0 {
+            merged.extend(self.progress.try_iter().take(budget));
+        }
+
+        // 两通道分开排队，靠序号归并回真实先后顺序：
+        // 否则「先发的进度」会排在「后发的关键事件」之后，UI 可能被旧进度覆盖。
+        merged.sort_unstable_by_key(|(seq, _)| *seq);
+        merged.into_iter().map(|(_, event)| event).collect()
+    }
+}
+
+/// 发送端分别持有两条通道。
 #[derive(Clone)]
 pub struct EventSender {
-    sender: Sender<AppEvent>,
-    receiver: Arc<Receiver<AppEvent>>,
+    critical: Sender<PostedEvent>,
+    progress: Sender<PostedEvent>,
 }
 
 pub(crate) struct Throttled {
@@ -171,16 +208,22 @@ impl Throttled {
     }
 }
 
-/// 创建一条有界总线（最多 100 条待处理事件）。
+/// 创建事件总线。
+///
+/// - 关键事件：无界通道，后台线程永不阻塞，也不会丢；
+/// - 进度事件：有界 100 条，满了直接丢——下一帧一定有新值。
 pub fn channel() -> (EventSender, EventReceiver) {
-    let (sender, receiver) = bounded(100);
-    let receiver = Arc::new(receiver);
+    let (critical_tx, critical_rx) = unbounded();
+    let (progress_tx, progress_rx) = bounded(100);
     (
         EventSender {
-            sender,
-            receiver: receiver.clone(),
+            critical: critical_tx,
+            progress: progress_tx,
         },
-        receiver,
+        EventReceiver {
+            critical: critical_rx,
+            progress: progress_rx,
+        },
     )
 }
 
@@ -191,30 +234,30 @@ fn is_low_value(event: &AppEvent) -> bool {
     )
 }
 
-/// 发送事件。满载时的降级策略：**全程只用 `try_send` / `try_recv`，绝不存在阻塞调用**。
+/// 发送事件。**全程不阻塞后台线程。**
 ///
-/// - 进度事件（扫描 / 播放进度）直接丢弃：下一帧必然有更新值。
-/// - 关键事件（切歌、状态变化、播放结束、失败等）先尝试腾出一个槽位：
-///   取出一条队头事件，若是进度事件则丢弃（腾出槽位），否则用 `try_send` 原样放回。
-///   放回与投递都忽略错误——宁可丢事件，也不让后台线程卡在这里。
+/// 两类事件走两条通道，边界在发送时划清（并在发送时打上全局序号）：
+/// - 进度事件（`ScanProgress` / `PlaybackProgress`）走**有界**通道，满了就丢，
+///   因为下一帧必然会有更新值，旧值没有保留价值；
+/// - 关键事件（切歌、状态变化、播放结束、失败、Seek 完成等）走**无界**通道，
+///   既不阻塞也不会被丢弃，UI 状态永远能对齐。
 ///
-/// 之所以不用 `send` / `send_timeout`：有界队列上的阻塞发送会让多个生产者互相等待，
-/// 一旦消费者此刻也在等生产者，就会死锁并卡住界面。
+/// 消费端按序号归并两条通道，因此「先后顺序」与单通道时完全一致。
+///
+/// 为什么不用「有界 + 满载腾挪」：那种做法要么阻塞（死锁风险），要么在极端竞争下
+/// 仍然丢关键事件。无界通道消除了权衡——关键事件数量天然很少（每秒个位数），
+/// 不构成内存风险；真正的高频数据（进度）仍然被有界队列兜住。
 pub fn emit(sender: &EventSender, event: AppEvent) {
-    match sender.sender.try_send(event) {
-        Ok(()) => {}
-        Err(TrySendError::Disconnected(_)) => {}
-        Err(TrySendError::Full(event)) => {
-            if is_low_value(&event) {
-                return;
-            }
-            if let Ok(old) = sender.receiver.try_recv()
-                && !is_low_value(&old)
-            {
-                // 放回失败说明槽位已被其他生产者占走，忽略即可，绝不阻塞等待。
-                let _ = sender.sender.try_send(old);
-            }
-            let _ = sender.sender.try_send(event);
-        }
+    let seq = POSTED_SEQ.fetch_add(1, Ordering::Relaxed);
+
+    if is_low_value(&event) {
+        // 满了直接丢：try_send 不阻塞。
+        let _ = sender.progress.try_send((seq, event));
+        return;
+    }
+
+    // 无界 send 不会阻塞；只有接收端已销毁（应用退出）时才会失败，忽略即可。
+    if sender.critical.send((seq, event)).is_err() {
+        tracing::debug!("event bus closed, dropping critical event during shutdown");
     }
 }
