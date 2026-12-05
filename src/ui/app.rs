@@ -71,6 +71,8 @@ pub struct Root {
     event_pump_started: bool,
     toast: Option<Toast>,
     toast_seq: u64,
+    /// 歌词已加载到哪首曲目；事件泵靠它发现曲目变化（`TrackChanged` 从未被发出）。
+    lyrics_loaded_for: Option<crate::base::id::TrackId>,
 }
 
 impl Root {
@@ -98,6 +100,7 @@ impl Root {
             event_pump_started: false,
             toast: None,
             toast_seq: 0,
+            lyrics_loaded_for: None,
         }
     }
 
@@ -556,6 +559,7 @@ impl Root {
 
     /// 后台加载当前曲目的歌词，避免在 UI 线程做文件与标签解析。
     fn reload_lyrics(&mut self, id: crate::base::id::TrackId, cx: &mut Context<Self>) {
+        self.lyrics_loaded_for = Some(id);
         let Some(view) = self.lyrics_view.clone() else {
             return;
         };
@@ -585,6 +589,19 @@ impl Root {
         for event in receiver.drain(MAX_EVENTS_PER_FRAME) {
             if let Some(event) = self.apply_event(event, cx) {
                 unhandled.push(event);
+            }
+        }
+
+        // `AppEvent::TrackChanged` 目前没有生产端，歌词不能挂在它上面。
+        // 事件泵每轮比对当前曲目，变化时才触发一次后台解析。
+        let current_track = self.context.ui.read(cx).current_track_id;
+        if current_track != self.lyrics_loaded_for {
+            self.lyrics_loaded_for = current_track;
+            if let Some(id) = current_track {
+                self.reload_lyrics(id, cx);
+            } else if let Some(view) = &self.lyrics_view {
+                let view = view.clone();
+                view.update(cx, |view, cx| view.set_lyrics(None, cx));
             }
         }
 

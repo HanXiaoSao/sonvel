@@ -44,6 +44,10 @@ fn load_sidecar_lrc(audio_path: &Path) -> Result<Option<Lyrics>, LyricsError> {
     };
 
     let lyrics = parse_lrc(&decode_text(&bytes));
+    if lyrics.is_empty() {
+        // 文件存在但没解析出时间戳：日志里留下线索，避免"有歌词却不显示"难排查。
+        tracing::debug!(path = %lrc_path.display(), "lrc file has no timestamped lines");
+    }
     Ok((!lyrics.is_empty()).then_some(lyrics))
 }
 
@@ -80,6 +84,9 @@ fn load_embedded_lyrics(audio_path: &Path) -> Result<Option<Lyrics>, LyricsError
         return Ok(None);
     };
     let lyrics = parse_lrc(text);
+    if lyrics.is_empty() {
+        tracing::debug!(path = %audio_path.display(), "embedded lyrics have no timestamped lines");
+    }
     Ok((!lyrics.is_empty()).then_some(lyrics))
 }
 
