@@ -3,6 +3,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use directories::{BaseDirs, UserDirs};
 use serde::{Deserialize, Serialize};
@@ -345,7 +346,20 @@ impl Config {
         }
     }
 
+    /// 原子写入配置。
+    ///
+    /// 步骤：唯一临时文件 → 写入 → `fs::rename` 覆盖目标。
+    /// - 临时文件名带进程号与自增序号，并发保存不会写到同一个文件上；
+    /// - 进程内再用 [`SAVE_LOCK`] 串行化，避免同进程多个保存路径互相覆盖；
+    /// - `rename` 在同一目录内是原子替换，中途失败时原文件仍然完好，
+    ///   不会出现旧版本「先删原文件、再改名」导致的配置丢失；
+    /// - 目标文件被其他程序短暂占用导致 rename 失败时，退化为原地复制，
+    ///   宁可非原子也不能丢配置。
     pub fn save(&self) -> Result<(), ConfigError> {
+        let _guard = SAVE_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+
         let app_dir = Self::resolve_app_dir()?;
         fs::create_dir_all(&app_dir)?;
         let text = toml::to_string_pretty(self)?;
@@ -358,15 +372,28 @@ impl Config {
             return Ok(());
         }
 
-        let temp = path.with_extension("toml.tmp");
-        fs::write(&temp, text)?;
-        if path.exists() {
-            fs::remove_file(&path)?;
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = app_dir.join(format!("config.toml.{}.{seq}.tmp", std::process::id()));
+        fs::write(&temp, &text)?;
+
+        if let Err(error) = fs::rename(&temp, &path) {
+            tracing::warn!(
+                target = %path.display(),
+                error = %error,
+                "atomic replace failed; falling back to in-place copy"
+            );
+            let copied = fs::copy(&temp, &path).map(|_| ());
+            let _ = fs::remove_file(&temp);
+            copied?;
         }
-        fs::rename(&temp, &path)?;
         Ok(())
     }
 }
+
+/// 配置保存的进程内串行锁：同一时刻只允许一个保存动作做替换。
+static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 临时文件序号，保证同一进程内并发保存不会命中同一个文件名。
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn preferred_app_dir() -> Option<PathBuf> {
     BaseDirs::new().map(|dirs| dirs.data_local_dir().join(APP_NAME))

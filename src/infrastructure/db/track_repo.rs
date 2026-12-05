@@ -104,6 +104,39 @@ pub struct SqliteTrackRepository {
     connection: Mutex<Connection>,
 }
 
+/// 路径规范化：只做「保证同一文件只有一种写法」的最小处理，不改变大小写。
+///
+/// - 去掉 Windows 的 `\\?\` verbatim 前缀：`canonicalize` 会带前缀，
+///   而遍历目录得到的路径不带，两种写法会让同一个文件被入库两次；
+/// - 统一分隔符为 `\`；
+/// - 去掉末尾多余的分隔符（保留 `C://` 这类根路径）。
+///
+/// 有意不做大小写折叠：Windows 上 `Foo` 与 `foo` 可能是不同路径，
+/// 强行小写会把不同目录误判成同一个。
+pub(crate) fn normalize_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+
+    #[cfg(windows)]
+    {
+        let stripped = text.strip_prefix(r"\\?\").unwrap_or(text.as_ref());
+        let unified = stripped.replace('/', "\\");
+        if unified.len() > 3 && unified.ends_with('\\') {
+            return unified[..unified.len() - 1].to_string();
+        }
+        unified
+    }
+    #[cfg(not(windows))]
+    {
+        text.into_owned()
+    }
+}
+
+/// 判断规范化后的路径是否位于某个根目录之下（按分隔符边界，避免 `Music2` 命中 `Music`）。
+fn is_under(normalized_path: &str, normalized_root: &str) -> bool {
+    normalized_path == normalized_root
+        || normalized_path.starts_with(&format!("{normalized_root}{}", std::path::MAIN_SEPARATOR))
+}
+
 impl SqliteTrackRepository {
     pub fn new(connection: Connection) -> Self {
         Self {
@@ -151,7 +184,7 @@ impl TrackRepository for SqliteTrackRepository {
         {
             let mut statement = transaction.prepare(UPSERT_SQL).map_err(map_sqlite_error)?;
             for item in items {
-                let path = item.path.to_string_lossy().to_string();
+                let path = normalize_path(&item.path);
                 statement
                     .execute(params![
                         path,
@@ -263,7 +296,10 @@ impl TrackRepository for SqliteTrackRepository {
         root: &Path,
         seen_paths: &HashSet<PathBuf>,
     ) -> Result<usize, RepositoryError> {
-        let root_text = root.to_string_lossy();
+        let root_text = normalize_path(root);
+        // 扫描侧传来的路径可能是 verbatim 形式，统一规范化后再比对，
+        // 否则会把已存在的文件误判为「缺失」而删除记录。
+        let seen: HashSet<String> = seen_paths.iter().map(|path| normalize_path(path)).collect();
         let mut connection = self.lock()?;
         let transaction = connection.transaction().map_err(map_sqlite_error)?;
 
@@ -272,11 +308,8 @@ impl TrackRepository for SqliteTrackRepository {
                 .prepare(PATHS_UNDER_ROOT_SQL)
                 .map_err(map_sqlite_error)?;
             let rows = statement
-                .query_map([root_text.as_ref()], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        PathBuf::from(row.get::<_, String>(1)?),
-                    ))
+                .query_map([root_text.as_str()], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
                 })
                 .map_err(map_sqlite_error)?;
             let mut paths = Vec::new();
@@ -287,8 +320,9 @@ impl TrackRepository for SqliteTrackRepository {
         };
 
         let mut removed = 0;
-        for (id, path) in candidates {
-            if path.starts_with(root) && !seen_paths.contains(&path) {
+        for (id, stored_path) in candidates {
+            let normalized = normalize_path(Path::new(&stored_path));
+            if is_under(&normalized, &root_text) && !seen.contains(&normalized) {
                 let track = transaction
                     .query_row(FIND_SQL, [id], map_track_row)
                     .map_err(map_sqlite_error)?;

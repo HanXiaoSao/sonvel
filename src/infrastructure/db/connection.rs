@@ -1,11 +1,12 @@
 //! SQLite 连接建立与 PRAGMA 配置。
 //!
 //! 连接只在这里创建，确保每个连接都带上相同的 WAL / busy_timeout 设置。
+//!
+//! **数据安全约束（不可违反）**：打开数据库失败时**绝不**删除 `-wal` / `-shm`。
+//! 这两个文件里可能还有尚未 checkpoint 的已提交事务，删掉等于把用户数据扔掉；
+//! 打开失败的原因通常是临时占用或权限，重试或提示才是正确做法。
 
-use std::ffi::OsString;
-use std::fs;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -13,6 +14,8 @@ use rusqlite::Connection;
 use crate::domain::error::RepositoryError;
 
 /// 打开磁盘数据库，父目录不存在时自动创建。
+///
+/// 失败时只记录诊断日志并向上抛出错误，**不会**触碰任何数据库辅助文件。
 pub fn open_file(path: &Path) -> Result<Connection, RepositoryError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
@@ -20,38 +23,21 @@ pub fn open_file(path: &Path) -> Result<Connection, RepositoryError> {
         })?;
     }
 
-    let connection = open_connection(path).map_err(|error| {
+    let connection = Connection::open(path).map_err(|error| {
+        // 权限/占用类错误的排查提示放在日志里，但绝不做破坏性处理。
+        tracing::error!(
+            database = %path.display(),
+            sqlite_error = %error,
+            access_related = is_access_error(&error),
+            "failed to open database; SQLite sidecar files (-wal / -shm) are left untouched"
+        );
         RepositoryError::Unavailable(format!("open {}: {error}", path.display()))
     })?;
     configure(&connection)?;
     Ok(connection)
 }
 
-fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
-    match Connection::open(path) {
-        Ok(connection) => Ok(connection),
-        Err(error) if path.is_file() && is_access_error(&error) => {
-            tracing::warn!(
-                database = %path.display(),
-                sqlite_error = %error,
-                "database open was denied; removing SQLite sidecars and retrying once"
-            );
-            remove_sidecar(path, "-wal");
-            remove_sidecar(path, "-shm");
-            Connection::open(path).map_err(|retry_error| {
-                tracing::warn!(
-                    database = %path.display(),
-                    first_error = %error,
-                    retry_error = %retry_error,
-                    "database open retry failed"
-                );
-                retry_error
-            })
-        }
-        Err(error) => Err(error),
-    }
-}
-
+/// 仅用于把「权限 / 被占用」类错误标注到日志里，便于排查。
 fn is_access_error(error: &rusqlite::Error) -> bool {
     match error {
         rusqlite::Error::SqliteFailure(failure, _) => {
@@ -63,22 +49,6 @@ fn is_access_error(error: &rusqlite::Error) -> bool {
             ) || failure.extended_code == rusqlite::ffi::SQLITE_IOERR_ACCESS
         }
         _ => false,
-    }
-}
-
-fn remove_sidecar(database_path: &Path, suffix: &str) {
-    let mut sidecar = OsString::from(database_path.as_os_str());
-    sidecar.push(suffix);
-    let sidecar_path = PathBuf::from(sidecar);
-
-    match fs::remove_file(&sidecar_path) {
-        Ok(()) => tracing::info!(path = %sidecar_path.display(), "removed SQLite sidecar"),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(
-            path = %sidecar_path.display(),
-            error = %error,
-            "could not remove SQLite sidecar before retry"
-        ),
     }
 }
 

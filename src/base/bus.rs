@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 
 use crate::base::config::HotkeyAction;
 use crate::base::id::TrackId;
@@ -191,12 +191,15 @@ fn is_low_value(event: &AppEvent) -> bool {
     )
 }
 
-/// 发送事件。
+/// 发送事件。满载时的降级策略：**全程只用 `try_send` / `try_recv`，绝不存在阻塞调用**。
 ///
-/// 队列满时的策略按事件价值区分：
-/// - **进度事件**（扫描 / 播放进度）直接丢弃：下一帧会有更新值，旧值无保留价值；
-/// - **关键事件**（切歌、状态变化、播放结束、失败等）先尝试腾出一个低价值槽位，
-///   再用有限等待发送，避免"高负载下静默丢失状态"导致 UI 与引擎不同步。
+/// - 进度事件（扫描 / 播放进度）直接丢弃：下一帧必然有更新值。
+/// - 关键事件（切歌、状态变化、播放结束、失败等）先尝试腾出一个槽位：
+///   取出一条队头事件，若是进度事件则丢弃（腾出槽位），否则用 `try_send` 原样放回。
+///   放回与投递都忽略错误——宁可丢事件，也不让后台线程卡在这里。
+///
+/// 之所以不用 `send` / `send_timeout`：有界队列上的阻塞发送会让多个生产者互相等待，
+/// 一旦消费者此刻也在等生产者，就会死锁并卡住界面。
 pub fn emit(sender: &EventSender, event: AppEvent) {
     match sender.sender.try_send(event) {
         Ok(()) => {}
@@ -205,19 +208,13 @@ pub fn emit(sender: &EventSender, event: AppEvent) {
             if is_low_value(&event) {
                 return;
             }
-            // 尝试移除并丢弃一条进度事件；若取到的是关键事件则原样放回。
             if let Ok(old) = sender.receiver.try_recv()
                 && !is_low_value(&old)
             {
-                let _ = sender.sender.send(old);
+                // 放回失败说明槽位已被其他生产者占走，忽略即可，绝不阻塞等待。
+                let _ = sender.sender.try_send(old);
             }
-            // 关键事件最多等待 100ms；正常情况下 UI 每帧都会消费，不会走到超时。
-            if let Err(SendTimeoutError::Timeout(event)) = sender
-                .sender
-                .send_timeout(event, Duration::from_millis(100))
-            {
-                tracing::warn!(?event, "event bus saturated, dropping critical event");
-            }
+            let _ = sender.sender.try_send(event);
         }
     }
 }
