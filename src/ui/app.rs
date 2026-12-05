@@ -75,9 +75,6 @@ pub struct Root {
 impl Root {
     pub fn new(context: UiContext, cx: &mut Context<Self>) -> Self {
         let now_playing_state = cx.new(|_| NowPlayingState::default());
-        // UiState 里的侧栏 / 面板 / 歌词模式都是 Root 渲染时读取的，
-        // 订阅后才能保证状态一变就重绘（否则只有 Root 自身 notify 时才刷新）。
-        cx.observe(&context.ui, |_, _, cx| cx.notify()).detach();
         Self {
             context,
             focus_handle: cx.focus_handle(),
@@ -490,20 +487,20 @@ impl Root {
 
         // 歌词视图与播放条一起创建：事件泵要能直接更新它的当前行/词。
         let config = self.context.config.clone();
-        let ui = self.context.ui.clone();
         let tokens = self.context.tokens(cx);
+        let toggle_config = config.clone();
         let lyrics_view = cx.new(|_| {
             LyricsView::new(tokens, move |app| {
-                config.update(app, |config, _| {
+                toggle_config.update(app, |config, _| {
                     config.lyrics_mode = config.lyrics_mode.toggled();
                     if let Err(error) = config.save() {
                         tracing::warn!(error = %error, "failed to persist lyrics mode");
                     }
                 });
-                // tokens 每帧从 Config 读取，触发一次重绘即可反映新模式。
-                ui.update(app, |_, cx| cx.notify());
             })
         });
+        // 只订阅配置里的歌词模式：重绘范围限制在歌词视图自身。
+        lyrics_view.update(cx, |view, cx| view.watch_config(config, cx));
         self.lyrics_view = Some(lyrics_view);
 
         let background_executor = cx.background_executor().clone();

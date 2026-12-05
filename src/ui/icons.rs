@@ -34,5 +34,5 @@ pub(crate) const VOLUME_X: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" w
 /// 歌词逐行模式。
 pub(crate) const LYRICS_LINE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" x2="21" y1="6" y2="6"/><line x1="3" x2="13" y1="12" y2="12"/><line x1="3" x2="17" y1="18" y2="18"/></svg>"#;
 
-/// 歌词逐字模式。
-pub(crate) const LYRICS_WORD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>"#;
+/// 歌词逐字模式：大写 A 与小写 a 叠加，表示「按字」。
+pub(crate) const LYRICS_WORD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17 6.5 5 11 17"/><path d="M4 13h5"/><path d="M14 11h2.5v6"/><path d="M20.5 13.5a2.5 2.5 0 1 0 0 3.5v-1"/></svg>"#;

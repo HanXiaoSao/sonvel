@@ -307,7 +307,10 @@ tests/             扫描 / 迁移一致性集成测试
 - 解析：增强型 `<mm:ss.xx>词` 按标签拆词；`<` 后不是时间戳时整行按普通文本处理（歌词里出现 `1<2` 不会误拆）。词尾 = 下一个词起点，行尾 = 下一行起点，最后一行补 5 秒。
 - 模式：`config::LyricsMode { Line, Word }` 持久化在 Config，经 `ThemeTokens.lyrics_mode` 按帧下发给组件；切换只写 Config + 触发重绘，不重启。
 - **高频隔离**：`LyricsView::set_position` 只在 active_line / active_word 变化时 `notify`；进度回调每秒多次但几乎不触发重排。
-- 自动滚动：当前行变化时 `ScrollHandle::scroll_to_item`，**只保证可见，不做精确居中**——居中需要布局后的实际行高，留待后续。
+- **固定行高 + 强制居中**：每行 `40px`、单行 `truncate`，不允许换行撑高。偏移量直接算：
+  `offset = -(index * 40 + 20 - viewport / 2)`，再按 `0..=content - viewport` 夹住。瞬移到位，不存在"先估高再修正"的抖动。
+- 手动滚动后 2 秒内不抢滚动条（`on_scroll` 记 `manual_scroll_until`），期间只更新高亮。
+- 模式切换的重绘隔离在视图自身：`LyricsView::watch_config` 订阅 `Config`，只在 `lyrics_mode` 变化时 `notify`。**Root 不做全局订阅**——那会让几千条虚拟列表跟着重绘。
 - 渲染颜色只用 `accent` / `muted_foreground`，暂不开放自定义。
 
 ### 5.6 窗口外壳与图标
