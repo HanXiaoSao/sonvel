@@ -44,6 +44,10 @@ pub struct ThemeTokens {
     pub input_background: Hsla,
     /// 歌词显示模式（持久化在 Config，这里按帧转发给组件）。
     pub lyrics_mode: LyricsMode,
+    /// 歌词当前行 / 当前字颜色：配置了就用配置，否则回退主题 accent。
+    pub lyric_active: Hsla,
+    /// 歌词非当前行颜色：配置了就用配置，否则回退主题 muted_foreground。
+    pub lyric_inactive: Hsla,
 }
 
 pub struct UiContext {
@@ -96,6 +100,32 @@ impl UiContext {
             title_bar_border: cx.theme().title_bar_border,
             input_background: cx.theme().input_background(),
             lyrics_mode: self.config.read(cx).lyrics_mode,
+            lyric_active: resolve_lyric_color(
+                self.config.read(cx).lyric_active_color.as_deref(),
+                cx.theme().accent,
+            ),
+            lyric_inactive: resolve_lyric_color(
+                self.config.read(cx).lyric_inactive_color.as_deref(),
+                cx.theme().muted_foreground,
+            ),
         }
     }
+}
+
+/// 解析 `#RRGGBB` / `RRGGBB`，失败或为空时回退到主题色。
+///
+/// 歌词配色允许用户自定义，但**永远有一个可用的兜底色**，
+/// 所以解析失败不该报错，退回主题即可。
+pub(crate) fn resolve_lyric_color(value: Option<&str>, fallback: Hsla) -> Hsla {
+    let Some(text) = value else {
+        return fallback;
+    };
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return fallback;
+    }
+    let Ok(rgb) = u32::from_str_radix(hex, 16) else {
+        return fallback;
+    };
+    Hsla::from(gpui_kit::rgb(rgb))
 }

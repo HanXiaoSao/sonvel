@@ -17,6 +17,26 @@ pub use crate::ui::state::SettingsTab;
 
 type TabChangeCallback = Arc<dyn Fn(SettingsTab, &mut App) + 'static>;
 type ThemeChangeCallback = Arc<dyn Fn(ThemeChoice, &mut App) + 'static>;
+type LyricColorCallback = Arc<dyn Fn(Option<String>, &mut App) + 'static>;
+
+/// 歌词配色：当前值 + 两个回调（`None` 表示恢复跟随主题）。
+#[derive(Clone)]
+pub struct LyricColorSettings {
+    pub active: Option<String>,
+    pub inactive: Option<String>,
+    pub on_active: LyricColorCallback,
+    pub on_inactive: LyricColorCallback,
+}
+
+/// 预设色块：`None` = 跟随主题。
+const LYRIC_COLOR_PRESETS: [(&str, Option<&str>); 6] = [
+    ("跟随主题", None),
+    ("白", Some("#FFFFFF")),
+    ("蓝", Some("#4C9AFF")),
+    ("绿", Some("#34D399")),
+    ("粉", Some("#F472B6")),
+    ("橙", Some("#F59E0B")),
+];
 
 #[allow(clippy::too_many_arguments)]
 pub fn settings_view(
@@ -25,6 +45,7 @@ pub fn settings_view(
     is_scanning: bool,
     selected_tab: SettingsTab,
     theme_choice: ThemeChoice,
+    lyric_colors: LyricColorSettings,
     hotkey_settings: gpui_kit::Entity<HotkeySettings>,
     on_tab_change: impl Fn(SettingsTab, &mut App) + 'static,
     on_theme_change: impl Fn(ThemeChoice, &mut App) + 'static,
@@ -86,7 +107,9 @@ pub fn settings_view(
                     ),
             )
             .into_any_element(),
-        SettingsTab::Appearance => appearance_view(tokens, theme_choice, on_theme_change),
+        SettingsTab::Appearance => {
+            appearance_view(tokens, theme_choice, on_theme_change, lyric_colors)
+        }
         SettingsTab::Hotkeys => hotkey_settings.into_any_element(),
     };
 
@@ -199,6 +222,7 @@ fn appearance_view(
     tokens: ThemeTokens,
     theme_choice: ThemeChoice,
     on_theme_change: ThemeChangeCallback,
+    lyric_colors: LyricColorSettings,
 ) -> gpui_kit::AnyElement {
     let mut cards = div().flex().w_full().gap_3();
 
@@ -233,7 +257,95 @@ fn appearance_view(
                 .child("选择界面主题，点击后立即生效并写入配置。"),
         )
         .child(cards)
+        .child(lyrics_style_card(tokens, lyric_colors))
         .into_any_element()
+}
+
+/// 歌词样式：两组预设色块 + 「跟随主题」。
+fn lyrics_style_card(tokens: ThemeTokens, colors: LyricColorSettings) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(control_radius(tokens.control_style))
+        .border(px(1.0))
+        .border_color(tokens.border)
+        .bg(tokens.surface)
+        .p_4()
+        .child(
+            div()
+                .text_size(px(13.0 * tokens.font_scale))
+                .text_color(tokens.foreground)
+                .child("歌词样式"),
+        )
+        .child(
+            div()
+                .text_size(px(12.0 * tokens.font_scale))
+                .text_color(tokens.muted_foreground)
+                .child("点击色块立即生效并写入配置；「跟随主题」会随深浅主题自动切换。"),
+        )
+        .child(color_row(
+            tokens,
+            "当前行 / 当前字",
+            colors.active.clone(),
+            Arc::clone(&colors.on_active),
+        ))
+        .child(color_row(
+            tokens,
+            "其他行文字",
+            colors.inactive.clone(),
+            Arc::clone(&colors.on_inactive),
+        ))
+}
+
+fn color_row(
+    tokens: ThemeTokens,
+    label: &'static str,
+    current: Option<String>,
+    on_pick: LyricColorCallback,
+) -> impl IntoElement {
+    let swatches = LYRIC_COLOR_PRESETS.iter().map(move |(name, value)| {
+        let selected = match (current.as_deref(), value) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+            _ => false,
+        };
+        let preset = value.map(str::to_owned);
+        let background = match value {
+            Some(hex) => crate::ui::context::resolve_lyric_color(Some(hex), tokens.accent),
+            None => tokens.accent,
+        };
+        let on_pick = Arc::clone(&on_pick);
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "lyric-swatch-{label}-{name}"
+            )))
+            .size(px(22.0))
+            .rounded_full()
+            .border(px(if selected { 2.0 } else { 1.0 }))
+            .border_color(if selected {
+                tokens.foreground
+            } else {
+                tokens.border
+            })
+            .bg(background)
+            .cursor_pointer()
+            .hover(move |style| style.border_color(tokens.foreground.opacity(0.6)))
+            .on_click(move |_, _, app| on_pick(preset.clone(), app))
+    });
+
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(12.0 * tokens.font_scale))
+                .text_color(tokens.foreground)
+                .child(label),
+        )
+        .child(div().flex().items_center().gap_2().children(swatches))
 }
 
 fn theme_card(

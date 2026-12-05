@@ -22,7 +22,7 @@ use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::right_panel::right_panel;
 use crate::ui::components::search_box::SearchBoxState;
-use crate::ui::components::settings_view::settings_view;
+use crate::ui::components::settings_view::{LyricColorSettings, settings_view};
 use crate::ui::components::sidebar::sidebar;
 use crate::ui::components::thumbnail::ThumbnailStore;
 use crate::ui::components::title_bar::title_bar;
@@ -531,7 +531,7 @@ impl Root {
         let Some(view) = self.lyrics_view.clone() else {
             return;
         };
-        view.update(cx, |view, cx| view.set_lyrics(None, cx));
+        view.update(cx, |view, cx| view.begin_loading(cx));
 
         let library = self.context.services.library.clone();
         let background = cx.background_executor().clone();
@@ -989,12 +989,39 @@ impl Render for Root {
                     });
                     apply_theme(app, choice);
                 };
+                let lyric_colors = LyricColorSettings {
+                    active: self.context.config.read(cx).lyric_active_color.clone(),
+                    inactive: self.context.config.read(cx).lyric_inactive_color.clone(),
+                    on_active: {
+                        let config = self.context.config.clone();
+                        std::sync::Arc::new(move |value: Option<String>, app: &mut App| {
+                            config.update(app, |config, _| {
+                                config.lyric_active_color = value.clone();
+                                if let Err(error) = config.save() {
+                                    tracing::warn!(error = %error, "failed to save lyric color");
+                                }
+                            });
+                        })
+                    },
+                    on_inactive: {
+                        let config = self.context.config.clone();
+                        std::sync::Arc::new(move |value: Option<String>, app: &mut App| {
+                            config.update(app, |config, _| {
+                                config.lyric_inactive_color = value.clone();
+                                if let Err(error) = config.save() {
+                                    tracing::warn!(error = %error, "failed to save lyric color");
+                                }
+                            });
+                        })
+                    },
+                };
                 settings_view(
                     &tokens,
                     library_path.as_deref(),
                     is_scanning,
                     context.ui.read(cx).settings_tab,
                     theme_choice,
+                    lyric_colors,
                     hotkey_settings,
                     on_tab_change,
                     on_theme_change,

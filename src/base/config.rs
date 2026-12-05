@@ -99,6 +99,10 @@ pub struct Config {
     pub global_hotkeys: HashMap<HotkeyAction, String>,
     /// 歌词显示模式，持久化在配置文件里。
     pub lyrics_mode: LyricsMode,
+    /// 当前行 / 当前字的高亮色（`#RRGGBB`）；`None` 表示跟随主题 accent。
+    pub lyric_active_color: Option<String>,
+    /// 非当前行文字颜色；`None` 表示跟随主题 muted_foreground。
+    pub lyric_inactive_color: Option<String>,
 }
 
 /// 应用内默认快捷键。全局快捷键**不再**从这里推导。
@@ -152,6 +156,8 @@ impl Default for Config {
             app_hotkeys,
             global_hotkeys,
             lyrics_mode: LyricsMode::Line,
+            lyric_active_color: None,
+            lyric_inactive_color: None,
         }
     }
 }

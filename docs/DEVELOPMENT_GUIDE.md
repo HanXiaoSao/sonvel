@@ -311,7 +311,9 @@ tests/             扫描 / 迁移一致性集成测试
   `offset = -(index * 40 + 20 - viewport / 2)`，再按 `0..=content - viewport` 夹住。瞬移到位，不存在"先估高再修正"的抖动。
 - 手动滚动后 2 秒内不抢滚动条（`on_scroll` 记 `manual_scroll_until`），期间只更新高亮。
 - 模式切换的重绘隔离在视图自身：`LyricsView::watch_config` 订阅 `Config`，只在 `lyrics_mode` 变化时 `notify`。**Root 不做全局订阅**——那会让几千条虚拟列表跟着重绘。
-- 渲染颜色只用 `accent` / `muted_foreground`，暂不开放自定义。
+- **配色**：`Config.lyric_active_color` / `lyric_inactive_color`（`#RRGGBB` 或 `None`）；`ThemeTokens` 在构建时解析并回退到 `accent` / `muted_foreground`，解析失败也回退，**永远有可用颜色**。
+- 设置页「外观 → 歌词样式」提供两排预设色块（跟随主题 / 白 / 蓝 / 绿 / 粉 / 橙），点击即写 Config；「跟随主题」即 `None`。
+- 切歌到解析完成之间显示「歌词加载中…」，避免闪出「暂无歌词」误导用户。
 
 ### 5.6 窗口外壳与图标
 

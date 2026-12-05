@@ -32,6 +32,8 @@ const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(2);
 
 pub(crate) struct LyricsView {
     lyrics: Option<Lyrics>,
+    /// 切歌后到解析完成之间为 `true`，避免出现"没有歌词"的误导性空态。
+    is_loading: bool,
     mode: LyricsMode,
     active_line: Option<usize>,
     active_word: Option<usize>,
@@ -46,6 +48,7 @@ impl LyricsView {
     pub(crate) fn new(tokens: ThemeTokens, on_toggle_mode: impl Fn(&mut App) + 'static) -> Self {
         Self {
             lyrics: None,
+            is_loading: false,
             mode: tokens.lyrics_mode,
             active_line: None,
             active_word: None,
@@ -70,6 +73,8 @@ impl LyricsView {
 
     pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
         let changed = self.tokens.accent != tokens.accent
+            || self.tokens.lyric_active != tokens.lyric_active
+            || self.tokens.lyric_inactive != tokens.lyric_inactive
             || self.tokens.muted_foreground != tokens.muted_foreground
             || self.tokens.foreground != tokens.foreground
             || self.tokens.font_scale != tokens.font_scale;
@@ -79,7 +84,19 @@ impl LyricsView {
         }
     }
 
+    /// 切歌瞬间调用：显示「歌词加载中…」，而不是直接清空成"暂无歌词"。
+    pub(crate) fn begin_loading(&mut self, cx: &mut Context<Self>) {
+        self.lyrics = None;
+        self.is_loading = true;
+        self.active_line = None;
+        self.active_word = None;
+        self.manual_scroll_until = None;
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
     pub(crate) fn set_lyrics(&mut self, lyrics: Option<Lyrics>, cx: &mut Context<Self>) {
+        self.is_loading = false;
         self.lyrics = lyrics;
         self.active_line = None;
         self.active_word = None;
@@ -152,6 +169,11 @@ impl Render for LyricsView {
         };
         let on_toggle = Arc::clone(&self.on_toggle_mode);
 
+        let empty_text = if self.is_loading {
+            "歌词加载中…"
+        } else {
+            "暂无歌词"
+        };
         let body = match &self.lyrics {
             None => div()
                 .flex_1()
@@ -163,7 +185,7 @@ impl Render for LyricsView {
                     div()
                         .text_size(px(13.0 * tokens.font_scale))
                         .text_color(tokens.muted_foreground)
-                        .child("暂无歌词"),
+                        .child(empty_text),
                 )
                 .into_any_element(),
             Some(lyrics) => {
@@ -177,22 +199,22 @@ impl Render for LyricsView {
                             .text_size(text_size)
                             .truncate()
                             .text_color(if is_active {
-                                tokens.accent
+                                tokens.lyric_active
                             } else {
-                                tokens.muted_foreground
+                                tokens.lyric_inactive
                             })
                             .child(line.text())
                             .into_any_element(),
                         LyricsMode::Word => {
                             let words = line.words.iter().enumerate().map(|(word_index, word)| {
                                 let colour = if !is_active {
-                                    tokens.muted_foreground
+                                    tokens.lyric_inactive
                                 } else if active_word == Some(word_index) {
-                                    tokens.accent
+                                    tokens.lyric_active
                                 } else if active_word.is_some_and(|active| word_index < active) {
-                                    tokens.accent.opacity(0.85)
+                                    tokens.lyric_active.opacity(0.85)
                                 } else {
-                                    tokens.muted_foreground
+                                    tokens.lyric_inactive
                                 };
                                 div()
                                     .flex_none()
