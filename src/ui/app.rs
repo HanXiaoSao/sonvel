@@ -644,6 +644,7 @@ impl Render for Root {
                 let next_commands = context.services.player_commands.clone();
                 let mode_ui = context.ui.clone();
                 let volume_commands = context.services.player_commands.clone();
+                let volume_ui = context.ui.clone();
                 let immersive_ui = context.ui.clone();
                 let play_mode = context.ui.read(cx).play_mode();
                 let playback_available = context.ui.read(cx).playback_unavailable().is_none();
@@ -691,6 +692,9 @@ impl Render for Root {
                             mode_ui.update(_app, |state, cx| state.cycle_play_mode(cx));
                         },
                         move |value: f32, _app| {
+                            if volume_ui.read(_app).playback_unavailable().is_some() {
+                                return;
+                            }
                             if let Err(error) = volume_commands.send_timeout(
                                 PlayerCommand::SetVolume(value.clamp(0.0, 1.0)),
                                 PLAYER_COMMAND_TIMEOUT,
@@ -1420,6 +1424,11 @@ fn send_seek_from_control(
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
     app: &mut App,
 ) {
+    // 没有音频输出时直接返回：进度条拖动不应产生「发送失败」日志。
+    if ui_state.read(app).playback_unavailable().is_some() {
+        return;
+    }
+
     let request_id = progress.update(app, |state, cx| state.begin_seek(position, cx));
     send_seek_command(
         position,

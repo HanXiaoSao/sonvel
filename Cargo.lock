@@ -7070,6 +7070,7 @@ version = "0.0.1"
 dependencies = [
  "crossbeam-channel",
  "directories",
+ "encoding_rs",
  "global-hotkey",
  "gpui-kit",
  "image",

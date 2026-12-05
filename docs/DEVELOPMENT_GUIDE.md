@@ -288,6 +288,19 @@ tests/             扫描 / 迁移一致性集成测试
 - 快捷键调音量 / 进度时，`UiState::show_osd` 在窗口底部上方居中浮出 1.2 秒提示（`size_full + items_end + pb(84)`，保证整窗居中）；**仅在窗口聚焦时显示**，全局快捷键在失焦状态下只执行动作。
 - 控制簇左右两组固定等宽 76px，中间的播放键才落在窗口中心线上——四个按钮直接排开会让播放键右偏约 21px，导致与快捷键浮层、进度条中点对不齐。
 
+### 5.7 歌词解析（D1 基础设施）
+
+- 数据模型在 `domain/lyrics.rs`：`LyricLine { timestamp, content }`、`Lyrics { lines }`（按时间升序），并提供 `index_at(position)` 供后续渲染做二分查找；**不含任何 UI 类型**。
+- 解析在 `infrastructure/lyrics.rs`，统一入口：
+  ```rust
+  pub fn load_lyrics(audio_path: &Path) -> Result<Option<Lyrics>, LyricsError>
+  ```
+  优先级：同名 `.lrc` 文件 → 音频内嵌标签；两者都没有返回 `Ok(None)`（没有歌词不是错误），只有真正的 IO 失败才返回 `Err`。
+- `.lrc` 支持：`[mm:ss]` / `.x` / `.xx` / `.xxx`，也接受 `[mm:ss:xx]`；一行多个时间标签；`[offset:±ms]`（先整体扫一遍再应用，避免 offset 写在文件末尾时前面行没生效）；`[ti:]` 等元数据行与空行跳过。
+- **编码**：先按 UTF-8 解码，失败回退 GB18030（GBK 超集）。中文歌词文件大量是 GBK，只按 UTF-8 会整篇乱码。为此引入直接依赖 `encoding_rs`（本就在依赖树中）。
+- 内嵌标签：`ItemKey::Lyrics`，回退 `ItemKey::UnsyncLyrics`；标签读取失败只打 `debug` 并返回 `Ok(None)`，不影响曲目本身。
+- 已知边界：无时间戳的纯文本内嵌歌词（部分 USLT）解析后为空，当前按「没有歌词」处理；要显示这类歌词需另设计非同步歌词的滚动策略。
+
 ### 5.6 窗口外壳与图标
 
 - 窗口为**自绘标题栏**：`WindowOptions.titlebar = Some(TitlebarOptions { appears_transparent: true, .. })` 配合 `app_owns_titlebar_drag = true`，系统标题栏不再绘制。

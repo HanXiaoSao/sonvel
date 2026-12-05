@@ -26,3 +26,12 @@ pub enum ScannerError {
     #[error("scan cancelled")]
     Cancelled,
 }
+
+/// 歌词读取失败。
+///
+/// 只有真正的 IO 失败才会产生这个错误；「没有歌词」用 `Ok(None)` 表达。
+#[derive(Debug, thiserror::Error)]
+pub enum LyricsError {
+    #[error("lyrics io error: {0}")]
+    Io(#[from] std::io::Error),
+}
