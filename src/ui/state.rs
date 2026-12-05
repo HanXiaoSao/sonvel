@@ -60,6 +60,23 @@ mod tests {
     }
 
     #[test]
+    fn stale_pending_page_is_discarded_after_user_action() {
+        let mut state = state_with_tracks();
+        state.play_queue = state.loaded_tracks.clone();
+        state.pending_next_track = Some(true);
+        state.pending_page_generation = Some(state.queue_generation);
+        assert!(!state.pending_page_is_stale());
+
+        // 用户切歌 / 重建队列：代次推进，本次翻页结果成为旧上下文。
+        state.queue_generation = state.queue_generation.wrapping_add(1);
+        assert!(state.pending_page_is_stale());
+
+        state.invalidate_pending_page();
+        assert!(state.pending_next_track.is_none());
+        assert!(state.pending_page_generation.is_none());
+    }
+
+    #[test]
     fn queue_drives_next_and_previous() {
         let mut state = state_with_tracks();
         state.play_mode = PlayMode::LoopAll;
@@ -346,6 +363,9 @@ pub struct UiState {
     play_request_generation: u64,
     active_playback_generation: Option<u64>,
     pending_next_track: Option<bool>,
+    /// 发起翻页时的队列代次；用户切歌 / 重建队列会推进代次，使旧的等待结果作废。
+    pending_page_generation: Option<u64>,
+    queue_generation: u64,
     pending_seek_playback: Option<(u64, TrackId, u64)>,
     user_stopped: bool,
 }
@@ -411,6 +431,8 @@ impl Default for UiState {
             play_request_generation: 0,
             active_playback_generation: None,
             pending_next_track: None,
+            pending_page_generation: None,
+            queue_generation: 0,
             pending_seek_playback: None,
             user_stopped: false,
         }
@@ -442,7 +464,7 @@ impl UiState {
 
         self.search_query.clone_from(&query);
         self.current_search_query = query;
-        self.pending_next_track = None;
+        self.invalidate_pending_page();
         self.play_history.clear();
         self.play_queue.clear();
         self.queue_index = None;
@@ -581,7 +603,7 @@ impl UiState {
         };
 
         self.library_generation = self.library_generation.wrapping_add(1);
-        self.pending_next_track = None;
+        self.invalidate_pending_page();
         self.play_history.clear();
         self.play_queue.clear();
         self.queue_index = None;
@@ -819,6 +841,7 @@ impl UiState {
 
         self.queue_index = queue.iter().position(|track| track.id == anchor);
         self.play_queue = queue;
+        self.queue_generation = self.queue_generation.wrapping_add(1);
     }
 
     pub fn on_track_changed(
@@ -827,7 +850,7 @@ impl UiState {
         record_history: bool,
         cx: &mut Context<Self>,
     ) -> u64 {
-        self.pending_next_track = None;
+        self.invalidate_pending_page();
         self.pending_seek_playback = None;
         self.play_request_generation = self.play_request_generation.wrapping_add(1);
         if record_history
@@ -840,6 +863,8 @@ impl UiState {
             }
         }
         self.current_track_id = Some(id);
+        // 用户主动切歌使正在等待的翻页结果立即失效。
+        self.queue_generation = self.queue_generation.wrapping_add(1);
         self.sync_queue_with(id);
         cx.notify();
         self.play_request_generation
@@ -864,12 +889,13 @@ impl UiState {
         cx: &mut Context<Self>,
     ) -> Option<TrackId> {
         if let Some(id) = self.next_track_candidate(automatic) {
-            self.pending_next_track = None;
+            self.invalidate_pending_page();
             return Some(id);
         }
 
         if self.has_more_tracks() && !self.is_scanning {
             self.pending_next_track = Some(automatic);
+            self.pending_page_generation = Some(self.queue_generation);
             self.load_next_page(cx);
         }
         None
@@ -917,6 +943,11 @@ impl UiState {
 
     pub(crate) fn resolve_pending_next_track(&mut self, cx: &mut Context<Self>) -> Option<TrackId> {
         let automatic = self.pending_next_track?;
+        if self.pending_page_is_stale() {
+            // 用户已切歌 / 重建队列：这次翻页结果属于旧上下文，整批丢弃。
+            self.invalidate_pending_page();
+            return None;
+        }
         if self.is_loading_more || self.is_scanning {
             return None;
         }
@@ -931,14 +962,14 @@ impl UiState {
         }
 
         if let Some(id) = self.next_track_candidate(automatic) {
-            self.pending_next_track = None;
+            self.invalidate_pending_page();
             return Some(id);
         }
 
         if self.has_more_tracks() {
             self.load_next_page(cx);
         } else {
-            self.pending_next_track = None;
+            self.invalidate_pending_page();
         }
         None
     }
@@ -1032,8 +1063,20 @@ impl UiState {
         self.active_playback_generation = None;
     }
 
-    pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
+    /// 作废一次「等待翻页后续播」：连带清掉代次，避免旧结果回填。
+    fn invalidate_pending_page(&mut self) {
         self.pending_next_track = None;
+        self.pending_page_generation = None;
+    }
+
+    /// 等待中的翻页结果是否已过期（用户切歌或重建了队列）。
+    fn pending_page_is_stale(&self) -> bool {
+        self.pending_page_generation.is_some()
+            && self.pending_page_generation != Some(self.queue_generation)
+    }
+
+    pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
+        self.invalidate_pending_page();
         self.active_playback_generation = None;
         self.pending_seek_playback = if self.user_stopped {
             None

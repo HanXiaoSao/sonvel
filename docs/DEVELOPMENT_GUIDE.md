@@ -62,10 +62,11 @@
 
 | 谁 | 可执行 |
 |---|---|
-| AI 助手 | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --all --check`（均为只读检查） |
-| **用户** | `cargo run`、`cargo build`、`cargo test`、`dev.ps1`、任何实机验证 |
+| AI 助手 | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --all --check`、`cargo test`（2026-12-05 用户授权，助手可自行跑测试） |
+| **用户** | `cargo run`、`cargo build`、`dev.ps1`、任何实机验证 |
 
-- 助手**不得**运行程序、跑测试或创建临时工程；需要运行时结果时，停下来请用户执行并回传输出。
+- 助手**不得**运行程序或创建临时工程；**`cargo test` 已授权，改完应自行运行并回执结果**，不再需要请用户代跑。
+- 仍不允许 `cargo run` / `cargo build` 等会启动程序或产生构建产物的实机操作。
 - **禁止提权**：严禁 `sudo` / `runas` / 管理员权限执行任何命令。遇到权限错误（如 os error 5）立即停止并汇报，不得擅自提升 ACL 或更改文件权限。
 - 不创建临时项目、验证工程或 sandbox 副本；验证代码只写进正式项目。
 
@@ -315,6 +316,7 @@ tests/             扫描 / 迁移一致性集成测试
 - 设置页「外观 → 歌词样式」提供两排预设色块（跟随主题 / 白 / 蓝 / 绿 / 粉 / 橙），点击即写 Config；「跟随主题」即 `None`。
 - 切歌到解析完成之间显示「歌词加载中…」，避免闪出「暂无歌词」误导用户。
 - **点击跳转**：点击任意歌词行发送 `Seek(line.start)`，同时把 `manual_scroll_until` 推后 2 秒，避免刚点完就被自动居中拉回。无音频设备时 `send_seek_from_control` 直接返回（静默，不报错、不发命令）。
+- **翻页竞态防护**：`pending_page_generation` 记录发起翻页时的 `queue_generation`；用户切歌、重建队列时推进代次，`resolve_pending_next_track` 先校验代次，过期就整批丢弃旧翻页结果，不追加到新队列。
 - **顺序模式续播**：队列播到队尾且 `has_more_tracks()` 为真时，`next_track_candidate` 返回 `None` 触发 `load_next_page`；翻页完成后 `resolve_pending_next_track` 把新加载且不在队列里的曲目按列表顺序追加到队尾，再继续取下一首。只有确实没有更多曲目才回绕。
 - **翻译歌词**：`LyricLine.translated_content: Option<String>`。解析只做翻译、不做对唱：同时间戳的第二行视为翻译；单行 `原文 / 翻译`（或全角 `／`）也可拆分，仅在恰好两段且都非空时生效。
 - **三种显示模式**：`LyricsDisplayMode::{Original, Bilingual, Translation}` 持久化在 Config，经 `ThemeTokens` 下发，头部语言图标循环切换。Translation 无翻译时回退原文；Bilingual 主行 15px、副行 13px 且 0.8 透明度。
