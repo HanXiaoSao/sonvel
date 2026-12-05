@@ -10,6 +10,30 @@ use serde::{Deserialize, Serialize};
 
 pub const CONFIG_VERSION: u32 = 3;
 
+/// 歌词显示模式：逐行高亮 / 逐字高亮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LyricsMode {
+    #[default]
+    Line,
+    Word,
+}
+
+impl LyricsMode {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Line => Self::Word,
+            Self::Word => Self::Line,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Line => "逐行",
+            Self::Word => "逐字",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HotkeyAction {
     PlayPause,
@@ -73,6 +97,8 @@ pub struct Config {
     pub library_paths: Vec<PathBuf>,
     pub app_hotkeys: HashMap<HotkeyAction, String>,
     pub global_hotkeys: HashMap<HotkeyAction, String>,
+    /// 歌词显示模式，持久化在配置文件里。
+    pub lyrics_mode: LyricsMode,
 }
 
 /// 应用内默认快捷键。全局快捷键**不再**从这里推导。
@@ -125,6 +151,7 @@ impl Default for Config {
             library_paths: Vec::new(),
             app_hotkeys,
             global_hotkeys,
+            lyrics_mode: LyricsMode::Line,
         }
     }
 }

@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Entity, Hsla};
 
 use crate::application::Services;
-use crate::base::config::Config;
+use crate::base::config::{Config, LyricsMode};
 use crate::ui::state::UiState;
 use crate::ui::theme::{AppTheme, ControlStyle};
 
@@ -42,6 +42,8 @@ pub struct ThemeTokens {
     pub title_bar: Hsla,
     pub title_bar_border: Hsla,
     pub input_background: Hsla,
+    /// 歌词显示模式（持久化在 Config，这里按帧转发给组件）。
+    pub lyrics_mode: LyricsMode,
 }
 
 pub struct UiContext {
@@ -93,6 +95,7 @@ impl UiContext {
             title_bar: cx.theme().title_bar,
             title_bar_border: cx.theme().title_bar_border,
             input_background: cx.theme().input_background(),
+            lyrics_mode: self.config.read(cx).lyrics_mode,
         }
     }
 }

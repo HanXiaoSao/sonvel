@@ -1,10 +1,12 @@
-//! 歌词解析。
+//! 歌词解析（逐行 + 增强型逐字）。
 //!
 //! 两种来源，按优先级：
 //! 1. 与音频同名的 `.lrc` 文件（`song.flac` → `song.lrc`）；
 //! 2. 音频内嵌歌词标签（ID3 的 USLT/SYLT、Vorbis 的 LYRICS 等，经 `lofty` 读取）。
 //!
-//! 只负责「解析出时间轴歌词」，不做渲染，也不缓存。
+//! 解析产物统一是 [`Lyrics`]：没有逐字标签的普通 LRC 也会生成「一个词覆盖整行」，
+//! 渲染层因此不必区分两种歌词。
+//! 只负责解析，不做渲染，也不缓存。
 
 use std::fs;
 use std::io::ErrorKind;
@@ -14,15 +16,17 @@ use std::time::Duration;
 use lofty::prelude::{ItemKey, TaggedFileExt};
 
 use crate::domain::error::LyricsError;
-use crate::domain::lyrics::{LyricLine, Lyrics};
+use crate::domain::lyrics::{LyricLine, LyricWord, Lyrics};
 
 /// 一行里最多解析多少个时间标签（`[00:10.00][00:20.00]同一句` 这种写法）。
 const MAX_TIMESTAMPS_PER_LINE: usize = 16;
+/// 最后一行的结束时间没有一个可靠的来源，按经验补 5 秒，避免 `end == start`。
+const TAIL_DURATION: Duration = Duration::from_secs(5);
 
 /// 从音频路径加载歌词。
 ///
 /// 返回 `Ok(None)` 表示「没有歌词」（既没有 `.lrc`，也没有可用的内嵌标签），
-/// 这属于正常状态，不是错误；只有真正的 IO 失败才会返回 `Err`。
+/// 属于正常状态；只有真正的 IO 失败才返回 `Err`。
 pub fn load_lyrics(audio_path: &Path) -> Result<Option<Lyrics>, LyricsError> {
     if let Some(lyrics) = load_sidecar_lrc(audio_path)? {
         return Ok(Some(lyrics));
@@ -95,34 +99,16 @@ fn decode_text(bytes: &[u8]) -> String {
 ///
 /// 支持：
 /// - `[mm:ss]` / `[mm:ss.x]` / `[mm:ss.xx]` / `[mm:ss.xxx]`，也接受 `[mm:ss:xx]`；
-/// - 一行多个时间标签（同一句歌词重复出现）；
+/// - 一行多个时间标签（同一句重复出现）；
+/// - 增强型逐字标签 `<mm:ss.xx>`（同一行内按标签拆词）；
 /// - `[offset:±毫秒]` 整体微调；
 /// - `[ti:]` `[ar:]` `[al:]` 等元数据行直接跳过。
 ///
-/// 无法识别时间戳的行一律忽略——歌词文件里混着注释、空行、翻译占位很常见，
+/// 无法识别时间戳的行一律忽略——歌词文件里常混着注释、空行、翻译占位，
 /// 不能因此让整首歌没有歌词。
 pub fn parse_lrc(text: &str) -> Lyrics {
-    let mut raw_lines: Vec<(Duration, String)> = Vec::new();
-    let mut offset = Duration::ZERO;
-    let mut has_negative_offset = false;
-
-    // 先扫一遍取 offset：它可能写在文件任意位置，若边解析边应用，
-    // 写在后面的 offset 就影响不到前面的行。
-    for line in text.lines() {
-        if let Some((key, value)) = meta_entry(line.trim())
-            && key.eq_ignore_ascii_case("offset")
-        {
-            let trimmed = value.trim();
-            let (negative, digits) = match trimmed.strip_prefix('-') {
-                Some(rest) => (true, rest),
-                None => (false, trimmed.trim_start_matches('+')),
-            };
-            if let Ok(millis) = digits.trim().parse::<u64>() {
-                offset = Duration::from_millis(millis);
-                has_negative_offset = negative;
-            }
-        }
-    }
+    let offset = scan_offset(text);
+    let mut raw: Vec<(Duration, Vec<(Duration, String)>)> = Vec::new();
 
     for line in text.lines() {
         let line = line.trim();
@@ -149,24 +135,157 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             continue;
         }
 
-        for stamp in stamps {
-            let timestamp = if has_negative_offset {
-                stamp.saturating_sub(offset)
-            } else {
-                stamp.saturating_add(offset)
-            };
-            raw_lines.push((timestamp, content.to_owned()));
+        match parse_word_tags(content) {
+            Some(words) => {
+                // 逐字歌词带自己的绝对时间轴，多行标签同时出现极少见，取第一个即可。
+                if let Some(first) = stamps.first().copied() {
+                    raw.push((first, words));
+                }
+            }
+            None => {
+                // 普通逐行歌词：每个标签生成一行，词覆盖整行。
+                for stamp in stamps {
+                    raw.push((stamp, vec![(stamp, content.to_owned())]));
+                }
+            }
         }
     }
 
-    // 稳定排序：同一时间戳的多行保持文件里的先后顺序。
-    raw_lines.sort_by_key(|line| line.0);
-    Lyrics::new(
-        raw_lines
-            .into_iter()
-            .map(|(timestamp, content)| LyricLine { timestamp, content })
-            .collect(),
-    )
+    if raw.is_empty() {
+        return Lyrics::default();
+    }
+
+    raw.sort_by_key(|item| item.0);
+
+    // offset 统一作用在所有时间点上，保证行与词的相对关系不变。
+    if !offset.is_zero() {
+        for (start, words) in &mut raw {
+            *start = shift(*start, offset);
+            for word in words.iter_mut() {
+                word.0 = shift(word.0, offset);
+            }
+        }
+    }
+
+    let starts: Vec<Duration> = raw.iter().map(|item| item.0).collect();
+    let mut lines = Vec::with_capacity(raw.len());
+    for (index, (start, words)) in raw.iter().enumerate() {
+        let end = starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or_else(|| words.last().map_or(*start, |word| word.0) + TAIL_DURATION)
+            .max(*start);
+
+        let mut built = Vec::with_capacity(words.len());
+        for (word_index, (word_start, word_text)) in words.iter().enumerate() {
+            // 词的结束时间 = 下一个词的开始；最后一个词收在行尾。
+            let word_end = words
+                .get(word_index + 1)
+                .map_or(end, |next| next.0)
+                .max(*word_start);
+            built.push(LyricWord {
+                start: *word_start,
+                end: word_end,
+                text: word_text.clone(),
+            });
+        }
+
+        lines.push(LyricLine {
+            start: *start,
+            end,
+            words: built,
+        });
+    }
+
+    Lyrics::new(lines)
+}
+
+fn shift(time: Duration, offset: SignedOffset) -> Duration {
+    if offset.is_negative {
+        time.saturating_sub(offset.value)
+    } else {
+        time.saturating_add(offset.value)
+    }
+}
+
+/// `[offset:±ms]`：可能写在文件任意位置，所以先整体扫一遍。
+#[derive(Debug, Clone, Copy, Default)]
+struct SignedOffset {
+    is_negative: bool,
+    value: Duration,
+}
+
+impl SignedOffset {
+    fn is_zero(self) -> bool {
+        self.value.is_zero()
+    }
+}
+
+fn scan_offset(text: &str) -> SignedOffset {
+    for line in text.lines() {
+        let Some((key, value)) = meta_entry(line.trim()) else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case("offset") {
+            continue;
+        }
+        let value = value.trim();
+        let (is_negative, digits) = match value.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, value.trim_start_matches('+')),
+        };
+        if let Ok(millis) = digits.trim().parse::<u64>() {
+            return SignedOffset {
+                is_negative,
+                value: Duration::from_millis(millis),
+            };
+        }
+    }
+    SignedOffset::default()
+}
+
+/// 解析增强型逐字标签 `<mm:ss.xx>词`。
+///
+/// 返回 `None` 表示这行没有可用的词标签（含 `<` 但不是时间标签，例如歌词里有 "1<2"），
+/// 调用方应退回「一个词覆盖整行」。
+fn parse_word_tags(content: &str) -> Option<Vec<(Duration, String)>> {
+    if !content.contains('<') {
+        return None;
+    }
+
+    let mut words: Vec<(Duration, String)> = Vec::new();
+    let mut current: Option<Duration> = None;
+    let mut rest = content;
+
+    loop {
+        let Some(open) = rest.find('<') else {
+            if let Some(start) = current {
+                push_word(&mut words, start, rest);
+            }
+            break;
+        };
+
+        if let Some(start) = current {
+            push_word(&mut words, start, &rest[..open]);
+        }
+
+        let after = &rest[open + 1..];
+        // 没有闭合尖括号、或括号内不是时间戳：说明这不是词标签，整行按普通文本处理。
+        let close = after.find('>')?;
+        let stamp = parse_timestamp(&after[..close])?;
+        current = Some(stamp);
+        rest = &after[close + 1..];
+    }
+
+    (!words.is_empty()).then_some(words)
+}
+
+fn push_word(words: &mut Vec<(Duration, String)>, start: Duration, text: &str) {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return;
+    }
+    words.push((start, text.to_owned()));
 }
 
 /// 取出行首的时间标签，返回 (时间戳, 剩余文本)。
@@ -221,16 +340,54 @@ fn meta_entry(line: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_lrc, parse_timestamp};
+    use super::{decode_text, parse_lrc, parse_timestamp};
     use std::time::Duration;
 
     #[test]
-    fn parses_simple_lrc() {
+    fn plain_lrc_produces_single_word_per_line() {
         let lyrics = parse_lrc("[00:12.00]第一句\n[00:15.50]第二句\n");
         assert_eq!(lyrics.lines.len(), 2);
-        assert_eq!(lyrics.lines[0].timestamp, Duration::from_millis(12_000));
-        assert_eq!(lyrics.lines[0].content, "第一句");
-        assert_eq!(lyrics.lines[1].timestamp, Duration::from_millis(15_500));
+
+        let first = &lyrics.lines[0];
+        assert_eq!(first.start, Duration::from_millis(12_000));
+        assert_eq!(first.end, Duration::from_millis(15_500));
+        assert_eq!(first.text(), "第一句");
+        assert_eq!(first.words.len(), 1);
+        assert_eq!(first.words[0].start, Duration::from_millis(12_000));
+        assert_eq!(first.words[0].end, Duration::from_millis(15_500));
+    }
+
+    #[test]
+    fn enhanced_lrc_splits_words() {
+        let lyrics = parse_lrc("[00:10.00]<00:10.00>你<00:10.50>好<00:11.20>吗\n");
+        assert_eq!(lyrics.lines.len(), 1);
+
+        let line = &lyrics.lines[0];
+        assert_eq!(line.text(), "你好吗");
+        assert_eq!(line.words.len(), 3);
+        assert_eq!(line.words[0].start, Duration::from_millis(10_000));
+        assert_eq!(line.words[1].start, Duration::from_millis(10_500));
+        assert_eq!(line.words[2].start, Duration::from_millis(11_200));
+        // 最后一个词收在行尾。
+        assert_eq!(line.words[2].end, line.end);
+    }
+
+    #[test]
+    fn word_index_tracks_position() {
+        let lyrics = parse_lrc("[00:10.00]<00:10.00>你<00:10.50>好<00:11.20>吗\n");
+        assert_eq!(lyrics.word_index_at(0, Duration::from_millis(9_000)), None);
+        assert_eq!(
+            lyrics.word_index_at(0, Duration::from_millis(10_000)),
+            Some(0)
+        );
+        assert_eq!(
+            lyrics.word_index_at(0, Duration::from_millis(10_600)),
+            Some(1)
+        );
+        assert_eq!(
+            lyrics.word_index_at(0, Duration::from_millis(12_000)),
+            Some(2)
+        );
     }
 
     #[test]
@@ -238,8 +395,8 @@ mod tests {
         let text = "[ti:测试]\n[ar:某人]\n[00:10.00][00:20.00]重复一句\n[00:30.00]\n";
         let lyrics = parse_lrc(text);
         assert_eq!(lyrics.lines.len(), 2);
-        assert_eq!(lyrics.lines[0].content, "重复一句");
-        assert_eq!(lyrics.lines[1].timestamp, Duration::from_millis(20_000));
+        assert_eq!(lyrics.lines[0].text(), "重复一句");
+        assert_eq!(lyrics.lines[1].start, Duration::from_millis(20_000));
     }
 
     #[test]
@@ -247,8 +404,16 @@ mod tests {
         let text = "[offset:-500]\n[00:20.00]后一句\n[00:10.00]前一句\n";
         let lyrics = parse_lrc(text);
         assert_eq!(lyrics.lines.len(), 2);
-        assert_eq!(lyrics.lines[0].content, "前一句");
-        assert_eq!(lyrics.lines[0].timestamp, Duration::from_millis(9_500));
+        assert_eq!(lyrics.lines[0].text(), "前一句");
+        assert_eq!(lyrics.lines[0].start, Duration::from_millis(9_500));
+    }
+
+    #[test]
+    fn angle_brackets_without_timestamp_are_plain_text() {
+        let lyrics = parse_lrc("[00:01.00]1<2 的对比\n");
+        assert_eq!(lyrics.lines.len(), 1);
+        assert_eq!(lyrics.lines[0].text(), "1<2 的对比");
+        assert_eq!(lyrics.lines[0].words.len(), 1);
     }
 
     #[test]
@@ -269,16 +434,7 @@ mod tests {
     fn decodes_gbk_sidecar_like_text() {
         // 中文歌词文件大量是 GBK：UTF-8 解码失败时必须回退到 GB18030。
         let (encoded, _, _) = encoding_rs::GB18030.encode("[00:01.00]中文歌词");
-        let decoded = super::decode_text(&encoded);
+        let decoded = decode_text(&encoded);
         assert_eq!(decoded, "[00:01.00]中文歌词");
-    }
-
-    #[test]
-    fn index_at_matches_current_line() {
-        let lyrics = parse_lrc("[00:10.00]甲\n[00:20.00]乙\n");
-        assert_eq!(lyrics.index_at(Duration::from_secs(5)), None);
-        assert_eq!(lyrics.index_at(Duration::from_secs(10)), Some(0));
-        assert_eq!(lyrics.index_at(Duration::from_secs(19)), Some(0));
-        assert_eq!(lyrics.index_at(Duration::from_secs(20)), Some(1));
     }
 }

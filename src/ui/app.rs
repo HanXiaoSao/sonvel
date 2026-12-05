@@ -16,6 +16,7 @@ use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
 };
 use crate::ui::components::immersive_view::ImmersiveView;
+use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{NowPlayingView, request_cover_load};
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
@@ -57,6 +58,7 @@ pub struct Root {
     now_playing_state: Entity<NowPlayingState>,
     now_playing_view: Option<Entity<NowPlayingView>>,
     immersive_view: Option<Entity<ImmersiveView>>,
+    lyrics_view: Option<Entity<LyricsView>>,
     thumbnail_store: Option<Entity<ThumbnailStore>>,
     search_box: Option<gpui_kit::Entity<SearchBoxState>>,
     hotkey_settings: Option<Entity<HotkeySettings>>,
@@ -73,6 +75,9 @@ pub struct Root {
 impl Root {
     pub fn new(context: UiContext, cx: &mut Context<Self>) -> Self {
         let now_playing_state = cx.new(|_| NowPlayingState::default());
+        // UiState 里的侧栏 / 面板 / 歌词模式都是 Root 渲染时读取的，
+        // 订阅后才能保证状态一变就重绘（否则只有 Root 自身 notify 时才刷新）。
+        cx.observe(&context.ui, |_, _, cx| cx.notify()).detach();
         Self {
             context,
             focus_handle: cx.focus_handle(),
@@ -83,6 +88,7 @@ impl Root {
             now_playing_state,
             now_playing_view: None,
             immersive_view: None,
+            lyrics_view: None,
             thumbnail_store: None,
             search_box: None,
             hotkey_settings: None,
@@ -118,6 +124,7 @@ impl Root {
                     if let Some(player_state) = &self.player_bar_state {
                         player_state.update(cx, |state, cx| state.set_current_track(track, cx));
                     }
+                    self.reload_lyrics(id, cx);
                 }
                 None
             }
@@ -126,6 +133,11 @@ impl Root {
                     player_state.update(cx, |state, cx| state.on_playback_snapshot(snapshot, cx));
                 } else {
                     return Some(AppEvent::PlaybackProgress(snapshot));
+                }
+                if let Some(lyrics) = &self.lyrics_view {
+                    let lyrics = lyrics.clone();
+                    let position = snapshot.position;
+                    lyrics.update(cx, |view, cx| view.set_position(position, cx));
                 }
                 None
             }
@@ -476,6 +488,24 @@ impl Root {
         self.player_bar_state = Some(cx.new(|_| PlayerBarState::new(progress.clone())));
         self.progress_bar = Some(progress);
 
+        // 歌词视图与播放条一起创建：事件泵要能直接更新它的当前行/词。
+        let config = self.context.config.clone();
+        let ui = self.context.ui.clone();
+        let tokens = self.context.tokens(cx);
+        let lyrics_view = cx.new(|_| {
+            LyricsView::new(tokens, move |app| {
+                config.update(app, |config, _| {
+                    config.lyrics_mode = config.lyrics_mode.toggled();
+                    if let Err(error) = config.save() {
+                        tracing::warn!(error = %error, "failed to persist lyrics mode");
+                    }
+                });
+                // tokens 每帧从 Config 读取，触发一次重绘即可反映新模式。
+                ui.update(app, |_, cx| cx.notify());
+            })
+        });
+        self.lyrics_view = Some(lyrics_view);
+
         let background_executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             loop {
@@ -495,6 +525,29 @@ impl Root {
                     }
                 }
             }
+        })
+        .detach();
+    }
+
+    /// 后台加载当前曲目的歌词，避免在 UI 线程做文件与标签解析。
+    fn reload_lyrics(&mut self, id: crate::base::id::TrackId, cx: &mut Context<Self>) {
+        let Some(view) = self.lyrics_view.clone() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.set_lyrics(None, cx));
+
+        let library = self.context.services.library.clone();
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |_, cx| {
+            let lyrics = background
+                .spawn(async move {
+                    let details = library.get_track_details(id).ok()?;
+                    crate::infrastructure::lyrics::load_lyrics(&details.path)
+                        .ok()
+                        .flatten()
+                })
+                .await;
+            view.update(cx, |view, cx| view.set_lyrics(lyrics, cx));
         })
         .detach();
     }
@@ -724,13 +777,22 @@ impl Render for Root {
             }
         };
         now_playing_view.update(cx, |view, cx| view.update_tokens(tokens, cx));
+        if let Some(lyrics) = &self.lyrics_view {
+            let lyrics = lyrics.clone();
+            lyrics.update(cx, |view, cx| view.update_tokens(tokens, cx));
+        }
         let immersive_view = match &self.immersive_view {
             Some(immersive_view) => immersive_view.clone(),
             None => {
                 let immersive_state = self.now_playing_state.clone();
                 let exit_state = context.ui.clone();
+                // 事件泵在 Root::new 后立即运行，这里已经有歌词视图。
+                let lyrics = self
+                    .lyrics_view
+                    .clone()
+                    .unwrap_or_else(|| cx.new(|_| LyricsView::new(tokens, |_| {})));
                 let immersive_view = cx.new(|_| {
-                    ImmersiveView::new(immersive_state, tokens, move |app| {
+                    ImmersiveView::new(immersive_state, lyrics, tokens, move |app| {
                         exit_state.update(app, |state, cx| state.set_immersive(false, cx));
                     })
                 });

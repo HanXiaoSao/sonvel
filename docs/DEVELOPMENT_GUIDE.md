@@ -301,6 +301,15 @@ tests/             扫描 / 迁移一致性集成测试
 - 内嵌标签：`ItemKey::Lyrics`，回退 `ItemKey::UnsyncLyrics`；标签读取失败只打 `debug` 并返回 `Ok(None)`，不影响曲目本身。
 - 已知边界：无时间戳的纯文本内嵌歌词（部分 USLT）解析后为空，当前按「没有歌词」处理；要显示这类歌词需另设计非同步歌词的滚动策略。
 
+### 5.7.1 逐字歌词与 LyricsView
+
+- 模型：`LyricWord { start, end, text }`、`LyricLine { start, end, words }`；纯逐行 LRC 由解析器补成「一个词覆盖整行」，渲染层只处理一种结构。`Lyrics::index_at` / `word_index_at` 都是二分，词判定只看 `start`（已唱但没唱完的词保持高亮，避免抖动闪烁）。
+- 解析：增强型 `<mm:ss.xx>词` 按标签拆词；`<` 后不是时间戳时整行按普通文本处理（歌词里出现 `1<2` 不会误拆）。词尾 = 下一个词起点，行尾 = 下一行起点，最后一行补 5 秒。
+- 模式：`config::LyricsMode { Line, Word }` 持久化在 Config，经 `ThemeTokens.lyrics_mode` 按帧下发给组件；切换只写 Config + 触发重绘，不重启。
+- **高频隔离**：`LyricsView::set_position` 只在 active_line / active_word 变化时 `notify`；进度回调每秒多次但几乎不触发重排。
+- 自动滚动：当前行变化时 `ScrollHandle::scroll_to_item`，**只保证可见，不做精确居中**——居中需要布局后的实际行高，留待后续。
+- 渲染颜色只用 `accent` / `muted_foreground`，暂不开放自定义。
+
 ### 5.6 窗口外壳与图标
 
 - 窗口为**自绘标题栏**：`WindowOptions.titlebar = Some(TitlebarOptions { appears_transparent: true, .. })` 配合 `app_owns_titlebar_drag = true`，系统标题栏不再绘制。

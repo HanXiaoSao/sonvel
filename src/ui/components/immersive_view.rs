@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use crate::ui::components::common::text_button;
+use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
 use crate::ui::context::ThemeTokens;
 use crate::ui::state::NowPlayingState;
@@ -20,6 +21,7 @@ const IMMERSIVE_INFO_WIDTH: f32 = 520.0;
 
 pub struct ImmersiveView {
     state: Entity<NowPlayingState>,
+    lyrics: Entity<LyricsView>,
     tokens: ThemeTokens,
     on_exit: Arc<dyn Fn(&mut App) + 'static>,
 }
@@ -27,11 +29,13 @@ pub struct ImmersiveView {
 impl ImmersiveView {
     pub(crate) fn new(
         state: Entity<NowPlayingState>,
+        lyrics: Entity<LyricsView>,
         tokens: ThemeTokens,
         on_exit: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
+            lyrics,
             tokens,
             on_exit: Arc::new(on_exit),
         }
@@ -54,15 +58,22 @@ impl ImmersiveView {
 
 impl Render for ImmersiveView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        immersive_layout(&self.tokens, self.state.read(cx), &self.on_exit)
+        immersive_layout(
+            &self.tokens,
+            self.state.read(cx),
+            &self.lyrics,
+            &self.on_exit,
+        )
     }
 }
 
 fn immersive_layout(
     tokens: &ThemeTokens,
     state: &NowPlayingState,
+    lyrics: &Entity<LyricsView>,
     on_exit: &Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
+    let lyrics = lyrics.clone();
     let exit = Arc::clone(on_exit);
     let exit_button = text_button("exit-immersive", "[退出全屏]", tokens, move |app| {
         exit(app)
@@ -133,26 +144,13 @@ fn immersive_layout(
                                 centered: false,
                             },
                         ))
-                        .child(lyrics_placeholder(tokens)),
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(320.0))
+                                .flex_none()
+                                .child(lyrics.clone()),
+                        ),
                 ),
-        )
-}
-
-fn lyrics_placeholder(tokens: &ThemeTokens) -> impl IntoElement {
-    div()
-        .w_full()
-        .h(px(180.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(16.0))
-        .border(px(1.0))
-        .border_color(tokens.border)
-        .bg(tokens.surface.opacity(0.6))
-        .child(
-            div()
-                .text_size(px(13.0 * tokens.font_scale))
-                .text_color(tokens.muted_foreground)
-                .child("歌词功能开发中"),
         )
 }

@@ -1,6 +1,7 @@
 pub mod common;
 pub mod hotkey_settings;
 pub mod immersive_view;
+pub(crate) mod lyrics_view;
 pub mod now_playing;
 pub mod player_bar;
 pub(crate) mod progress_bar;
