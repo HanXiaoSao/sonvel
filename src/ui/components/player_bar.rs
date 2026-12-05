@@ -187,6 +187,7 @@ pub(crate) struct PlayerBarView {
     now_playing: Entity<NowPlayingState>,
     tokens: ThemeTokens,
     play_mode: PlayMode,
+    playback_available: bool,
     on_toggle_play: PlayerAction,
     on_previous: PlayerAction,
     on_next: PlayerAction,
@@ -204,6 +205,7 @@ impl PlayerBarView {
         now_playing: Entity<NowPlayingState>,
         tokens: ThemeTokens,
         play_mode: PlayMode,
+        playback_available: bool,
         on_toggle_play: impl Fn(&mut App) + 'static,
         on_previous: impl Fn(&mut App) + 'static,
         on_next: impl Fn(&mut App) + 'static,
@@ -217,6 +219,7 @@ impl PlayerBarView {
             now_playing,
             tokens,
             play_mode,
+            playback_available,
             on_toggle_play: Arc::new(on_toggle_play),
             on_previous: Arc::new(on_previous),
             on_next: Arc::new(on_next),
@@ -265,6 +268,7 @@ impl Render for PlayerBarView {
         let now_playing = self.now_playing.read(cx);
         let cover = cover_art(&self.tokens, now_playing, 44.0);
         let play_mode = self.play_mode;
+        let playback_available = self.playback_available;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
         let on_previous = Arc::clone(&self.on_previous);
         let on_next = Arc::clone(&self.on_next);
@@ -279,6 +283,7 @@ impl Render for PlayerBarView {
             volume_dragging,
             volume_hovered,
             play_mode,
+            playback_available,
             &self.tokens,
             progress,
             cover,
@@ -302,6 +307,7 @@ pub(crate) fn player_bar(
     volume_dragging: bool,
     volume_hovered: bool,
     play_mode: PlayMode,
+    playback_available: bool,
     tokens: &ThemeTokens,
     progress: Entity<ProgressBarView>,
     cover: gpui_kit::AnyElement,
@@ -434,6 +440,7 @@ pub(crate) fn player_bar(
                     tokens_value,
                     is_playing,
                     play_label,
+                    playback_available,
                     move |app| on_toggle_play(app),
                 ))
                 .child(
@@ -642,6 +649,7 @@ fn play_button(
     tokens: ThemeTokens,
     is_playing: bool,
     label: &'static str,
+    available: bool,
     on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let icon = if is_playing {
@@ -662,12 +670,23 @@ fn play_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(tokens.foreground)
-        .text_color(tokens.background)
         .cursor_pointer()
-        .hover(|style| style.opacity(0.92))
-        .active(|style| style.opacity(0.82))
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        // 无音频设备时视觉置灰，但保留点击：点了会弹提示说明原因，
+        // 比"点不动又没反馈"更好排查。
+        .when(available, |this| {
+            this.bg(tokens.foreground)
+                .text_color(tokens.background)
+                .hover(|style| style.opacity(0.92))
+                .active(|style| style.opacity(0.82))
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        })
+        .when(!available, |this| {
+            this.bg(tokens.foreground.opacity(0.12))
+                .text_color(tokens.muted_foreground)
+                .tooltip(move |window, cx| {
+                    Tooltip::new("当前没有可用的音频输出设备").build(window, cx)
+                })
+        })
         .on_click(move |_, _, app| on_click(app))
         .child(div().ml(px(icon_offset)).child(icon))
 }

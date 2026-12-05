@@ -16,13 +16,13 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use gpui_kit::*;
-use sonvel::application::{LibraryService, Services};
+use sonvel::application::{LibraryService, PlaybackAvailability, Services};
 use sonvel::base::bus::{self, EventSender};
 use sonvel::base::config::{Config, HotkeyAction};
 use sonvel::domain::error::RepositoryError;
 use sonvel::domain::ports::{ScanControl, TrackRepository, TrackScanner};
 use sonvel::infrastructure::db;
-use sonvel::infrastructure::player::{PlayerActor, PlayerError, PlayerHandle};
+use sonvel::infrastructure::player::{PlayerActor, PlayerHandle};
 use sonvel::infrastructure::scanner::FsTrackScanner;
 use sonvel::infrastructure::system::hotkey::HotkeyRuntime;
 use sonvel::infrastructure::system::tray::SystemTray;
@@ -59,9 +59,7 @@ fn main() {
                     error_details = ?error,
                     "cannot start application services"
                 );
-                eprintln!(
-                    "无法启动应用服务：{error}\n请检查曲库数据库权限以及系统音频输出设备后重试。"
-                );
+                eprintln!("无法启动应用服务：{error}\n请检查曲库数据库所在目录的权限后重试。");
                 std::process::exit(1);
             }
         };
@@ -96,7 +94,8 @@ fn main() {
             });
             let config_state = cx.new(|_| config);
             let theme_state = cx.new(|_| theme_overlay);
-            let ui_state = cx.new(|_| UiState::default());
+            let playback_unavailable = services.playback.reason().map(str::to_owned);
+            let ui_state = cx.new(|_| UiState::boot(playback_unavailable.clone()));
             let context = UiContext::new(
                 services.clone(),
                 config_state.clone(),
@@ -140,7 +139,9 @@ fn main() {
                 }
             }
         });
-    if let Err(error) = player_actor.shutdown() {
+    if let Some(player_actor) = player_actor
+        && let Err(error) = player_actor.shutdown()
+    {
         tracing::warn!(error = %error, "player actor did not shut down cleanly");
     }
 }
@@ -156,15 +157,24 @@ impl Global for SystemIntegrationsLifetime {}
 enum StartupError {
     #[error(transparent)]
     Repository(#[from] RepositoryError),
-    #[error(transparent)]
-    Player(#[from] PlayerError),
 }
 
-/// 装配曲库与播放服务；数据库或默认音频输出不可用时启动失败。
+/// 装配曲库与播放服务。
+///
+/// 数据库不可用仍然启动失败（没有曲库就没有意义），但**音频输出不可用不再阻塞启动**：
+/// 播放器降级为「不可用」，曲库、搜索、扫描等其余功能照常工作。
 fn build_services(
     app_hotkeys: HashMap<HotkeyAction, String>,
     global_hotkeys: HashMap<HotkeyAction, String>,
-) -> Result<(Services, PlayerHandle, EventSender, Option<HotkeyRuntime>), StartupError> {
+) -> Result<
+    (
+        Services,
+        Option<PlayerHandle>,
+        EventSender,
+        Option<HotkeyRuntime>,
+    ),
+    StartupError,
+> {
     let (events, receiver) = bus::channel();
     let hotkey_runtime = match HotkeyRuntime::spawn(events.clone(), app_hotkeys, global_hotkeys) {
         Ok(runtime) => Some(runtime),
@@ -183,11 +193,33 @@ fn build_services(
         scanner,
         events.clone(),
     ));
-    let player_actor = PlayerActor::spawn(events.clone())?;
-    let player_commands = player_actor.command_sender();
+    // 音频输出失败不阻塞启动：换成「不可用」状态，UI 置灰播放控件并提示。
+    let (player_actor, playback, player_commands) = match PlayerActor::spawn(events.clone()) {
+        Ok(actor) => {
+            let commands = actor.command_sender();
+            (Some(actor), PlaybackAvailability::Ready, commands)
+        }
+        Err(error) => {
+            let reason = format!("{error}");
+            tracing::warn!(
+                error = %error,
+                "no usable audio output; starting in playback-unavailable mode"
+            );
+            // 接收端立刻丢弃：任何发送都会立即失败，不会阻塞、也不会堆积。
+            let (commands, dead_receiver) = crossbeam_channel::bounded(1);
+            drop(dead_receiver);
+            (
+                None,
+                PlaybackAvailability::Unavailable {
+                    reason: reason.clone(),
+                },
+                commands,
+            )
+        }
+    };
 
     Ok((
-        Services::new(library, receiver, player_commands, hotkey_updates),
+        Services::new(library, receiver, player_commands, playback, hotkey_updates),
         player_actor,
         events,
         hotkey_runtime,

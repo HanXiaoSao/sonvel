@@ -275,6 +275,10 @@ pub struct UiState {
     /// 快捷键触发的一次性浮层文案。
     osd: Option<String>,
     osd_seq: u64,
+    /// 播放器不可用原因（启动时确定）；`None` 表示播放功能正常。
+    playback_unavailable: Option<String>,
+    /// 待展示的一次性提示，由 Root 的事件泵取走并转成 toast。
+    pending_toast: Option<String>,
     pub sidebar_selection: SidebarItem,
     pub settings_tab: SettingsTab,
     pub nav_history: Vec<NavState>,
@@ -337,6 +341,8 @@ impl Default for UiState {
             is_immersive: false,
             osd: None,
             osd_seq: 0,
+            playback_unavailable: None,
+            pending_toast: None,
             sidebar_selection: SidebarItem::LocalMusic,
             settings_tab: SettingsTab::Library,
             nav_history: Vec::new(),
@@ -598,6 +604,34 @@ impl UiState {
     }
 
     /// 沉浸页与普通视图之间来回切换。
+    /// 启动时带上播放器可用性，避免 UI 在播放器缺失时仍然可点。
+    pub fn boot(playback_unavailable: Option<String>) -> Self {
+        Self {
+            playback_unavailable,
+            ..Self::default()
+        }
+    }
+
+    /// 播放器不可用原因；`None` 表示可用。
+    pub fn playback_unavailable(&self) -> Option<&str> {
+        self.playback_unavailable.as_deref()
+    }
+
+    /// 用户在没有音频设备时点了播放：登记一条提示，由 Root 转成 toast。
+    pub fn notify_playback_unavailable(&mut self, cx: &mut Context<Self>) {
+        self.pending_toast = Some("当前没有可用的音频输出设备".to_owned());
+        cx.notify();
+    }
+
+    /// 取走待展示提示；Root 的事件泵每帧调用一次。
+    pub fn take_pending_toast(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let toast = self.pending_toast.take();
+        if toast.is_some() {
+            cx.notify();
+        }
+        toast
+    }
+
     /// 快捷键浮层文案；`show_osd` 写入后会自动清除。
     pub fn osd(&self) -> Option<&str> {
         self.osd.as_deref()

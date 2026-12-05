@@ -509,6 +509,15 @@ impl Root {
             }
         }
 
+        // 播放器不可用时用户点了播放：UiState 登记一条提示，这里统一转成 toast。
+        let pending_toast = self
+            .context
+            .ui
+            .update(cx, |state, cx| state.take_pending_toast(cx));
+        if let Some(message) = pending_toast {
+            self.show_toast(message, cx);
+        }
+
         let next_track = self
             .context
             .ui
@@ -637,6 +646,7 @@ impl Render for Root {
                 let volume_commands = context.services.player_commands.clone();
                 let immersive_ui = context.ui.clone();
                 let play_mode = context.ui.read(cx).play_mode();
+                let playback_available = context.ui.read(cx).playback_unavailable().is_none();
                 let player_bar_view = cx.new(|_| {
                     PlayerBarView::new(
                         view_state,
@@ -644,6 +654,7 @@ impl Render for Root {
                         toggle_now_playing.clone(),
                         tokens,
                         play_mode,
+                        playback_available,
                         move |app| {
                             toggle_playback(
                                 toggle_ui.clone(),
@@ -1113,6 +1124,12 @@ fn toggle_playback(
     player_commands: crossbeam_channel::Sender<PlayerCommand>,
     app: &mut App,
 ) {
+    // 没有音频设备时只提示，不发指令，也不改变界面状态。
+    if ui_state.read(app).playback_unavailable().is_some() {
+        ui_state.update(app, |state, cx| state.notify_playback_unavailable(cx));
+        return;
+    }
+
     let command = match player_bar_state.read(app).snapshot().status {
         PlaybackStatus::Playing => Some(PlayerCommand::Pause),
         PlaybackStatus::Paused => Some(PlayerCommand::Resume),
@@ -1245,6 +1262,11 @@ fn request_track_play(
     record_history: bool,
     app: &mut App,
 ) {
+    if ui_state.read(app).playback_unavailable().is_some() {
+        ui_state.update(app, |state, cx| state.notify_playback_unavailable(cx));
+        return;
+    }
+
     let (track, generation) = ui_state.update(app, |state, cx| {
         let track = state
             .loaded_tracks
