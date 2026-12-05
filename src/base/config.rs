@@ -18,6 +18,33 @@ pub enum LyricsMode {
     Word,
 }
 
+/// 歌词内容显示：仅原文 / 原文+翻译 / 仅翻译。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LyricsDisplayMode {
+    #[default]
+    Original,
+    Bilingual,
+    Translation,
+}
+
+impl LyricsDisplayMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Original => Self::Bilingual,
+            Self::Bilingual => Self::Translation,
+            Self::Translation => Self::Original,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Original => "原文",
+            Self::Bilingual => "双语",
+            Self::Translation => "翻译",
+        }
+    }
+}
+
 impl LyricsMode {
     pub fn toggled(self) -> Self {
         match self {
@@ -103,6 +130,8 @@ pub struct Config {
     pub lyric_active_color: Option<String>,
     /// 非当前行文字颜色；`None` 表示跟随主题 muted_foreground。
     pub lyric_inactive_color: Option<String>,
+    /// 歌词内容显示模式，持久化。
+    pub lyrics_display_mode: LyricsDisplayMode,
 }
 
 /// 应用内默认快捷键。全局快捷键**不再**从这里推导。
@@ -158,6 +187,7 @@ impl Default for Config {
             lyrics_mode: LyricsMode::Line,
             lyric_active_color: None,
             lyric_inactive_color: None,
+            lyrics_display_mode: LyricsDisplayMode::Original,
         }
     }
 }

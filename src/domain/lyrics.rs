@@ -24,6 +24,8 @@ pub struct LyricLine {
     /// 行结束时间：下一行的开始；最后一行由解析器按经验补足。
     pub end: Duration,
     pub words: Vec<LyricWord>,
+    /// 翻译文本（双语歌词）；`None` 表示这行没有翻译。
+    pub translated_content: Option<String>,
 }
 
 impl LyricLine {

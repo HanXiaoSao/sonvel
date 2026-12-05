@@ -921,6 +921,15 @@ impl UiState {
             return None;
         }
 
+        // 新一页加载完成后把曲目接到队列尾部，保证续播顺序与面板显示一致。
+        if !self.play_queue.is_empty() {
+            for track in &self.loaded_tracks {
+                if !self.play_queue.iter().any(|item| item.id == track.id) {
+                    self.play_queue.push(track.clone());
+                }
+            }
+        }
+
         if let Some(id) = self.next_track_candidate(automatic) {
             self.pending_next_track = None;
             return Some(id);
@@ -950,8 +959,15 @@ impl UiState {
                 self.current_track_id
                     .and_then(|id| self.play_queue.iter().position(|track| track.id == id))
             })?;
-            let next = (index + 1) % self.play_queue.len();
-            return Some(self.play_queue[next].id);
+            if index + 1 < self.play_queue.len() {
+                return Some(self.play_queue[index + 1].id);
+            }
+            // 队尾：顺序类模式且还有未加载的曲目时，先让上层翻页再续播，
+            // 不要立刻回绕成"单页循环"。
+            if self.play_mode != PlayMode::LoopOne && self.has_more_tracks() {
+                return None;
+            }
+            return Some(self.play_queue[0].id);
         }
 
         if self.play_mode == PlayMode::Shuffle {

@@ -109,6 +109,8 @@ fn decode_text(bytes: &[u8]) -> String {
 pub fn parse_lrc(text: &str) -> Lyrics {
     let offset = scan_offset(text);
     let mut raw: Vec<(Duration, Vec<(Duration, String)>)> = Vec::new();
+    // 内联「原文 / 翻译」拆出的翻译，按行起点暂存，构建完行后回填。
+    let mut inline_translations: Vec<(Duration, String)> = Vec::new();
 
     for line in text.lines() {
         let line = line.trim();
@@ -144,8 +146,12 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             }
             None => {
                 // 普通逐行歌词：每个标签生成一行，词覆盖整行。
+                let (original, translation) = split_inline_translation(content);
                 for stamp in stamps {
-                    raw.push((stamp, vec![(stamp, content.to_owned())]));
+                    raw.push((stamp, vec![(stamp, original.clone())]));
+                    if let Some(translation) = &translation {
+                        inline_translations.push((stamp, translation.clone()));
+                    }
                 }
             }
         }
@@ -194,10 +200,32 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             start: *start,
             end,
             words: built,
+            translated_content: None,
         });
     }
 
-    Lyrics::new(lines)
+    // 同时间戳的第二行视为翻译；内联拆出的翻译优先回填。
+    let mut merged: Vec<LyricLine> = Vec::with_capacity(lines.len());
+    for line in lines {
+        let is_translation_of_last = merged
+            .last()
+            .is_some_and(|last| last.start == line.start && last.translated_content.is_none());
+        if is_translation_of_last {
+            if let Some(last) = merged.last_mut() {
+                last.translated_content = Some(line.text());
+            }
+            continue;
+        }
+        merged.push(line);
+    }
+
+    for (start, translation) in inline_translations {
+        if let Some(line) = merged.iter_mut().find(|line| line.start == start) {
+            line.translated_content.get_or_insert(translation);
+        }
+    }
+
+    Lyrics::new(merged)
 }
 
 fn shift(time: Duration, offset: SignedOffset) -> Duration {
@@ -278,6 +306,27 @@ fn parse_word_tags(content: &str) -> Option<Vec<(Duration, String)>> {
     }
 
     (!words.is_empty()).then_some(words)
+}
+
+/// 单行内用 ` / ` 或 `／` 分隔原文与翻译。
+///
+/// 只在「恰好两段且都非空」时拆，避免把歌词里正常的斜杠误判成翻译分隔符。
+fn split_inline_translation(text: &str) -> (String, Option<String>) {
+    let separator = if text.contains("／") {
+        "／"
+    } else if text.contains(" / ") {
+        " / "
+    } else {
+        return (text.to_owned(), None);
+    };
+
+    let mut parts = text.split(separator);
+    let original = parts.next().unwrap_or_default().trim();
+    let translated = parts.next().unwrap_or_default().trim();
+    if original.is_empty() || translated.is_empty() || parts.next().is_some() {
+        return (text.to_owned(), None);
+    }
+    (original.to_owned(), Some(translated.to_owned()))
 }
 
 fn push_word(words: &mut Vec<(Duration, String)>, start: Duration, text: &str) {
@@ -406,6 +455,26 @@ mod tests {
         assert_eq!(lyrics.lines.len(), 2);
         assert_eq!(lyrics.lines[0].text(), "前一句");
         assert_eq!(lyrics.lines[0].start, Duration::from_millis(9_500));
+    }
+
+    #[test]
+    fn merges_duplicate_timestamps_as_translation() {
+        let lyrics = parse_lrc("[00:10.00]Hello\n[00:10.00]你好\n[00:12.00]World\n");
+        assert_eq!(lyrics.lines.len(), 2);
+        assert_eq!(lyrics.lines[0].text(), "Hello");
+        assert_eq!(lyrics.lines[0].translated_content.as_deref(), Some("你好"));
+        assert_eq!(lyrics.lines[1].translated_content, None);
+    }
+
+    #[test]
+    fn splits_inline_slash_translation() {
+        let lyrics = parse_lrc("[00:10.00]Hello / 你好\n");
+        assert_eq!(lyrics.lines.len(), 1);
+        assert_eq!(lyrics.lines[0].text(), "Hello");
+        assert_eq!(lyrics.lines[0].translated_content.as_deref(), Some("你好"));
+        // 普通斜杠不拆。
+        let plain = parse_lrc("[00:10.00]AC/DC\n");
+        assert_eq!(plain.lines[0].translated_content, None);
     }
 
     #[test]

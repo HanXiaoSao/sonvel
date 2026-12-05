@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Entity, Hsla};
 
 use crate::application::Services;
-use crate::base::config::{Config, LyricsMode};
+use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
 use crate::ui::state::UiState;
 use crate::ui::theme::{AppTheme, ControlStyle};
 
@@ -44,6 +44,8 @@ pub struct ThemeTokens {
     pub input_background: Hsla,
     /// 歌词显示模式（持久化在 Config，这里按帧转发给组件）。
     pub lyrics_mode: LyricsMode,
+    /// 歌词内容显示（原文 / 双语 / 翻译）。
+    pub lyrics_display_mode: LyricsDisplayMode,
     /// 歌词当前行 / 当前字颜色：配置了就用配置，否则回退主题 accent。
     pub lyric_active: Hsla,
     /// 歌词非当前行颜色：配置了就用配置，否则回退主题 muted_foreground。
@@ -100,6 +102,7 @@ impl UiContext {
             title_bar_border: cx.theme().title_bar_border,
             input_background: cx.theme().input_background(),
             lyrics_mode: self.config.read(cx).lyrics_mode,
+            lyrics_display_mode: self.config.read(cx).lyrics_display_mode,
             lyric_active: resolve_lyric_color(
                 self.config.read(cx).lyric_active_color.as_deref(),
                 cx.theme().accent,

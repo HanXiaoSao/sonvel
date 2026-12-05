@@ -490,6 +490,7 @@ impl Root {
         let config = self.context.config.clone();
         let tokens = self.context.tokens(cx);
         let toggle_config = config.clone();
+        let display_config = config.clone();
         let seek_progress = self.progress_bar.clone();
         let seek_ui = self.context.ui.clone();
         let seek_commands = self.context.services.player_commands.clone();
@@ -513,6 +514,14 @@ impl Root {
                         config.lyrics_mode = config.lyrics_mode.toggled();
                         if let Err(error) = config.save() {
                             tracing::warn!(error = %error, "failed to persist lyrics mode");
+                        }
+                    });
+                },
+                move |app| {
+                    display_config.update(app, |config, _| {
+                        config.lyrics_display_mode = config.lyrics_display_mode.next();
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to persist lyrics display mode");
                         }
                     });
                 },
@@ -804,10 +813,9 @@ impl Render for Root {
                 let immersive_state = self.now_playing_state.clone();
                 let exit_state = context.ui.clone();
                 // 事件泵在 Root::new 后立即运行，这里已经有歌词视图。
-                let lyrics = self
-                    .lyrics_view
-                    .clone()
-                    .unwrap_or_else(|| cx.new(|_| LyricsView::new(tokens, |_, _| {}, |_| {})));
+                let lyrics = self.lyrics_view.clone().unwrap_or_else(|| {
+                    cx.new(|_| LyricsView::new(tokens, |_, _| {}, |_| {}, |_| {}))
+                });
                 let immersive_view = cx.new(|_| {
                     ImmersiveView::new(immersive_state, lyrics, tokens, move |app| {
                         exit_state.update(app, |state, cx| state.set_immersive(false, cx));

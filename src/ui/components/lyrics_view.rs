@@ -1,15 +1,13 @@
-//! 歌词视图（逐行 / 逐字），当前行恒定居中。
+//! 歌词视图（逐行 / 逐字 × 原文 / 双语 / 翻译），当前行恒定居中。
 //!
-//! 两个关键约束：
-//! 1. **固定行高**：每行 `40px`、单行截断，不允许换行撑高——这样滚动偏移可以
-//!    直接用 `index * LINE_HEIGHT + LINE_HEIGHT / 2 - viewport / 2` 算出来，
-//!    瞬移到位，不会有"估高度→再修正"造成的抖动。
-//! 2. **高频隔离**：播放进度每秒到达多次，只有当前行 / 当前词变化时才 `notify`。
+//! 三条关键约束：
+//! 1. **行高固定**（原文/翻译 40px，双语 56px），单行截断，不允许换行撑高。
+//!    居中偏移用**预计算的行首位置** `line_tops` 直接查表，不在渲染里做累加。
+//! 2. **高频隔离**：播放进度每秒多次到达，只有当前行 / 当前词变化时才 `notify`。
+//! 3. **配置订阅隔离**：自己订阅 `Config`，只关心 `lyrics_mode` 与 `lyrics_display_mode`，
+//!    重绘范围限制在本组件，Root 不做全局订阅。
 //!
-//! 模式切换的重绘也隔离在这一层：视图自己订阅 `Config`，只比较 `lyrics_mode`，
-//! 不需要 Root 参与（Root 全局订阅 `UiState` 会让整棵虚拟列表跟着重绘）。
-//!
-//! 颜色只取 `ThemeTokens`：已唱 `accent`、未唱 `muted_foreground`。
+//! 颜色只取 `ThemeTokens`：已唱 `lyric_active`、未唱 `lyric_inactive`。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,33 +17,39 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 
-use crate::base::config::{Config, LyricsMode};
+use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
 use crate::domain::lyrics::Lyrics;
 use crate::ui::components::common::{IconButtonSpec, icon_button};
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
-/// 固定行高：整个居中算法都建立在它之上，必须是常量。
-const LINE_HEIGHT: f32 = 40.0;
-
-/// 点击歌词行时的时间跳转回调。
-type SeekCallback = Arc<dyn Fn(Duration, &mut App) + 'static>;
+/// 单行模式的行高。
+const LINE_HEIGHT_SINGLE: f32 = 40.0;
+/// 双语模式的行高（主行 + 副行）。
+const LINE_HEIGHT_BILINGUAL: f32 = 56.0;
 /// 用户手动滚动后暂停自动居中多久。
 const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(2);
+
+type SeekCallback = Arc<dyn Fn(Duration, &mut App) + 'static>;
+type ToggleCallback = Arc<dyn Fn(&mut App) + 'static>;
 
 pub(crate) struct LyricsView {
     lyrics: Option<Lyrics>,
     /// 切歌后到解析完成之间为 `true`，避免出现"没有歌词"的误导性空态。
     is_loading: bool,
     mode: LyricsMode,
+    display_mode: LyricsDisplayMode,
+    /// 当前模式下的固定行高。
+    line_height: f32,
+    /// 每行首部的 y 偏移（前缀和，预计算，渲染时直接查表）。
+    line_tops: Vec<f32>,
     active_line: Option<usize>,
     active_word: Option<usize>,
     scroll: ScrollHandle,
     tokens: ThemeTokens,
-    /// 手动滚动后的静默截止时间；期间只更新高亮，不抢滚动条。
     manual_scroll_until: Option<Instant>,
-    on_toggle_mode: Arc<dyn Fn(&mut App) + 'static>,
-    /// 点击某一行时跳转到该行起点。
+    on_toggle_mode: ToggleCallback,
+    on_toggle_display: ToggleCallback,
     on_seek: SeekCallback,
 }
 
@@ -54,27 +58,36 @@ impl LyricsView {
         tokens: ThemeTokens,
         on_seek: impl Fn(Duration, &mut App) + 'static,
         on_toggle_mode: impl Fn(&mut App) + 'static,
+        on_toggle_display: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             lyrics: None,
             is_loading: false,
             mode: tokens.lyrics_mode,
+            display_mode: tokens.lyrics_display_mode,
+            line_height: LINE_HEIGHT_SINGLE,
+            line_tops: Vec::new(),
             active_line: None,
             active_word: None,
             scroll: ScrollHandle::new(),
             tokens,
             manual_scroll_until: None,
             on_toggle_mode: Arc::new(on_toggle_mode),
+            on_toggle_display: Arc::new(on_toggle_display),
             on_seek: Arc::new(on_seek),
         }
     }
 
-    /// 只订阅 `Config`，且只在 `lyrics_mode` 真的变化时重绘自己。
+    /// 只订阅 `Config`，且只在确实相关的字段变化时重绘自己。
     pub(crate) fn watch_config(&mut self, config: Entity<Config>, cx: &mut Context<Self>) {
         cx.observe(&config, |view, config, cx| {
-            let mode = config.read(cx).lyrics_mode;
-            if view.mode != mode {
+            let config = config.read(cx);
+            let mode = config.lyrics_mode;
+            let display = config.lyrics_display_mode;
+            if view.mode != mode || view.display_mode != display {
                 view.mode = mode;
+                view.display_mode = display;
+                view.refresh_layout();
                 cx.notify();
             }
         })
@@ -94,13 +107,14 @@ impl LyricsView {
         }
     }
 
-    /// 切歌瞬间调用：显示「歌词加载中…」，而不是直接清空成"暂无歌词"。
+    /// 切歌瞬间调用：显示「歌词加载中…」。
     pub(crate) fn begin_loading(&mut self, cx: &mut Context<Self>) {
         self.lyrics = None;
         self.is_loading = true;
         self.active_line = None;
         self.active_word = None;
         self.manual_scroll_until = None;
+        self.refresh_layout();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
     }
@@ -111,8 +125,21 @@ impl LyricsView {
         self.active_line = None;
         self.active_word = None;
         self.manual_scroll_until = None;
+        self.refresh_layout();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
+    }
+
+    /// 预计算行高与行首偏移：渲染与居中都不再做累加。
+    fn refresh_layout(&mut self) {
+        self.line_height = match self.display_mode {
+            LyricsDisplayMode::Bilingual => LINE_HEIGHT_BILINGUAL,
+            _ => LINE_HEIGHT_SINGLE,
+        };
+        let count = self.lyrics.as_ref().map_or(0, |lyrics| lyrics.lines.len());
+        self.line_tops = (0..count)
+            .map(|index| index as f32 * self.line_height)
+            .collect();
     }
 
     /// 播放进度更新：只在索引变化时重绘，并让当前行保持居中。
@@ -131,17 +158,16 @@ impl LyricsView {
         self.active_word = word;
 
         if line_changed {
-            self.center_on_active_line(cx);
+            self.center_on_active_line();
         }
         cx.notify();
     }
 
-    /// 精确居中：固定行高让偏移量可以直接算出来，不需要二次修正。
-    fn center_on_active_line(&mut self, cx: &mut Context<Self>) {
+    /// 精确居中：行首位置查表 + 固定行高，偏移量一次算准，不存在二次修正。
+    fn center_on_active_line(&mut self) {
         let Some(index) = self.active_line else {
             return;
         };
-        // 用户刚手动滚过：只恢复高亮，不抢滚动条。
         if self
             .manual_scroll_until
             .is_some_and(|until| Instant::now() < until)
@@ -151,19 +177,17 @@ impl LyricsView {
 
         let viewport = self.scroll.bounds().size.height.as_f32();
         if viewport <= 0.0 {
-            // 首帧还没有布局尺寸，等下一次行变化再居中。
             return;
         }
+        let Some(line_top) = self.line_tops.get(index).copied() else {
+            return;
+        };
 
-        let line_count = self.lyrics.as_ref().map_or(0, |lyrics| lyrics.lines.len());
-        let content = line_count as f32 * LINE_HEIGHT;
+        let content = self.line_tops.len() as f32 * self.line_height;
         let max_scroll = (content - viewport).max(0.0);
-
-        // 让当前行中心对齐视口中心。
-        let target = index as f32 * LINE_HEIGHT + LINE_HEIGHT / 2.0 - viewport / 2.0;
+        let target = line_top + self.line_height / 2.0 - viewport / 2.0;
         let offset = -target.clamp(0.0, max_scroll);
         self.scroll.set_offset(point(px(0.0), px(offset)));
-        let _ = cx;
     }
 }
 
@@ -171,13 +195,21 @@ impl Render for LyricsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let mode = self.mode;
+        let display_mode = self.display_mode;
         let text_size = px(15.0 * tokens.font_scale);
+        let sub_size = px(13.0 * tokens.font_scale);
 
-        let (icon, label) = match mode {
+        let (mode_icon, mode_label) = match mode {
             LyricsMode::Line => (icons::LYRICS_WORD, "切换到逐字"),
             LyricsMode::Word => (icons::LYRICS_LINE, "切换到逐行"),
         };
-        let on_toggle = Arc::clone(&self.on_toggle_mode);
+        let display_label = match display_mode {
+            LyricsDisplayMode::Original => "切换到双语",
+            LyricsDisplayMode::Bilingual => "切换到仅翻译",
+            LyricsDisplayMode::Translation => "切换到仅原文",
+        };
+        let on_toggle_mode = Arc::clone(&self.on_toggle_mode);
+        let on_toggle_display = Arc::clone(&self.on_toggle_display);
 
         let empty_text = if self.is_loading {
             "歌词加载中…"
@@ -202,21 +234,33 @@ impl Render for LyricsView {
                 let active_line = self.active_line;
                 let active_word = self.active_word;
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::with_capacity(lyrics.lines.len());
+
                 for (index, line) in lyrics.lines.iter().enumerate() {
                     let is_active = active_line == Some(index);
+                    let main_color = if is_active {
+                        tokens.lyric_active
+                    } else {
+                        tokens.lyric_inactive
+                    };
 
-                    let content = match mode {
-                        LyricsMode::Line => div()
-                            .text_size(text_size)
+                    // 内容按显示模式选取（解析阶段已完成拆行，渲染不做字符串处理）。
+                    let main = match display_mode {
+                        LyricsDisplayMode::Original => line.text(),
+                        LyricsDisplayMode::Translation => line
+                            .translated_content
+                            .clone()
+                            .unwrap_or_else(|| line.text()),
+                        LyricsDisplayMode::Bilingual => line.text(),
+                    };
+
+                    let main_element = match (display_mode, mode) {
+                        (LyricsDisplayMode::Bilingual, _) | (_, LyricsMode::Line) => div()
                             .truncate()
-                            .text_color(if is_active {
-                                tokens.lyric_active
-                            } else {
-                                tokens.lyric_inactive
-                            })
-                            .child(line.text())
+                            .text_size(text_size)
+                            .text_color(main_color)
+                            .child(main)
                             .into_any_element(),
-                        LyricsMode::Word => {
+                        (_, LyricsMode::Word) => {
                             let words = line.words.iter().enumerate().map(|(word_index, word)| {
                                 let colour = if !is_active {
                                     tokens.lyric_inactive
@@ -243,8 +287,18 @@ impl Render for LyricsView {
                         }
                     };
 
-                    // 点击整行跳转到该行起点；同时让自动居中让位 2 秒，
-                    // 否则用户刚点完就被拉回原位置。
+                    let sub_element = (display_mode == LyricsDisplayMode::Bilingual)
+                        .then(|| line.translated_content.clone())
+                        .flatten()
+                        .map(|translation| {
+                            div()
+                                .truncate()
+                                .text_size(sub_size)
+                                .text_color(main_color.opacity(0.8))
+                                .child(translation)
+                                .into_any_element()
+                        });
+
                     let seek_at = line.start;
                     let on_seek = Arc::clone(&self.on_seek);
                     let on_click = cx.listener(move |view, _: &gpui_kit::ClickEvent, _, app| {
@@ -252,19 +306,20 @@ impl Render for LyricsView {
                         on_seek(seek_at, app);
                     });
 
-                    // 固定高度 + 单行截断：这是居中算法成立的前提。
                     rows.push(
                         div()
                             .id(gpui_kit::SharedString::from(format!("lyric-line-{index}")))
                             .flex_none()
-                            .h(px(LINE_HEIGHT))
+                            .h(px(self.line_height))
                             .w_full()
                             .flex()
-                            .items_center()
+                            .flex_col()
+                            .justify_center()
                             .overflow_hidden()
                             .cursor_pointer()
                             .on_click(on_click)
-                            .child(content)
+                            .child(main_element)
+                            .children(sub_element)
                             .into_any_element(),
                     );
                 }
@@ -293,7 +348,7 @@ impl Render for LyricsView {
             .h_full()
             .flex()
             .flex_col()
-            // 头部：包一层并 occlude，确保点按钮不会穿透到下边的歌词行。
+            // 头部：独立容器 + occlude，点按钮不会穿透到歌词行。
             .child(
                 div()
                     .h(px(36.0))
@@ -307,15 +362,40 @@ impl Render for LyricsView {
                         div()
                             .text_size(px(12.0 * tokens.font_scale))
                             .text_color(tokens.muted_foreground)
-                            .child(format!("歌词 · {}", mode.label())),
+                            .child(format!(
+                                "歌词 · {} · {}",
+                                mode.label(),
+                                display_mode.label()
+                            )),
                     )
-                    .child(icon_button(
-                        &tokens,
-                        IconButtonSpec::new_data("lyrics-mode-toggle", icon, label)
-                            .hit_size(28.0)
-                            .icon_size(16.0),
-                        move |_, app| on_toggle(app),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icon_button(
+                                &tokens,
+                                IconButtonSpec::new_data(
+                                    "lyrics-display-toggle",
+                                    icons::TRANSLATE,
+                                    display_label,
+                                )
+                                .hit_size(28.0)
+                                .icon_size(16.0),
+                                move |_, app| on_toggle_display(app),
+                            ))
+                            .child(icon_button(
+                                &tokens,
+                                IconButtonSpec::new_data(
+                                    "lyrics-mode-toggle",
+                                    mode_icon,
+                                    mode_label,
+                                )
+                                .hit_size(28.0)
+                                .icon_size(16.0),
+                                move |_, app| on_toggle_mode(app),
+                            )),
+                    ),
             )
             .child(body)
     }

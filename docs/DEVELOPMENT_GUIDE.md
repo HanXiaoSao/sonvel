@@ -315,6 +315,10 @@ tests/             扫描 / 迁移一致性集成测试
 - 设置页「外观 → 歌词样式」提供两排预设色块（跟随主题 / 白 / 蓝 / 绿 / 粉 / 橙），点击即写 Config；「跟随主题」即 `None`。
 - 切歌到解析完成之间显示「歌词加载中…」，避免闪出「暂无歌词」误导用户。
 - **点击跳转**：点击任意歌词行发送 `Seek(line.start)`，同时把 `manual_scroll_until` 推后 2 秒，避免刚点完就被自动居中拉回。无音频设备时 `send_seek_from_control` 直接返回（静默，不报错、不发命令）。
+- **顺序模式续播**：队列播到队尾且 `has_more_tracks()` 为真时，`next_track_candidate` 返回 `None` 触发 `load_next_page`；翻页完成后 `resolve_pending_next_track` 把新加载且不在队列里的曲目按列表顺序追加到队尾，再继续取下一首。只有确实没有更多曲目才回绕。
+- **翻译歌词**：`LyricLine.translated_content: Option<String>`。解析只做翻译、不做对唱：同时间戳的第二行视为翻译；单行 `原文 / 翻译`（或全角 `／`）也可拆分，仅在恰好两段且都非空时生效。
+- **三种显示模式**：`LyricsDisplayMode::{Original, Bilingual, Translation}` 持久化在 Config，经 `ThemeTokens` 下发，头部语言图标循环切换。Translation 无翻译时回退原文；Bilingual 主行 15px、副行 13px 且 0.8 透明度。
+- **居中高度**：行高按模式固定（单/翻译 40px，双语 56px），`refresh_layout()` 预计算 `line_tops` 前缀和；居中时查表 + `line_height/2 - viewport/2`，渲染中不累加、不测布局。
 - **真实播放队列**：`UiState.play_queue: Vec<TrackSummary>` + `queue_index`。用户点了队列外的歌才重建（顺序模式=当前列表切片；随机模式=打乱且用户点的那首置顶），翻页加载不会打断正在播放的队列；切换播放模式也会立即重建，保证「下一首」与面板显示一致。`next_track_candidate` / `request_previous_track` 队列非空时只认队列，队列为空才回退到旧行为（首次播放前）。
 - 面板宽度 360px；队列行：序号 / 标题 / 歌手 / 时长，当前曲目 accent 高亮。
 - **右侧面板视图切换**：头部右侧按钮在 `NowPlaying ↔ Queue` 之间切换（`UiState::toggle_right_panel_view`，不会切到隐藏态）；队列数据取 `UiState.loaded_tracks`，行点击复用 `request_track_play`。
