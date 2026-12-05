@@ -36,3 +36,9 @@ pub(crate) const LYRICS_LINE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg
 
 /// 歌词逐字模式：大写 A 与小写 a 叠加，表示「按字」。
 pub(crate) const LYRICS_WORD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17 6.5 5 11 17"/><path d="M4 13h5"/><path d="M14 11h2.5v6"/><path d="M20.5 13.5a2.5 2.5 0 1 0 0 3.5v-1"/></svg>"#;
+
+/// 播放队列。
+pub(crate) const QUEUE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>"#;
+
+/// 音乐（正在播放视图）。
+pub(crate) const MUSIC: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>"#;

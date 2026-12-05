@@ -27,6 +27,9 @@ use crate::ui::icons;
 
 /// 固定行高：整个居中算法都建立在它之上，必须是常量。
 const LINE_HEIGHT: f32 = 40.0;
+
+/// 点击歌词行时的时间跳转回调。
+type SeekCallback = Arc<dyn Fn(Duration, &mut App) + 'static>;
 /// 用户手动滚动后暂停自动居中多久。
 const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(2);
 
@@ -42,10 +45,16 @@ pub(crate) struct LyricsView {
     /// 手动滚动后的静默截止时间；期间只更新高亮，不抢滚动条。
     manual_scroll_until: Option<Instant>,
     on_toggle_mode: Arc<dyn Fn(&mut App) + 'static>,
+    /// 点击某一行时跳转到该行起点。
+    on_seek: SeekCallback,
 }
 
 impl LyricsView {
-    pub(crate) fn new(tokens: ThemeTokens, on_toggle_mode: impl Fn(&mut App) + 'static) -> Self {
+    pub(crate) fn new(
+        tokens: ThemeTokens,
+        on_seek: impl Fn(Duration, &mut App) + 'static,
+        on_toggle_mode: impl Fn(&mut App) + 'static,
+    ) -> Self {
         Self {
             lyrics: None,
             is_loading: false,
@@ -56,6 +65,7 @@ impl LyricsView {
             tokens,
             manual_scroll_until: None,
             on_toggle_mode: Arc::new(on_toggle_mode),
+            on_seek: Arc::new(on_seek),
         }
     }
 
@@ -191,7 +201,8 @@ impl Render for LyricsView {
             Some(lyrics) => {
                 let active_line = self.active_line;
                 let active_word = self.active_word;
-                let rows = lyrics.lines.iter().enumerate().map(move |(index, line)| {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::with_capacity(lyrics.lines.len());
+                for (index, line) in lyrics.lines.iter().enumerate() {
                     let is_active = active_line == Some(index);
 
                     let content = match mode {
@@ -232,17 +243,31 @@ impl Render for LyricsView {
                         }
                     };
 
+                    // 点击整行跳转到该行起点；同时让自动居中让位 2 秒，
+                    // 否则用户刚点完就被拉回原位置。
+                    let seek_at = line.start;
+                    let on_seek = Arc::clone(&self.on_seek);
+                    let on_click = cx.listener(move |view, _: &gpui_kit::ClickEvent, _, app| {
+                        view.manual_scroll_until = Some(Instant::now() + MANUAL_SCROLL_PAUSE);
+                        on_seek(seek_at, app);
+                    });
+
                     // 固定高度 + 单行截断：这是居中算法成立的前提。
-                    div()
-                        .flex_none()
-                        .h(px(LINE_HEIGHT))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .child(content)
-                        .into_any_element()
-                });
+                    rows.push(
+                        div()
+                            .id(gpui_kit::SharedString::from(format!("lyric-line-{index}")))
+                            .flex_none()
+                            .h(px(LINE_HEIGHT))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .on_click(on_click)
+                            .child(content)
+                            .into_any_element(),
+                    );
+                }
 
                 let manual_stop = cx.listener(|view, _: &gpui_kit::ScrollEvent, _, _| {
                     view.manual_scroll_until = Some(Instant::now() + MANUAL_SCROLL_PAUSE);

@@ -314,6 +314,8 @@ tests/             扫描 / 迁移一致性集成测试
 - **配色**：`Config.lyric_active_color` / `lyric_inactive_color`（`#RRGGBB` 或 `None`）；`ThemeTokens` 在构建时解析并回退到 `accent` / `muted_foreground`，解析失败也回退，**永远有可用颜色**。
 - 设置页「外观 → 歌词样式」提供两排预设色块（跟随主题 / 白 / 蓝 / 绿 / 粉 / 橙），点击即写 Config；「跟随主题」即 `None`。
 - 切歌到解析完成之间显示「歌词加载中…」，避免闪出「暂无歌词」误导用户。
+- **点击跳转**：点击任意歌词行发送 `Seek(line.start)`，同时把 `manual_scroll_until` 推后 2 秒，避免刚点完就被自动居中拉回。无音频设备时 `send_seek_from_control` 直接返回（静默，不报错、不发命令）。
+- **右侧面板视图切换**：头部右侧按钮在 `NowPlaying ↔ Queue` 之间切换（`UiState::toggle_right_panel_view`，不会切到隐藏态）；队列数据取 `UiState.loaded_tracks`，行点击复用 `request_track_play`。
 
 ### 5.6 窗口外壳与图标
 

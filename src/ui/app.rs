@@ -20,6 +20,7 @@ use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{NowPlayingView, request_cover_load};
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
+use crate::ui::components::queue_panel::QueueData;
 use crate::ui::components::right_panel::right_panel;
 use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::components::settings_view::{LyricColorSettings, settings_view};
@@ -489,15 +490,33 @@ impl Root {
         let config = self.context.config.clone();
         let tokens = self.context.tokens(cx);
         let toggle_config = config.clone();
+        let seek_progress = self.progress_bar.clone();
+        let seek_ui = self.context.ui.clone();
+        let seek_commands = self.context.services.player_commands.clone();
         let lyrics_view = cx.new(|_| {
-            LyricsView::new(tokens, move |app| {
-                toggle_config.update(app, |config, _| {
-                    config.lyrics_mode = config.lyrics_mode.toggled();
-                    if let Err(error) = config.save() {
-                        tracing::warn!(error = %error, "failed to persist lyrics mode");
+            LyricsView::new(
+                tokens,
+                move |position, app| {
+                    // send_seek_from_control 内部已处理「无音频设备」静默返回。
+                    if let Some(progress) = seek_progress.clone() {
+                        send_seek_from_control(
+                            position,
+                            progress,
+                            seek_ui.clone(),
+                            seek_commands.clone(),
+                            app,
+                        );
                     }
-                });
-            })
+                },
+                move |app| {
+                    toggle_config.update(app, |config, _| {
+                        config.lyrics_mode = config.lyrics_mode.toggled();
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to persist lyrics mode");
+                        }
+                    });
+                },
+            )
         });
         // 只订阅配置里的歌词模式：重绘范围限制在歌词视图自身。
         lyrics_view.update(cx, |view, cx| view.watch_config(config, cx));
@@ -788,7 +807,7 @@ impl Render for Root {
                 let lyrics = self
                     .lyrics_view
                     .clone()
-                    .unwrap_or_else(|| cx.new(|_| LyricsView::new(tokens, |_| {})));
+                    .unwrap_or_else(|| cx.new(|_| LyricsView::new(tokens, |_, _| {}, |_| {})));
                 let immersive_view = cx.new(|_| {
                     ImmersiveView::new(immersive_state, lyrics, tokens, move |app| {
                         exit_state.update(app, |state, cx| state.set_immersive(false, cx));
@@ -856,11 +875,42 @@ impl Render for Root {
         let on_toggle_left_sidebar = move |app: &mut App| {
             left_toggle_state.update(app, |state, cx| state.toggle_left_sidebar(cx));
         };
+        let panel_toggle_state = context.ui.clone();
         let on_toggle_right_panel = move |app: &mut App| {
             right_toggle_state.update(app, |state, cx| state.toggle_right_panel_visible(cx));
         };
         let on_enter_fullscreen = move |app: &mut App| {
             fullscreen_state.update(app, |state, cx| state.set_immersive(true, cx));
+        };
+        let on_toggle_panel_view = move |app: &mut App| {
+            panel_toggle_state.update(app, |state, cx| state.toggle_right_panel_view(cx));
+        };
+        // 队列数据取当前已加载切片；点击行直接走播放入口（内部已做无设备守卫）。
+        let queue_data = {
+            let queue_ui = context.ui.read(cx);
+            let tracks = queue_ui.loaded_tracks.clone();
+            let current = queue_ui.current_track_id;
+            let play_ui = context.ui.clone();
+            let play_now_playing = self.now_playing_state.clone();
+            let play_bar = self.player_bar_state.clone();
+            let play_library = context.services.library.clone();
+            let play_commands = context.services.player_commands.clone();
+            QueueData {
+                tracks,
+                current,
+                on_play: std::sync::Arc::new(move |id: TrackId, app: &mut App| {
+                    request_track_play(
+                        id,
+                        play_ui.clone(),
+                        play_bar.clone(),
+                        play_now_playing.clone(),
+                        play_library.clone(),
+                        play_commands.clone(),
+                        true,
+                        app,
+                    );
+                }),
+            }
         };
         let main_content = match selected_sidebar {
             SidebarItem::Settings => {
@@ -1130,11 +1180,12 @@ impl Render for Root {
                     .child(main_content)
                     .when(show_right_panel, move |this| {
                         this.child(right_panel(
-                            cx,
                             &tokens,
                             panel_kind,
                             now_playing_view,
+                            queue_data,
                             on_enter_fullscreen,
+                            on_toggle_panel_view,
                         ))
                     }),
             )
