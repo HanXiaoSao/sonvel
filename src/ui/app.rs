@@ -888,7 +888,8 @@ impl Render for Root {
         // 队列数据取当前已加载切片；点击行直接走播放入口（内部已做无设备守卫）。
         let queue_data = {
             let queue_ui = context.ui.read(cx);
-            let tracks = queue_ui.loaded_tracks.clone();
+            // 队列面板只认真实播放队列，不再读列表切片。
+            let tracks = queue_ui.play_queue.clone();
             let current = queue_ui.current_track_id;
             let play_ui = context.ui.clone();
             let play_now_playing = self.now_playing_state.clone();

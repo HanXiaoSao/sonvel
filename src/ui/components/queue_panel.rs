@@ -88,7 +88,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
             )
             .child(
                 div()
-                    .w(px(84.0))
+                    .w(px(96.0))
                     .flex_none()
                     .truncate()
                     .text_size(px(11.0 * tokens.font_scale))
@@ -97,7 +97,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
             )
             .child(
                 div()
-                    .w(px(44.0))
+                    .w(px(40.0))
                     .flex_none()
                     .text_size(px(11.0 * tokens.font_scale))
                     .text_color(tokens.muted_foreground)

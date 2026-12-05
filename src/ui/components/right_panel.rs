@@ -68,7 +68,7 @@ fn panel_shell(
     let text_size = px(13.0 * tokens.font_scale);
 
     div()
-        .w(px(320.0))
+        .w(px(360.0))
         .h_full()
         .flex()
         .flex_col()

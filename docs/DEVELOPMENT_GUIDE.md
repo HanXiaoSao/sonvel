@@ -315,6 +315,8 @@ tests/             扫描 / 迁移一致性集成测试
 - 设置页「外观 → 歌词样式」提供两排预设色块（跟随主题 / 白 / 蓝 / 绿 / 粉 / 橙），点击即写 Config；「跟随主题」即 `None`。
 - 切歌到解析完成之间显示「歌词加载中…」，避免闪出「暂无歌词」误导用户。
 - **点击跳转**：点击任意歌词行发送 `Seek(line.start)`，同时把 `manual_scroll_until` 推后 2 秒，避免刚点完就被自动居中拉回。无音频设备时 `send_seek_from_control` 直接返回（静默，不报错、不发命令）。
+- **真实播放队列**：`UiState.play_queue: Vec<TrackSummary>` + `queue_index`。用户点了队列外的歌才重建（顺序模式=当前列表切片；随机模式=打乱且用户点的那首置顶），翻页加载不会打断正在播放的队列；切换播放模式也会立即重建，保证「下一首」与面板显示一致。`next_track_candidate` / `request_previous_track` 队列非空时只认队列，队列为空才回退到旧行为（首次播放前）。
+- 面板宽度 360px；队列行：序号 / 标题 / 歌手 / 时长，当前曲目 accent 高亮。
 - **右侧面板视图切换**：头部右侧按钮在 `NowPlaying ↔ Queue` 之间切换（`UiState::toggle_right_panel_view`，不会切到隐藏态）；队列数据取 `UiState.loaded_tracks`，行点击复用 `request_track_play`。
 
 ### 5.6 窗口外壳与图标

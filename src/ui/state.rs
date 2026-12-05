@@ -60,6 +60,47 @@ mod tests {
     }
 
     #[test]
+    fn queue_drives_next_and_previous() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::LoopAll;
+        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.current_track_id = Some(TrackId::from_raw(2));
+        // 队列为空时按历史行为回退；这里手动建立真实队列。
+        state.play_queue = state.loaded_tracks.clone();
+        state.queue_index = Some(1);
+
+        assert_eq!(
+            state.next_track_candidate(false),
+            Some(TrackId::from_raw(3))
+        );
+        assert_eq!(state.request_previous_track(), Some(TrackId::from_raw(1)));
+    }
+
+    #[test]
+    fn queue_wraps_at_the_end() {
+        let mut state = state_with_tracks();
+        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.play_queue = state.loaded_tracks.clone();
+        state.queue_index = Some(2);
+        state.current_track_id = Some(TrackId::from_raw(3));
+
+        assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(1)));
+    }
+
+    #[test]
+    fn shuffle_queue_keeps_anchor_first() {
+        let mut state = state_with_tracks();
+        state.play_mode = PlayMode::Shuffle;
+        state.loaded_tracks = vec![track(1), track(2), track(3), track(4)];
+        state.current_track_id = Some(TrackId::from_raw(3));
+        state.rebuild_queue(TrackId::from_raw(3));
+
+        assert_eq!(state.play_queue.len(), 4);
+        assert_eq!(state.play_queue[0].id, TrackId::from_raw(3));
+        assert_eq!(state.queue_index, Some(0));
+    }
+
+    #[test]
     fn shuffle_previous_pops_play_history() {
         let mut state = state_with_tracks();
         state.play_mode = PlayMode::Shuffle;
@@ -287,6 +328,10 @@ pub struct UiState {
     pub(crate) current_track_id: Option<TrackId>,
     pub(crate) play_mode: PlayMode,
     pub(crate) play_history: Vec<TrackId>,
+    /// 真实播放队列：用户主动选歌时按当前模式生成，此后「下一首/上一首」只认它。
+    pub(crate) play_queue: Vec<TrackSummary>,
+    /// 当前曲目在 `play_queue` 中的下标。
+    pub(crate) queue_index: Option<usize>,
     pub(crate) loaded_tracks: Vec<TrackSummary>,
     /// `loaded_tracks[0]` 在完整查询结果中的下标；裁剪窗口后用于保持分页语义。
     pub(crate) loaded_start: usize,
@@ -351,6 +396,8 @@ impl Default for UiState {
             current_track_id: None,
             play_mode: PlayMode::LoopAll,
             play_history: Vec::new(),
+            play_queue: Vec::new(),
+            queue_index: None,
             loaded_tracks: Vec::new(),
             loaded_start: 0,
             total_tracks: 0,
@@ -397,6 +444,8 @@ impl UiState {
         self.current_search_query = query;
         self.pending_next_track = None;
         self.play_history.clear();
+        self.play_queue.clear();
+        self.queue_index = None;
         self.loaded_tracks.clear();
         self.loaded_start = 0;
         self.total_tracks = 0;
@@ -534,6 +583,8 @@ impl UiState {
         self.library_generation = self.library_generation.wrapping_add(1);
         self.pending_next_track = None;
         self.play_history.clear();
+        self.play_queue.clear();
+        self.queue_index = None;
         self.is_loading_more = false;
         self.is_scanning = true;
         cx.notify();
@@ -738,6 +789,38 @@ impl UiState {
         self.navigate(NavState::Sidebar(item), cx);
     }
 
+    /// 让队列跟随当前曲目：已在队列里就只挪下标；不在就按当前模式重建。
+    ///
+    /// 重建只发生在「用户点了队列外的歌」这一种情况，因此翻页加载不会打断正在播放的队列。
+    fn sync_queue_with(&mut self, id: TrackId) {
+        if let Some(index) = self.play_queue.iter().position(|track| track.id == id) {
+            self.queue_index = Some(index);
+            return;
+        }
+        self.rebuild_queue(id);
+    }
+
+    /// 以 `anchor` 为基准重建队列：顺序模式按列表现序，随机模式打乱且 anchor 置顶。
+    fn rebuild_queue(&mut self, anchor: TrackId) {
+        let mut queue = self.loaded_tracks.clone();
+        if queue.is_empty() {
+            self.play_queue.clear();
+            self.queue_index = None;
+            return;
+        }
+
+        if self.play_mode == PlayMode::Shuffle {
+            use rand::seq::SliceRandom as _;
+            queue.shuffle(&mut rand::rng());
+            if let Some(position) = queue.iter().position(|track| track.id == anchor) {
+                queue.swap(0, position);
+            }
+        }
+
+        self.queue_index = queue.iter().position(|track| track.id == anchor);
+        self.play_queue = queue;
+    }
+
     pub fn on_track_changed(
         &mut self,
         id: TrackId,
@@ -757,12 +840,17 @@ impl UiState {
             }
         }
         self.current_track_id = Some(id);
+        self.sync_queue_with(id);
         cx.notify();
         self.play_request_generation
     }
 
     pub(crate) fn cycle_play_mode(&mut self, cx: &mut Context<Self>) {
         self.play_mode = self.play_mode.next();
+        // 队列必须立刻反映新模式的顺序，否则「下一首」会按旧模式走。
+        if let Some(current) = self.current_track_id {
+            self.rebuild_queue(current);
+        }
         cx.notify();
     }
 
@@ -790,6 +878,19 @@ impl UiState {
     pub(crate) fn request_previous_track(&mut self) -> Option<TrackId> {
         if self.loaded_tracks.is_empty() {
             return None;
+        }
+
+        if !self.play_queue.is_empty() {
+            let index = self.queue_index.or_else(|| {
+                self.current_track_id
+                    .and_then(|id| self.play_queue.iter().position(|track| track.id == id))
+            })?;
+            let previous = if index == 0 {
+                self.play_queue.len() - 1
+            } else {
+                index - 1
+            };
+            return Some(self.play_queue[previous].id);
         }
 
         if self.play_mode == PlayMode::Shuffle {
@@ -841,6 +942,18 @@ impl UiState {
         if automatic && self.play_mode == PlayMode::LoopOne {
             return self.current_track_id;
         }
+
+        // 有真实队列时，顺序只认队列：随机模式在生成队列时就已打乱，
+        // 因此「下一首」与「队列面板里显示的下一首」永远一致。
+        if !self.play_queue.is_empty() {
+            let index = self.queue_index.or_else(|| {
+                self.current_track_id
+                    .and_then(|id| self.play_queue.iter().position(|track| track.id == id))
+            })?;
+            let next = (index + 1) % self.play_queue.len();
+            return Some(self.play_queue[next].id);
+        }
+
         if self.play_mode == PlayMode::Shuffle {
             return self.random_track_except(self.current_track_id);
         }
