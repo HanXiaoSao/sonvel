@@ -4,14 +4,14 @@
 
 一款使用 Rust 与 [gpui-kit](https://crates.io/crates/gpui-kit) 开发的 Windows 桌面本地音乐播放器。纯原生渲染，不使用 WebView / Electron / Tauri。
 
-当前已完成 P4 界面精修、P5 内存治理与底层基建加固，并完成一轮全量代码体检与问题修复。
+当前已完成 P0–P5 全部阶段、自绘标题栏与播放条重做、D1 歌词能力与 D2 真实播放队列，并完成多轮安全复审。
 
 ## 特性
 
 ### 曲库与搜索
 
 - 扫描用户选择的音乐目录，建立本地曲库
-- SQLite + FTS5 管理曲目与索引，`PRAGMA user_version` 版本化迁移，升级不删库、不丢数据
+- SQLite 管理曲目，`PRAGMA user_version` 版本化迁移，升级不删库、不丢数据；FTS5 索引已建但查询仍走 LIKE（见已知限制）
 - 多关键词搜索，支持中文全拼 / 连写 / 首字母（「周杰伦」→ `zhou` / `jl` / `zjl`）
 - 虚拟列表滚动加载，列表封面异步缩略图（64×64、LRU 500、最多 8 并发解码）
 - 扫描完整性保护：目录不可读或扫描被取消时，不清理曲库记录，避免移动硬盘/NAS 离线误删
@@ -56,7 +56,7 @@
 | 音频 | rodio + symphonia |
 | 存储 | SQLite（bundled）+ FTS5 |
 | 元数据 | lofty |
-| 并发 | crossbeam-channel 有界通道 + 专用线程 Actor |
+| 并发 | crossbeam-channel 双通道（关键事件无界保底 + 进度有界）+ 专用线程 Actor |
 | 日志 | tracing + tracing-appender |
 
 架构分四层：`domain`（实体与端口 trait）、`application`（用例编排）、`infrastructure`（SQLite / 扫描器 / rodio / 系统集成）、`ui`（GPUI 视图与状态）。依赖方向单向，领域层不依赖具体实现。
