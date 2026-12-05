@@ -492,43 +492,22 @@ impl Root {
         // 歌词视图与播放条一起创建：事件泵要能直接更新它的当前行/词。
         let config = self.context.config.clone();
         let tokens = self.context.tokens(cx);
-        let toggle_config = config.clone();
-        let display_config = config.clone();
         let seek_progress = self.progress_bar.clone();
         let seek_ui = self.context.ui.clone();
         let seek_commands = self.context.services.player_commands.clone();
         let lyrics_view = cx.new(|_| {
-            LyricsView::new(
-                tokens,
-                move |position, app| {
-                    // send_seek_from_control 内部已处理「无音频设备」静默返回。
-                    if let Some(progress) = seek_progress.clone() {
-                        send_seek_from_control(
-                            position,
-                            progress,
-                            seek_ui.clone(),
-                            seek_commands.clone(),
-                            app,
-                        );
-                    }
-                },
-                move |app| {
-                    toggle_config.update(app, |config, _| {
-                        config.lyrics_mode = config.lyrics_mode.toggled();
-                        if let Err(error) = config.save() {
-                            tracing::warn!(error = %error, "failed to persist lyrics mode");
-                        }
-                    });
-                },
-                move |app| {
-                    display_config.update(app, |config, _| {
-                        config.lyrics_display_mode = config.lyrics_display_mode.next();
-                        if let Err(error) = config.save() {
-                            tracing::warn!(error = %error, "failed to persist lyrics display mode");
-                        }
-                    });
-                },
-            )
+            LyricsView::new(tokens, move |position, app| {
+                // send_seek_from_control 内部已处理「无音频设备」静默返回。
+                if let Some(progress) = seek_progress.clone() {
+                    send_seek_from_control(
+                        position,
+                        progress,
+                        seek_ui.clone(),
+                        seek_commands.clone(),
+                        app,
+                    );
+                }
+            })
         });
         // 只订阅配置里的歌词模式：重绘范围限制在歌词视图自身。
         lyrics_view.update(cx, |view, cx| view.watch_config(config, cx));
@@ -830,14 +809,43 @@ impl Render for Root {
                 let immersive_state = self.now_playing_state.clone();
                 let exit_state = context.ui.clone();
                 // 事件泵在 Root::new 后立即运行，这里已经有歌词视图。
-                let lyrics = self.lyrics_view.clone().unwrap_or_else(|| {
-                    cx.new(|_| LyricsView::new(tokens, |_, _| {}, |_| {}, |_| {}))
-                });
+                let lyrics = self
+                    .lyrics_view
+                    .clone()
+                    .unwrap_or_else(|| cx.new(|_| LyricsView::new(tokens, |_, _| {})));
+                let menu_config = self.context.config.clone();
+                let on_toggle_mode = move |app: &mut App| {
+                    menu_config.update(app, |config, _| {
+                        config.lyrics_mode = config.lyrics_mode.toggled();
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to persist lyrics mode");
+                        }
+                    });
+                };
+                let menu_config = self.context.config.clone();
+                let on_toggle_display = move |app: &mut App| {
+                    menu_config.update(app, |config, _| {
+                        config.lyrics_display_mode = config.lyrics_display_mode.next();
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to persist lyrics display mode");
+                        }
+                    });
+                };
                 let immersive_view = cx.new(|_| {
-                    ImmersiveView::new(immersive_state, lyrics, tokens, move |app| {
-                        exit_state.update(app, |state, cx| state.set_immersive(false, cx));
-                    })
+                    ImmersiveView::new(
+                        immersive_state,
+                        lyrics,
+                        player_bar_view.clone(),
+                        self.context.config.clone(),
+                        tokens,
+                        move |app| {
+                            exit_state.update(app, |state, cx| state.set_immersive(false, cx));
+                        },
+                        on_toggle_mode,
+                        on_toggle_display,
+                    )
                 });
+                immersive_view.update(cx, |view, cx| view.watch_config(cx));
                 self.immersive_view = Some(immersive_view.clone());
                 immersive_view
             }
@@ -1215,7 +1223,7 @@ impl Render for Root {
                         ))
                     }),
             )
-            .child(player_bar_view);
+            .when(!is_immersive, |this| this.child(player_bar_view.clone()));
 
         if is_immersive {
             root = root.child(immersive_view);

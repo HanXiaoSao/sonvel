@@ -324,16 +324,43 @@ fn split_inline_translation(text: &str) -> (String, Option<String>) {
     } else if text.contains(" / ") {
         " / "
     } else {
-        return (text.to_owned(), None);
+        return split_at_latin_cjk_boundary(text);
     };
 
     let mut parts = text.split(separator);
     let original = parts.next().unwrap_or_default().trim();
     let translated = parts.next().unwrap_or_default().trim();
     if original.is_empty() || translated.is_empty() || parts.next().is_some() {
-        return (text.to_owned(), None);
+        return split_at_latin_cjk_boundary(text);
     }
     (original.to_owned(), Some(translated.to_owned()))
+}
+
+/// 处理「英文原文 + 中文译文直接拼在一行」的歌词（常见于国内下载的 LRC）。
+///
+/// 只在「拉丁字符/空白 → 中日韩字符」的边界切一次，且两侧都非空。
+/// 纯中文行、纯英文行不会受影响。
+fn split_at_latin_cjk_boundary(text: &str) -> (String, Option<String>) {
+    let mut previous_is_latin = false;
+    for (index, character) in text.char_indices() {
+        let is_cjk = matches!(
+            character,
+            '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{3040}'..='\u{30FF}' | '\u{AC00}'..='\u{D7AF}'
+        );
+        if is_cjk && previous_is_latin {
+            let original = text[..index].trim();
+            let translated = text[index..].trim();
+            let latin_letters = original.chars().filter(|c| c.is_ascii_alphabetic()).count();
+            // 至少两个拉丁字母，避免把「1<2 的对比」这种歌词误拆。
+            if latin_letters >= 2 && !translated.is_empty() {
+                return (original.to_owned(), Some(translated.to_owned()));
+            }
+        }
+        previous_is_latin = character.is_ascii_alphanumeric()
+            || character.is_ascii_whitespace()
+            || matches!(character, '\'' | '-' | ',' | '.' | '!' | '?' | ')');
+    }
+    (text.to_owned(), None)
 }
 
 fn push_word(words: &mut Vec<(Duration, String)>, start: Duration, text: &str) {
@@ -482,6 +509,24 @@ mod tests {
         // 普通斜杠不拆。
         let plain = parse_lrc("[00:10.00]AC/DC\n");
         assert_eq!(plain.lines[0].translated_content, None);
+    }
+
+    #[test]
+    fn splits_inline_translation_without_separator() {
+        let lyrics = parse_lrc(
+            "[00:12.00]And I'll break the rules if loving you is wrong yeah 我也会不顾一切去爱你\n",
+        );
+        assert_eq!(
+            lyrics.lines[0].text(),
+            "And I'll break the rules if loving you is wrong yeah"
+        );
+        assert_eq!(
+            lyrics.lines[0].translated_content.as_deref(),
+            Some("我也会不顾一切去爱你")
+        );
+        // 纯中文行不该被切开。
+        let chinese = parse_lrc("[00:01.00]我也会不顾一切去爱你\n");
+        assert_eq!(chinese.lines[0].translated_content, None);
     }
 
     #[test]

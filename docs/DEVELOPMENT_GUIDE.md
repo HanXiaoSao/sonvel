@@ -327,6 +327,7 @@ tests/             扫描 / 迁移一致性集成测试
 - **居中高度**：行高按模式固定（单/翻译 40px，双语 56px），`refresh_layout()` 预计算 `line_tops` 前缀和；居中时查表 + `line_height/2 - viewport/2`，渲染中不累加、不测布局。
 - **真实播放队列**：`UiState.play_queue: Vec<TrackSummary>` + `queue_index`。用户点了队列外的歌才重建（顺序模式=当前列表切片；随机模式=打乱且用户点的那首置顶），翻页加载不会打断正在播放的队列；切换播放模式也会立即重建，保证「下一首」与面板显示一致。`next_track_candidate` / `request_previous_track` 队列非空时只认队列，队列为空才回退到旧行为（首次播放前）。
 - 面板宽度 360px；队列行：序号 / 标题 / 歌手 / 时长，当前曲目 accent 高亮。
+- **沉浸页（P4 大修）**：覆盖层铺满全窗口（`bottom_0` + `occlude`），Root 在沉浸态不再生成 mini bar，而是把**同一个 `PlayerBarView` Entity** 挂到沉浸页底部悬浮显示——控件位置与功能不变，只有背景变成全屏。右下角控制簇（内联 SVG）可切换播放条显隐，并打开歌词菜单（内容：原文/双语/翻译；高亮：逐行/逐字）。顶部无分割线，左上 ChevronDown 退出、右上 ArrowRight 暂作返回主界面（为将来右滑收起预留）。行高与歌词模式从 Config 读取，菜单选中态只重绘沉浸页自身。
 - **右侧面板视图切换**：头部右侧按钮在 `NowPlaying ↔ Queue` 之间切换（`UiState::toggle_right_panel_view`，不会切到隐藏态）；队列数据取 `UiState.loaded_tracks`，行点击复用 `request_track_play`。
 
 ### 5.6 窗口外壳与图标

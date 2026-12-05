@@ -19,9 +19,7 @@ use gpui_kit::{
 
 use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
 use crate::domain::lyrics::Lyrics;
-use crate::ui::components::common::{IconButtonSpec, icon_button};
 use crate::ui::context::ThemeTokens;
-use crate::ui::icons;
 
 /// 单行模式的行高。
 const LINE_HEIGHT_SINGLE: f32 = 40.0;
@@ -31,7 +29,6 @@ const LINE_HEIGHT_BILINGUAL: f32 = 56.0;
 const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(2);
 
 type SeekCallback = Arc<dyn Fn(Duration, &mut App) + 'static>;
-type ToggleCallback = Arc<dyn Fn(&mut App) + 'static>;
 
 pub(crate) struct LyricsView {
     lyrics: Option<Lyrics>,
@@ -48,18 +45,11 @@ pub(crate) struct LyricsView {
     scroll: ScrollHandle,
     tokens: ThemeTokens,
     manual_scroll_until: Option<Instant>,
-    on_toggle_mode: ToggleCallback,
-    on_toggle_display: ToggleCallback,
     on_seek: SeekCallback,
 }
 
 impl LyricsView {
-    pub(crate) fn new(
-        tokens: ThemeTokens,
-        on_seek: impl Fn(Duration, &mut App) + 'static,
-        on_toggle_mode: impl Fn(&mut App) + 'static,
-        on_toggle_display: impl Fn(&mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn new(tokens: ThemeTokens, on_seek: impl Fn(Duration, &mut App) + 'static) -> Self {
         Self {
             lyrics: None,
             is_loading: false,
@@ -72,8 +62,6 @@ impl LyricsView {
             scroll: ScrollHandle::new(),
             tokens,
             manual_scroll_until: None,
-            on_toggle_mode: Arc::new(on_toggle_mode),
-            on_toggle_display: Arc::new(on_toggle_display),
             on_seek: Arc::new(on_seek),
         }
     }
@@ -198,18 +186,6 @@ impl Render for LyricsView {
         let display_mode = self.display_mode;
         let text_size = px(15.0 * tokens.font_scale);
         let sub_size = px(13.0 * tokens.font_scale);
-
-        let (mode_icon, mode_label) = match mode {
-            LyricsMode::Line => (icons::LYRICS_WORD, "切换到逐字"),
-            LyricsMode::Word => (icons::LYRICS_LINE, "切换到逐行"),
-        };
-        let display_label = match display_mode {
-            LyricsDisplayMode::Original => "切换到双语",
-            LyricsDisplayMode::Bilingual => "切换到仅翻译",
-            LyricsDisplayMode::Translation => "切换到仅原文",
-        };
-        let on_toggle_mode = Arc::clone(&self.on_toggle_mode);
-        let on_toggle_display = Arc::clone(&self.on_toggle_display);
 
         let empty_text = if self.is_loading {
             "歌词加载中…"
@@ -343,60 +319,6 @@ impl Render for LyricsView {
             }
         };
 
-        div()
-            .w_full()
-            .h_full()
-            .flex()
-            .flex_col()
-            // 头部：独立容器 + occlude，点按钮不会穿透到歌词行。
-            .child(
-                div()
-                    .h(px(36.0))
-                    .w_full()
-                    .flex_none()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(12.0 * tokens.font_scale))
-                            .text_color(tokens.muted_foreground)
-                            .child(format!(
-                                "歌词 · {} · {}",
-                                mode.label(),
-                                display_mode.label()
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(icon_button(
-                                &tokens,
-                                IconButtonSpec::new_data(
-                                    "lyrics-display-toggle",
-                                    icons::TRANSLATE,
-                                    display_label,
-                                )
-                                .hit_size(28.0)
-                                .icon_size(16.0),
-                                move |_, app| on_toggle_display(app),
-                            ))
-                            .child(icon_button(
-                                &tokens,
-                                IconButtonSpec::new_data(
-                                    "lyrics-mode-toggle",
-                                    mode_icon,
-                                    mode_label,
-                                )
-                                .hit_size(28.0)
-                                .icon_size(16.0),
-                                move |_, app| on_toggle_mode(app),
-                            )),
-                    ),
-            )
-            .child(body)
+        div().w_full().h_full().flex().flex_col().child(body)
     }
 }
