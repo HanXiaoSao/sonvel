@@ -45,7 +45,7 @@
 - 全局快捷键默认只给三个（播放 / 暂停、上一首、下一首），其余留空由用户自行配置
 - 全局快捷键保存前冲突预检，支持「清空全部全局快捷键」
 - stdout + 按天轮转文件日志（保留 7 天），带线程信息与扫描 span
-- GitHub Actions：fmt / clippy / check / test；Dependabot 定期更新依赖
+- GitHub Actions：fmt / clippy / check / test；依赖升级由人工执行 `cargo update`（已移除 Dependabot 配置）
 - Release 构建启用 thin LTO、单 codegen 单元与符号剥离
 
 ## 技术栈
@@ -105,7 +105,7 @@ docs/              开发文档与协作规范
 
 ## 已知限制与路线
 
-- 歌词解析与沉浸页真实歌词内容仍在开发中
+- 歌词翻译（同时间戳第二行 / `原文 / 翻译`）已支持；在线歌词源、逐字动画尚未实现
 - 播放条时间文本平时不显示，仅在悬浮进度条或快捷键调节时出现
 - 桌面端无障碍标注未补齐（GPUI 提示部分元素缺少 accessibility node）
 - 持久化歌单、收藏、最近播放尚未实现
