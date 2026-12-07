@@ -79,6 +79,13 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets::new(""))
         .run(move |cx| {
             gpui_kit::init(cx);
+            // 关闭「打字时自动隐藏光标」。
+            //
+            // GPUI 默认策略是 `OnTypingAndAction`：任何产生字符的按键（`key_char` 非空）
+            // 都会调用 `hide_cursor_until_mouse_moves()`。空格也是字符键，而本应用把空格
+            // 绑成播放/暂停，于是一按空格光标就消失，必须动一下鼠标才回来。
+            // 音乐播放器没有长时间打字场景，直接关掉这个自动隐藏。
+            cx.set_cursor_hide_mode(gpui_kit::CursorHideMode::Never);
             theme::init_kit_theme(cx, ThemeChoice::parse(&config.theme));
 
             let tray = match SystemTray::initialize(event_sender.clone()) {
@@ -124,7 +131,9 @@ fn main() {
                 let context = context;
                 let tokens = context.tokens(cx);
                 sonvel::ui::window_style::sync(window, cx, tokens.is_dark);
-                let root = cx.new(|cx| Root::new(context, cx));
+                // 组合根需要窗口句柄：搜索框与窗口激活观察都依赖 `Window`，
+                // 交给 `Root::new` 之后 `render` 里不再有任何实体创建。
+                let root = cx.new(|cx| Root::new(context, window, cx));
                 root.update(cx, |root, cx| root.start_event_pump(cx));
                 root
             });

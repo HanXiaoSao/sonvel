@@ -23,10 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 与 rust-toolchain.toml 保持一致：这里显式指定版本会覆盖工具链文件，
+      # 两处必须同步改，否则「本地锁了版本、CI 仍用最新 stable」会重现
+      # 新 stable 冒出新 lint 导致 clippy -D warnings 突然失败的问题。
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
+          toolchain: "1.99.1"
           components: rustfmt, clippy
 
       - name: Cache cargo

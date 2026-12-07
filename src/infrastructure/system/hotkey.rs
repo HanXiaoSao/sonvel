@@ -5,7 +5,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread;
-use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 
@@ -73,7 +72,8 @@ fn run_hotkey_thread(
 ) {
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+        DispatchMessageW, MSG, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+        TranslateMessage, WM_QUIT,
     };
 
     let manager = match GlobalHotKeyManager::new() {
@@ -207,7 +207,17 @@ fn run_hotkey_thread(
             Err(crossbeam_channel::TryRecvError::Empty) => {}
         }
 
-        thread::sleep(Duration::from_millis(8));
+        // 阻塞到「有窗口消息」或 50ms 超时。
+        //
+        // 这里**不能**改成阻塞在 channel 上：`global_hotkey` 的 WM_HOTKEY 是投递到
+        // 本线程消息队列的，消息泵一旦停摆，全局快捷键就彻底失效。用
+        // `MsgWaitForMultipleObjectsEx` 既保持消息泵活着，又不会像 `sleep(8ms)`
+        // 那样空闲时每秒唤醒 125 次。
+        //
+        // 代价：配置类命令（换绑定、切捕获模式）最多延迟 50ms 生效，用户无感。
+        unsafe {
+            MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 50, QS_ALLINPUT, 0);
+        }
     }
 }
 

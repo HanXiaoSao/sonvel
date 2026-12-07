@@ -105,26 +105,9 @@ fn scan_indexes_tracks_and_emits_events() {
     assert_eq!(report.indexed, 2);
     assert_eq!(service.total().unwrap(), 2);
 
+    // 扫描只对外发 `LibraryChanged`：Scan* 系列事件没有消费端，已从总线删除。
     let events: Vec<AppEvent> = receiver.drain(1024);
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::ScanStarted { .. }))
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::ScanProgress { .. }))
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::ScanFinished { .. }))
-    );
-    assert!(matches!(
-        events.last(),
-        Some(AppEvent::LibraryChanged { total: 2 })
-    ));
+    assert_eq!(events, vec![AppEvent::LibraryChanged { total: 2 }]);
 
     // 同一批文件再扫一次：更新而非重复插入。
     service

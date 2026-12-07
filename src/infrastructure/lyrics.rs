@@ -405,9 +405,14 @@ fn parse_timestamp(inner: &str) -> Option<Duration> {
     if seconds >= 60 {
         return None;
     }
-    Some(Duration::from_millis(
-        minutes * 60_000 + seconds * 1_000 + millis,
-    ))
+
+    // 时间戳来自外部歌词文件，属于不可信输入：`minutes` 可以是任意位数，
+    // 直接相乘会在 debug 构建下溢出 panic。全程受检运算，超限按「无法识别」跳过。
+    let total = minutes
+        .checked_mul(60_000)?
+        .checked_add(seconds.checked_mul(1_000)?)?
+        .checked_add(millis)?;
+    Some(Duration::from_millis(total))
 }
 
 /// 识别 `[key:value]` 形式的元数据行。
@@ -549,6 +554,20 @@ mod tests {
             Some(Duration::from_millis(65_250))
         );
         assert_eq!(parse_timestamp("aa:bb"), None);
+    }
+
+    /// 歌词是不可信输入：超长分钟数曾在 debug 下触发 u64 乘法溢出 panic。
+    #[test]
+    fn lrc_timestamp_overflow_does_not_panic() {
+        // 能解析成 u64，但乘以 60000 会溢出。
+        assert_eq!(parse_timestamp("999999999999999:00"), None);
+        // 连 u64 都装不下，解析阶段就被拒绝。
+        assert_eq!(parse_timestamp("99999999999999999999:00"), None);
+
+        // 整篇解析时，溢出行按「无法识别的时间戳」跳过，其余行照常解析。
+        let lyrics = parse_lrc("[999999999999999:00]溢出行\n[00:01.00]正常一行\n");
+        assert_eq!(lyrics.lines.len(), 1);
+        assert_eq!(lyrics.lines[0].text(), "正常一行");
     }
 
     #[test]

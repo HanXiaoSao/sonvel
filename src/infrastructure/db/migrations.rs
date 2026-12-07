@@ -63,16 +63,6 @@ FROM tracks
 WHERE NOT EXISTS (SELECT 1 FROM tracks_fts WHERE tracks_fts.rowid = tracks.id);
 "#;
 
-const V3_PINYIN_COLUMNS: &str = r#"
-ALTER TABLE tracks ADD COLUMN title_pinyin TEXT NOT NULL DEFAULT '';
-ALTER TABLE tracks ADD COLUMN artist_pinyin TEXT NOT NULL DEFAULT '';
-ALTER TABLE tracks ADD COLUMN album_pinyin TEXT NOT NULL DEFAULT '';
-
-CREATE INDEX idx_tracks_title_pinyin  ON tracks (title_pinyin);
-CREATE INDEX idx_tracks_artist_pinyin ON tracks (artist_pinyin);
-CREATE INDEX idx_tracks_album_pinyin  ON tracks (album_pinyin);
-"#;
-
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -84,9 +74,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     // 旧库升级后这三列默认空串；扫描器每次扫描都会重读标签并写入拼音，
     // 因此用户重新扫描一次音乐目录即可完成回填，无需单独的迁移脚本。
+    //
+    // v3 的 SQL **不在这里**：SQLite 的 `ALTER TABLE ADD COLUMN` 不支持
+    // `IF NOT EXISTS`，必须先在事务内查 `PRAGMA table_info` 再逐列补齐，
+    // 由 `apply_v3_pinyin_columns` 执行。这条 `sql` 留空，改它不会有任何效果。
     Migration {
         version: 3,
-        sql: V3_PINYIN_COLUMNS,
+        sql: "",
     },
 ];
 

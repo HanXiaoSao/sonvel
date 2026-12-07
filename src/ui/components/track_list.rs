@@ -15,7 +15,7 @@ type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track_list(
     tokens: &ThemeTokens,
-    tracks: &[TrackSummary],
+    tracks: Arc<Vec<TrackSummary>>,
     current_search_query: &str,
     current_track_id: Option<TrackId>,
     is_loading: bool,
@@ -25,7 +25,6 @@ pub(crate) fn track_list(
 ) -> impl IntoElement {
     let row_height = px(tokens.row_height);
     let tokens = *tokens;
-    let tracks = tracks.to_vec();
     let item_count = tracks.len();
     let on_play_track: PlayCallback = Arc::new(on_play_track);
 

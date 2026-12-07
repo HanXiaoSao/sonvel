@@ -2,7 +2,7 @@
 
 > **文档约定**：本文是**唯一**的项目状态与规范来源（原 `docs/Agent 接手开发规范.md` 已合并进本文并删除）。本文是活文档，每次确认项目状态后**覆盖为最新完整版本**，不保留旧版本文件。
 > **使用方式**：接手项目先读第 0 节；改代码前读第 1.1 节与第 6 节；查历史用 `git log`，本文不再堆叠变更记录。
-> **当前版本**：`Cargo.toml` = `0.0.1`；代码基线标签 `baseline-v0.0.1`。
+> **当前版本**：`Cargo.toml` = `0.0.2`（2026-12-07）；基线标签 `baseline-v0.0.1`，版本标签 `v0.0.2`。
 
 ---
 
@@ -24,6 +24,9 @@
 | UI 外壳 | 自绘标题栏、客户区铺满、Lucide 图标体系、播放条重做（贴顶进度 / 音量滑块 / 沉浸入口）、快捷键浮层 | ✅ 完成（见 5.5.1 与 5.6） |
 | D1 歌词 | LRC / 内嵌解析、翻译、逐行逐字、双语三模式与居中滚动 | ✅ 完成 |
 | D2 播放队列 | 真实队列、顺序/随机语义、翻页续播与竞态防护、右侧队列面板 | ✅ 完成 |
+| P5 缺陷修复 | 2026-12-07 外部体检：启动刷新、队列越界取曲、队列上限、LRC 溢出、扫描互斥 | ✅ 完成（见 15 节 G8–G12） |
+| 清债 | 死代码与空转事件、热键线程忙轮询、列表整份克隆、工具链未锁 | ✅ 完成（见 15 节 G13） |
+| C3 四步 | 子视图统一在 `Root::new` 创建（G2 关闭）；`PlaybackWiring` 收敛播放签名；托盘/快捷键合并；`render` 拆成 8 个方法（本体 62 行）；播放编排搬到 `ui/playback.rs`（app.rs 1102 行，Root 字段私有） | ✅ 完成（2026-12-07） |
 
 ### 0.2 下一步（按顺序，不要跳）
 
@@ -37,17 +40,22 @@
 | 6 | D1 歌词（解析 / 逐字 / 翻译 / 三模式） | 沉浸页曾是「歌词功能开发中」占位 | ✅ 已完成 |
 | 7 | D2 真实播放队列 | 队列面板曾读列表切片，与播放顺序可能不一致 | ✅ 已完成 |
 | 8 | P5 安全整改（WAL / 总线 / 配置 / 路径 / 无设备降级） | 复审发现的数据安全与并发隐患 | ✅ 已完成 |
-| 9 | 推送到 GitHub | 本地仓库已建立，硬盘坏了仍会全丢 | ✅ 已完成（`main` = `c8b81e7`） |
-| 10 | 下一个产品任务（待定） | D1/D2 已闭环；候选：持久化歌单、逐字卡拉 OK 动画、G7 无障碍标注 | AI / 用户商定 |
+| 9 | 推送到 GitHub | 本地仓库已建立，硬盘坏了仍会全丢 | ✅ 已完成（`main` 已推送至远端，版本标签 `v0.0.2`） |
+| 10 | P5 核心缺陷修复（G8–G12） | 首次启动列表不刷新、队列越界静默失败、LRC 溢出 panic、并发扫描互删，都是用户可见或数据安全问题 | ✅ 已完成（2026-12-07） |
+| 11 | 清债（G13） | 死代码与空转事件会误导后续维护者，热键线程 125 次/秒空转，列表整份克隆，工具链未锁 | ✅ 已完成（2026-12-07） |
+| 12 | C3 第三步：`render_*` 拆分 | `render` 曾近 300 行，布局与状态读取混在一起 | ✅ 已完成（2026-12-07，本体 62 行） |
+| 13 | C3 第四步：播放编排物理搬迁 + 封装修复 | app.rs 体积过大，跨模块 impl 曾把 Root 字段放宽为 pub(crate) | ✅ 已完成（2026-12-07，app.rs 1102 行，字段恢复私有） |
+| 14 | 下一个产品任务（待定） | D1/D2 已闭环；候选：持久化歌单、逐字卡拉 OK 动画、G7 无障碍标注 | AI / 用户商定 |
 
 **暂缓**：C1 压测与 trigram 搜索选型。当前曲库 323 首，`LIKE` 全表扫描无感知，等上万首再动（见 14.2）。
 
-### 0.3 最近一次体检结论（2026-12-04，二次）
+### 0.3 最近一次体检结论（2026-12-07，三次）
 
-- `cargo check --all-targets`、`cargo clippy --all-targets -D warnings`、`cargo fmt --all --check` 全部通过，**零警告**。
-- 7 条红线逐条核对无违规：`unwrap` / `expect` 仅存在于 `#[cfg(test)]`；`cx.theme()` 仅出现在 `ui/context.rs` 生成 `ThemeTokens` 处；无硬编码色值；无 tokio；`println!` 仅 `main.rs` 的 `eprintln!` 启动兜底。
-- 规模：`src/` 49 个文件、约 10.0k 行；测试 26 个。
-- 遗留问题见第 15 节。
+- **验证四件套全过**：`cargo check --all-targets`、`cargo clippy --all-targets -D warnings`、`cargo fmt --all --check` 零警告；`cargo test --all-targets` **47 passed / 1 ignored**（忽略的是需要真实声卡的 `player::tests::actor_starts_and_accepts_stop`）。
+- 规模：`src/` 55 个文件、约 13.2k 行（含各模块内测试）；测试 48 个。
+- 本次修掉 5 个用户可见缺陷与数据安全问题（G8–G12），并完成一轮清债（G13）：删除空转事件与死代码、热键线程改阻塞等待、列表数据改 `Arc` 共享、工具链锁定。
+- C3 四步已完成：`render` 不再创建实体（G2 关闭）、播放签名收敛、`render_*` 拆分（本体 62 行）、播放编排搬到 `ui/playback.rs`（见 14.2）。
+- 已关闭的历史遗留：C3 / 死代码 / 工具链未锁均已解决；仍遗留的是 G5（FTS5 索引只写不读）、G7（无障碍标注）与 C1（搜索压测与 trigram 选型），见第 15 节与 14.2。
 
 ---
 
@@ -66,11 +74,11 @@
 
 | 谁 | 可执行 |
 |---|---|
-| AI 助手 | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --all --check`、`cargo test`（2026-12-05 用户授权，助手可自行跑测试） |
-| **用户** | `cargo run`、`cargo build`、`dev.ps1`、任何实机验证 |
+| AI 助手 | **验证四件套**：`cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --all --check`、`cargo test --all-targets` |
+| **用户** | `cargo run`（程序层面的实机验证）、`cargo build`、`dev.ps1` |
 
-- 助手**不得**运行程序或创建临时工程；**`cargo test` 已授权，改完应自行运行并回执结果**，不再需要请用户代跑。
-- 仍不允许 `cargo run` / `cargo build` 等会启动程序或产生构建产物的实机操作。
+- **分工固定（2026-12-07 用户确认）**：四件套由助手在每次改动后**自行跑完并回执**，用户不再代跑测试；用户只负责 `cargo run` 实机验证交互、观感与音质。
+- 助手**不得**运行 `cargo run` / `cargo build`，也不得创建临时工程或启动程序。
 - **禁止提权**：严禁 `sudo` / `runas` / 管理员权限执行任何命令。遇到权限错误（如 os error 5）立即停止并汇报，不得擅自提升 ACL 或更改文件权限。
 - 不创建临时项目、验证工程或 sandbox 副本；验证代码只写进正式项目。
 
@@ -84,12 +92,12 @@
 
 1. **修改文件**：列出被修改 / 新增的文件。
 2. **核心改动**：简述改了哪个签名、加了哪个结构体（不贴大段代码）。
-3. **验证结果**：贴 `cargo check` 结果（通过零警告 / 具体报错）。
+3. **验证结果**：贴验证四件套结果（check / clippy / fmt / test），失败项要贴具体报错。
 4. **等待确认**：明确说明本步已完成，是否继续下一步。
 
 **版本控制**
 
-- 项目已纳入 Git（`main` 分支），基线标签 `baseline-v0.0.1`（P0–P5 完成、体检通过的状态）。
+- 项目已纳入 Git（`main` 分支），基线标签 `baseline-v0.0.1`（P0–P5 完成、体检通过的状态），版本标签 `v0.0.2`（本次发布）。
 - 每次改动前工作区应干净；改坏了用 `git checkout .` 撤销，需要回到基线用 `git reset --hard baseline-v0.0.1`。
 - `.gitattributes` 已锁定 LF 换行（`dev.ps1` 除外），避免 Windows 下 `core.autocrlf` 制造整文件假差异。
 
@@ -218,7 +226,8 @@ tests/             扫描 / 迁移一致性集成测试
 
 ### 5.2 事件总线与并发
 
-- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。总线采用**非阻塞双通道**：关键事件（切歌、状态变化、播放结束/失败、Seek 完成）走**无界通道**，后台线程永不阻塞、事件永不丢弃；进度事件（`ScanProgress` / `PlaybackProgress`）走 `bounded(100)`，满了直接丢弃（下一帧必有新值）。发送时分配全局序号，消费端 `EventReceiver::drain` 按序号归并两通道，**先后顺序与单通道时一致**，不会出现「旧进度覆盖新状态」。
+- `AppEvent` 是跨线程通知通道；后台任务不直接访问 UI。总线采用**非阻塞双通道**：关键事件（播放状态变化、播放结束/失败、Seek 完成、曲库变更）走**无界通道**，后台线程永不阻塞、事件永不丢弃；进度事件（`PlaybackProgress`）走 `bounded(100)`，满了直接丢弃（下一帧必有新值）。发送时分配全局序号，消费端 `EventReceiver::drain` 按序号归并两通道，**先后顺序与单通道时一致**，不会出现「旧进度覆盖新状态」。
+- `AppEvent` 只保留**确有消费端**的变体。2026-12-07 清债删除了 `ScanStarted` / `ScanProgress` / `ScanFinished` / `TrackChanged` / `TrackRejected`：它们要么没有生产端，要么发出去没人接，属于纯空转。新增事件时先确认消费端在哪，不要先建通道再找用途。
 - 播放命令通过专用 `PlayerCommand` 通道进入 `PlayerActor`；输出流与 `Sink` 只由 Actor 线程持有。Actor 仅依赖 `Box<dyn AudioOutputPort>`，具体实现为 `RodioAudioOutput`；因 `OutputStream` 不 `Send`，端口在 Actor 专属线程内实例化，外部无法接触 `rodio` 类型。Seek 在 Actor 内清空 Sink、重开当前文件并通过 `Source::skip_duration` 重建解码源；Actor 记录偏移用于进度快照。带请求 ID 的 Seek 完成事件用于确认进度条解锁，丢弃旧进度和过期确认。用户 Stop 与自然结束使用不同事件语义，避免手动停止触发自动连播。
 - 播放状态机为 `Stopped / Loading / Playing / Paused / Error`：`play()` 先进入 `Loading`，成功转 `Playing`；解码或设备失败时发出 `PlaybackFailed { path, reason }` 并停在 `Error`，与用户主动 Stop 区分。首次播放失败会调用 `AudioOutputPort::recover()` 重建输出流并重试一次，用于默认设备切换或拔出后的恢复。UI 发送播放命令统一使用 `send_timeout(50ms)`，Actor 卡顿时返回错误而不是冻结界面。
 - 托盘菜单回调只向 `AppEvent` 发送命令，UI 事件泵在 UI 线程执行窗口及播放操作；托盘句柄由 GPUI App Global 持有，随应用生命周期释放。托盘依赖精确锁定为 `tray-icon = 0.24.2`，关闭默认 features。
@@ -227,7 +236,7 @@ tests/             扫描 / 迁移一致性集成测试
 - 应用内按键由 Root 的 GPUI `on_key_down` 处理，并忽略 `KeyDownEvent::is_held` 重复事件；搜索框获得焦点或快捷键正在捕获时不处理，避免影响文本输入。设置页分为两个可滚动区块，支持捕获、清除、分区还原默认、重复校验及显式保存。
 - 焦点管理：Root 持有 `FocusHandle` 并实现 `Focusable`，根容器 `.track_focus()`；点击列表 / 空白处时 `window.focus(&root_focus, app)` 显式把焦点归还 Root，不再调用 `window.blur(cx)`。后者会让整个窗口失焦，导致应用内快捷键失效。
 - 快捷键保存前通过 `HotkeyCommand::ProbeBindings` 预检：后台临时卸载当前全局热键、试注册候选键位、全部注销并恢复原配置；注册失败则拦截保存并提示「注册失败（可能被其他软件占用）」，不写配置。设置页另提供「清空全部全局快捷键」按钮，走同一保存 / 预检链路作为冲突退路。运行期注册失败通过 `AppEvent::HotkeyRegistrationFailed` 返回 UI，并以红色提示。
-- `Throttled` 用于发送侧节流高频事件；扫描进度目标为 10Hz。
+- `Throttled` 用于发送侧节流高频事件；扫描器内部仍按 10Hz 节流进度回调，但该回调当前没有消费端（界面未做进度条）。
 - 不引入 tokio；后台工作使用 GPUI 后台执行器或专用线程，避免阻塞 UI executor。
 
 ### 5.3 配置与数据目录
@@ -253,6 +262,8 @@ tests/             扫描 / 迁移一致性集成测试
 - V1 / V2 使用 `CREATE ... IF NOT EXISTS` 与 `INSERT ... WHERE NOT EXISTS` 保证幂等；V3 因 SQLite 不支持 `ADD COLUMN IF NOT EXISTS`，在事务内检查 `PRAGMA table_info(tracks)` 后逐列补齐 `title_pinyin` / `artist_pinyin` / `album_pinyin` 并建索引。旧库升级不丢失已扫描曲目，拼音列默认空串，重新扫描即回填。
 - `loaded_tracks` 配合 `loaded_start` 做滑动窗口裁剪：当前曲目上下各保留 200 首，总上限 600，避免长时间滚动导致列表数据无界增长。
 - 扫描完成后使用 `seen_paths` 与 `remove_missing_under` 清理死链，但**仅当 `ScanOutcome.complete == true`**（所有可访问目录完整遍历）时才执行。不可读子目录、目录条目错误或取消都会标记不完整并跳过清理，避免移动硬盘/NAS 短暂离线导致误删；路径另经 `Path::starts_with` 边界校验，禁止误删扫描根目录外或兄弟目录数据。
+- **扫描互斥**：`LibraryService` 用 `AtomicBool` + RAII `ScanGuard`（`compare_exchange` 抢闸、`Drop` 释放）保证同一时刻只有一次扫描。两次并发扫描各持一份 `seen_paths`，会把对方刚入库的记录当成「文件已删除」清掉，因此第二个请求直接返回 `LibraryError::ScanAlreadyRunning`：启动扫描静默跳过，设置页扫描提示「曲库正在扫描中，请稍候」。
+- **扫描完成刷新**：`LibraryService` 在扫描末尾发 `AppEvent::LibraryChanged`，`Root::apply_event` 消费后调用 `UiState::reload_library()` 重拉第一页。该方法只重置分页（清列表与游标、推进 `library_generation`），**保留当前搜索词与 `play_queue`**——用户正在搜索或播放时，扫描结束不应把搜索结果和队列一起清掉。手动扫描由 `scan_library` 自行收尾，事件侧检测到 `is_scanning` 就跳过，避免两条路径互相推进代次、作废对方的加载结果。
 
 ### 5.5 UI 性能与交互
 
@@ -260,7 +271,9 @@ tests/             扫描 / 迁移一致性集成测试
 - `PlayerBarState` 与曲库 `UiState` 分离；高频播放快照只重绘播放条/进度条，播放时间文本按整秒变化更新。
 - 进度条轨道使用主题 `border`，播放进度与滑块使用主题 `accent`，确保暗色主题下保持可见且不硬编码颜色。
 - 进度条用 GPUI Window 级 mouse move/up 监听持续处理拖动；Windows 后端在按下时捕获鼠标，即使鼠标移出进度条或应用窗口仍能收到移动与释放事件。寻轨进度只按鼠标 X 和进度条实际 bounds 映射。
-- 播放队列上下文使用当前 `loaded_tracks` 与搜索条件；分页期间的下一首请求暂存为 pending navigation，页面追加后恢复。列表循环、单曲循环和随机模式由 `UiState` 计算，随机模式使用精确锁定的 `rand`；随机上一首从有界播放历史栈回退。
+- 播放队列是 `UiState.play_queue`（真实播放顺序，随机模式在生成队列时就已打乱，因此面板显示与「下一首」永远一致）；分页期间的下一首请求暂存为 pending navigation，页面追加后恢复。列表循环、单曲循环和随机模式由 `UiState` 计算，随机模式使用精确锁定的 `rand`；随机上一首从有界播放历史栈回退。
+- `play_queue` 上限 `MAX_PLAY_QUEUE = 1000`：翻页追加后调用 `trim_play_queue()` 收敛，**只截当前曲目之前**（已播部分）并同步左移 `queue_index`；极端情况（当前曲目就在队头、可删部分不够）改为截尾，绝不把正在播放的曲目挤出队列。
+- 播放取曲采用三级查找：`loaded_tracks` → `play_queue` → `LibraryService::get_track_summary`（异步查库兜底）。队列项即使已滑出 600 条列表窗口也能直接播；内存里确实没有时（如搜索把当前曲目过滤出列表）回库取一次读模型，不静默丢弃播放请求。异步兜底期间用 `play_intent_seq` 代次校验，用户连点不会出现「先点的后播」。
 - 播放路径查找由后台执行器处理，播放请求使用代次校验丢弃过期结果；自然播放结束还会核对当前播放代次，用户切歌或主动 Stop 后不会误触发旧曲目的自动连播。
 - 进度条拖动只更新独立 `ProgressBarState`；松开鼠标时才发送一次 Seek 命令。播放/暂停、上一首/下一首、模式切换和音量调整均只通过 `PlayerCommand` 控制 Actor；`PlayerCommand::Stop` 仍在 Actor 层保留，但界面自 2026-12-04 起不再提供停止按钮。
 - 当前播放曲目在虚拟列表中高亮；高频进度快照不会更新曲库 `UiState`，避免触发整表重绘。
@@ -295,7 +308,7 @@ tests/             扫描 / 迁移一致性集成测试
 
 ### 5.7 歌词解析（D1 基础设施）
 
-- 数据模型在 `domain/lyrics.rs`：`LyricLine { timestamp, content }`、`Lyrics { lines }`（按时间升序），并提供 `index_at(position)` 供后续渲染做二分查找；**不含任何 UI 类型**。
+- 数据模型在 `domain/lyrics.rs`：`LyricLine { start, end, words, translated_content }`、`Lyrics { lines }`（按时间升序），并提供 `index_at(position)` 供渲染做二分查找；**不含任何 UI 类型**。
 - 解析在 `infrastructure/lyrics.rs`，统一入口：
   ```rust
   pub fn load_lyrics(audio_path: &Path) -> Result<Option<Lyrics>, LyricsError>
@@ -305,6 +318,7 @@ tests/             扫描 / 迁移一致性集成测试
 - **编码**：先按 UTF-8 解码，失败回退 GB18030（GBK 超集）。中文歌词文件大量是 GBK，只按 UTF-8 会整篇乱码。为此引入直接依赖 `encoding_rs`（本就在依赖树中）。
 - 内嵌标签：`ItemKey::Lyrics`，回退 `ItemKey::UnsyncLyrics`；标签读取失败只打 `debug` 并返回 `Ok(None)`，不影响曲目本身。
 - 已知边界：无时间戳的纯文本内嵌歌词（部分 USLT）解析后为空，当前按「没有歌词」处理；要显示这类歌词需另设计非同步歌词的滚动策略。
+- **健壮性**：歌词是外部不可信输入。`parse_timestamp` 全程使用 `checked_mul` / `checked_add`，超长分钟数（如 `[999999999999999:00]`）溢出时返回 `None`，该行按「无法识别的时间戳」跳过——绝不允许溢出 panic（`unwrap_used` / `expect_used` / `panic` 已在 `Cargo.toml` 中 deny）。
 
 ### 5.7.1 逐字歌词与 LyricsView
 
@@ -385,7 +399,9 @@ tests/             扫描 / 迁移一致性集成测试
 
 ### 7.2 编译与依赖锁
 
-- `Cargo.toml` 直接依赖使用 `=` 精确锁定版本；Dependabot 按周检查 cargo、按月检查 actions，弥补长期冻结。
+- `Cargo.toml` 直接依赖使用 `=` 精确锁定版本；依赖升级由人工执行 `cargo update`（已移除 Dependabot 配置）。
+- **工具链锁定**：`rust-toolchain.toml` 固定为 `1.99.1`（= 最近一次四件套通过的版本），`.github/workflows/ci.yml` 的 `toolchain` 必须同步。依赖全锁、工具链却跟随 stable 的话，新版本新增的 clippy lint 会让 `clippy -D warnings` 在没有任何代码改动时突然失败。升级方式：改这两处 → 重跑四件套 → 单独提交。
+- `Cargo.toml` 的 `rust-version = "1.89"` 声明的是**最低支持版本**，与上面锁定的**验证版本**是两件事。
 - 发布构建使用 `lto = "thin"`、`codegen-units = 1`、`strip = true` 收敛体积与性能；不启用 `panic = "abort"`，避免影响 GPUI 的错误恢复路径。
 - `[profile.dev]` 使用 `opt-level = 1`；第三方依赖使用 `opt-level = 2`。
 - `libsqlite3-sys` 在开发配置关闭调试符号，规避 MSVC 编译 bundled SQLite 时的调试记录问题。
@@ -564,7 +580,7 @@ tests/             扫描 / 迁移一致性集成测试
 | P1 | 无 CI、无 release profile | 回归成本高，发布体积/性能未收敛 | ✅ 已修 |
 | P2 | 搜索为 `LIKE '%kw%'` 全表扫描，拼音索引实际失效 | 5 万首规模搜索变慢 | ⏸ 暂缓（曲库规模未到） |
 | P2 | 事件队列满时可能丢弃关键事件 | 极端情况下 UI 状态与引擎不同步 | ✅ 已修 |
-| P2 | `app.rs` 巨型 `render` 与多参数自由函数 | 维护成本高、改动易回归 | ⬜ 未做（C3） |
+| P2 | `app.rs` 巨型 `render` 与多参数自由函数 | 维护成本高、改动易回归 | ✅ 已修（C3 四步，见 14.2） |
 | P2 | `UiState` 混合曲库/队列/导航职责 | 测试与演进成本上升 | ⬜ 未做（C4） |
 | P2 | 缩略图任务无取消与并发上限 | 快速滚动时浪费解码、旧任务空跑 | ✅ 已修 |
 | P3 | 缺迁移/扫描一致性测试、`rust-toolchain`、依赖更新机器人、日志 span | 工程化收尾项 | ✅ 已修 |
@@ -591,13 +607,14 @@ tests/             扫描 / 迁移一致性集成测试
   3. 用 `EXPLAIN QUERY PLAN` 验证是否走索引，用 1K / 10K / 50K 三档数据记录 p50/p95。
 - **注意**：项目此前从 FTS5 退回 `LIKE`，是因为默认分词对中文效果差；直接恢复默认 FTS5 会退化，必须先验证 trigram。
 
-#### `app.rs` 体积与 `render` 复杂度（未做，C3）
+#### `app.rs` 体积与 `render` 复杂度（三步已做完，C3）
 
-- **位置**：`ui/app.rs`（约 1.4k 行）；`render` 内同时做窗口激活观察、首帧数据加载、多个子 Entity 懒初始化与整页布局；`toggle_playback` / `previous_track` / `next_track` / `request_track_play` 等为 7~8 参数的自由函数。
-- **修复方向（渐进，不一次性重写）**：
-  1. 把播放控制自由函数收敛为 `PlaybackController`（普通结构体，不新增线程），持有命令通道、UiState、LibraryService 句柄；
-  2. `render` 按「顶栏 / 主区 / 播放条 / 覆盖层」拆成 `fn render_*`；
-  3. 懒初始化与首帧加载移出 `render`，放到构造或窗口事件。
+- **位置**：`ui/app.rs`（1072 行）+ `ui/playback.rs`（406 行）。
+- **第一步（2026-12-07）**：`render` 不再创建任何 Entity。所有子视图统一在 `Root::new` 建好，字段从 `Option<Entity<_>>` 收敛为 `Entity<_>`；窗口激活观察与首屏加载分别移到 `Root::new` 与 `start_event_pump`。**G2 随之关闭**。
+- **第二步（2026-12-07）**：引入 `PlaybackWiring`（`Clone`，6 个句柄），8 个播放编排函数收敛为 `&PlaybackWiring` + 少量业务参数；托盘菜单与全局快捷键合并到 `Root::apply_transport(TransportAction, &mut App)`。
+- **第三步（2026-12-07）**：`render` 拆出 `sync_view_tokens` / `render_title_bar` / `render_app_bar` / `render_body` / `render_main_content` / `render_settings` / `render_track_list` / `queue_data`，以及两个纯元素函数 `render_hotkey_osd` / `render_toast`。`render` 本体 **62 行**，只剩 Flex 组合与浮层叠加。
+- **第四步（2026-12-07）**：物理搬迁。`PlaybackWiring` / `TransportAction` / 8 个播放自由函数 / `format_clock` 搬到 `ui/playback.rs`；只保留薄薄一层 `use`，渲染函数一个没搬。`app.rs` 从 1441 行降到 1102 行，达成 <1100 的量级目标（实际 1102，未为凑整删减有效代码）。
+- **封装修复（2026-12-07）**：搬迁时曾为跨模块 inherent impl 把 `Root` 的 5 个字段改成 `pub(crate)`，这是破窗。现在 `playback.rs` 里**没有 `impl Root`**：`apply_transport` 改为纯函数 `(&PlaybackWiring, window_focused, TransportAction, &mut App)`，`wiring()` 留在 app.rs 内部读取私有字段并打包。`Root` 的字段**全部恢复私有**；`PlaybackWiring` 作为纯粹的数据载体仍是 `pub(crate)` 字段。
 
 #### 全局快捷键默认值冲突（已修，G6）
 
@@ -697,14 +714,20 @@ tests/             扫描 / 迁移一致性集成测试
 
 ## 15. 当前已知问题与不一致
 
-> 2026-12-04 二次体检确认。修完一项就把状态改为 ✅ 并从第 0.2 节移除对应行。
+> 2026-12-04 二次体检 + 2026-12-07 三次体检（外部架构师复审）确认。修完一项就把状态改为 ✅ 并从第 0.2 节移除对应行。
 
 | 编号 | 问题 | 位置 | 处理方式 | 状态 |
 |---|---|---|---|---|
 | G1 | README 宣称「播放队列查看」，实际右面板队列页是占位文字 | `README.md` / `ui/components/queue_panel.rs` | 先改为「按播放顺序自动连播」，D2 已实装真实队列并接入面板 | ✅ 已修 |
-| G2 | `render()` 首帧有副作用（注册窗口激活观察、触发首次分页加载） | `ui/app.rs` | 属 C3 重构范围；当前有 flag 保护只执行一次，不影响功能 | ⬜ 已知技术债 |
+| G2 | `render()` 首帧有副作用（注册窗口激活观察、触发首次分页加载、懒创建子 Entity） | `ui/app.rs` | 子视图统一在 `Root::new` 创建（字段 `Option<Entity>` → `Entity`），窗口激活观察移到 `new`、首屏加载移到 `start_event_pump`；`render` 只剩布局 | ✅ 已修（2026-12-07） |
 | G3 | 内存无实测基线 | 第 11 节 | 已实测并建立回归基线；50MB 硬目标取消，改为「体验优先、尽量低」 | ✅ 已修 |
-| G4 | 本地仓库已建立但未推送远端 | Git | `main` 已推送至 `https://github.com/HanXiaoSao/sonvel`（`c8b81e7`） | ✅ 已闭环 |
+| G4 | 本地仓库已建立但未推送远端 | Git | `main` 已推送至 `https://github.com/HanXiaoSao/sonvel`，版本标签 `v0.0.2` | ✅ 已闭环 |
 | G5 | FTS5 索引只写不读：每次 upsert 都 DELETE + INSERT，生产查询却全走 `LIKE` | `infrastructure/db/track_repo.rs::sync_fts` / `build_track_search_sql` | 跟随 C1 一起处理：要么切 trigram 让索引有用，要么删掉写入省 IO。323 首无感，不提前优化 | ⬜ 暂缓 |
 | G6 | 默认全局快捷键两两冲突：`Prev` 与 `SeekBackward` 都是 `Ctrl+Alt+Left`，`Next` 与 `SeekForward` 都是 `Ctrl+Alt+Right` | `base/config.rs` | 默认全局键改为只提供播放/暂停与上下首三个，其余留空；v2→v3 迁移清理旧重复项；补 5 条单测 | ✅ 已修 |
 | G7 | GPUI 提示根元素与图标按钮缺 accessibility node（`FocusId(1)` has no element id and no role） | `ui/app.rs` 根容器、`components/common.rs` 图标按钮 | 图标按钮已有 tooltip 文案，可复用为 a11y label；INFO 级不影响功能，低优先级 | ⬜ 低优先 |
+| G8 | 启动自动扫描完成后列表不刷新：`LibraryChanged` 有生产端、无消费端，首帧读到空库后 `has_total_tracks` 已置 true，不再重试 | `ui/app.rs::apply_event`、`ui/state.rs` | 新增 `LibraryChanged` 分支 → `reload_library()`：只重置分页并重拉第一页，**保留搜索词与播放队列**；手动扫描由 `scan_library` 收尾，事件侧跳过以免互相作废代次 | ✅ 已修（2026-12-07） |
+| G9 | 队列越界点击 / 自动续播静默失败：`request_track_play` 只在 600 条 `loaded_tracks` 窗口里找曲目，找不到直接 return | `ui/app.rs` | 三级查找 `loaded_tracks` → `play_queue` → `LibraryService::get_track_summary` 异步兜底；新增 `play_intent_seq` 代次校验防连点乱序 | ✅ 已修（2026-12-07） |
+| G10 | `play_queue` 只增不减：每翻一页都往队尾 push，长时间播放内存与队列面板渲染都会顶不住 | `ui/state.rs` | 上限 `MAX_PLAY_QUEUE = 1000`；只截当前曲目之前并同步 `queue_index`，极端情况（当前在队头）截尾保住当前与后续 | ✅ 已修（2026-12-07） |
+| G11 | LRC 超长分钟数 `minutes * 60_000` 在 debug 下溢出 panic（歌词是不可信输入，违反无 panic 红线） | `infrastructure/lyrics.rs::parse_timestamp` | 全程 `checked_mul` / `checked_add`，溢出返回 `None`，该行按「无法识别的时间戳」跳过 | ✅ 已修（2026-12-07） |
+| G12 | 启动扫描与手动扫描可并发：两次扫描各持一份 `seen_paths`，`remove_missing_under` 会互删对方刚入库的记录 | `application/library.rs` | `AtomicBool` + RAII `ScanGuard` 互斥；新增 `LibraryError::ScanAlreadyRunning`，启动扫描静默跳过，设置页扫描给 toast | ✅ 已修（2026-12-07） |
+| G13 | 死代码与空转事件：`Scan*` / `TrackChanged` / `TrackRejected` 事件无消费端，`UiAction` 三个变体、`search_query`、`common.rs` 六个组件函数、`V3_PINYIN_COLUMNS` 均无人调用；热键线程 8ms 忙轮询；`track_list` 每次渲染整份克隆列表；工具链跟随 stable | 多处 | 删除死代码并同步 `tests/library_scan.rs` 断言；`sleep(8ms)` → `MsgWaitForMultipleObjectsEx(0, null, 50, QS_ALLINPUT, 0)`（保持 WM_HOTKEY 消息泵活着）；`loaded_tracks` 改 `Arc<Vec<TrackSummary>>`；工具链与 CI 同锁 `1.99.1` | ✅ 已修（2026-12-07） |

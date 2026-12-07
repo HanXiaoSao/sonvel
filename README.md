@@ -4,7 +4,7 @@
 
 一款使用 Rust 与 [gpui-kit](https://crates.io/crates/gpui-kit) 开发的 Windows 桌面本地音乐播放器。纯原生渲染，不使用 WebView / Electron / Tauri。
 
-当前已完成 P0–P5 全部阶段、自绘标题栏与播放条重做、D1 歌词能力与 D2 真实播放队列，并完成多轮安全复审。
+**当前版本 0.0.2**（2026-12-07）。已完成 P0–P5 全部阶段、自绘标题栏与播放条重做、D1 歌词能力与 D2 真实播放队列，并完成多轮安全复审、技术债清理与 UI 分层重构。
 
 ## 特性
 
@@ -15,6 +15,7 @@
 - 多关键词搜索，支持中文全拼 / 连写 / 首字母（「周杰伦」→ `zhou` / `jl` / `zjl`）
 - 虚拟列表滚动加载，列表封面异步缩略图（64×64、LRU 500、最多 8 并发解码）
 - 扫描完整性保护：目录不可读或扫描被取消时，不清理曲库记录，避免移动硬盘/NAS 离线误删
+- 扫描互斥：启动扫描与手动扫描不会并发互删记录；扫描完成后列表自动刷新并保留当前搜索词
 
 ### 播放
 
@@ -23,6 +24,7 @@
 - 快捷键调音量 / 进度时在窗口内浮出数值提示（仅在窗口聚焦时显示）
 - 播放状态机：`Stopped / Loading / Playing / Paused / Error`
 - 音频设备切换或拔出后自动重建输出流并重试一次
+- 播放队列上限 1000 首：只截断当前曲目之前的部分，长时播放内存有界；三级查找保证队列越界点击与搜索过滤后重播都能正常播放
 - 播放失败、扫描失败通过全局 toast 提示，失败原因中文化，不再只留终端日志
 
 ### 界面
@@ -46,6 +48,7 @@
 - 全局快捷键保存前冲突预检，支持「清空全部全局快捷键」
 - stdout + 按天轮转文件日志（保留 7 天），带线程信息与扫描 span
 - GitHub Actions：fmt / clippy / check / test；依赖升级由人工执行 `cargo update`（已移除 Dependabot 配置）
+- 工具链由 `rust-toolchain.toml` 锁定为 Rust 1.99.1，CI 使用同一版本；依赖全部用 `=` 精确锁定
 - Release 构建启用 thin LTO、单 codegen 单元与符号剥离
 
 ## 技术栈
@@ -63,7 +66,7 @@
 
 ## 开发环境
 
-- Rust 1.89 或更新版本（Edition 2024）
+- Rust **1.99.1**（由 `rust-toolchain.toml` 自动切换；`Cargo.toml` 的 MSRV 声明为 1.89，Edition 2024）
 - Windows 与 Visual Studio C++ Build Tools（构建 GPUI 与 bundled SQLite）
 
 ## 常用命令
@@ -94,7 +97,7 @@ src/
   domain/          实体、值对象、端口 trait（TrackRepository / TrackScanner / AudioOutputPort）
   application/     曲库扫描编排、分页查询、正在播放详情
   infrastructure/  SQLite、扫描器、rodio 输出、系统托盘与全局热键、封面提取
-  ui/              GPUI 视图、状态、主题、组件
+  ui/              GPUI 视图、状态、主题、组件（app.rs 只做组合，播放编排在 playback.rs）
 tests/             扫描与扫描完整性集成测试（迁移 / 搜索 / 队列测试位于 src 各模块内）
 docs/              开发文档与协作规范
 ```

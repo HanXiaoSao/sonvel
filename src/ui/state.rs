@@ -14,6 +14,9 @@ const PLAY_HISTORY_LIMIT: usize = 500;
 const MAX_LOADED_TRACKS: usize = 600;
 const LOADED_WINDOW: usize = 200;
 const NAV_HISTORY_LIMIT: usize = 64;
+/// 播放队列上限。顺序播放翻页时会把新曲目接到队尾，不设上限的话
+/// 队列会随播放时长无限增长（内存与队列面板的渲染都顶不住）。
+const MAX_PLAY_QUEUE: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
@@ -24,9 +27,10 @@ pub enum PanelKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{PlayMode, UiState};
+    use super::{MAX_PLAY_QUEUE, PlayMode, UiState};
     use crate::base::id::TrackId;
     use crate::domain::track::TrackSummary;
+    use std::sync::Arc;
     use std::time::Duration;
 
     fn track(id: i64) -> TrackSummary {
@@ -41,7 +45,7 @@ mod tests {
 
     fn state_with_tracks() -> UiState {
         let mut state = UiState::default();
-        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.loaded_tracks = Arc::new(vec![track(1), track(2), track(3)]);
         state.current_track_id = Some(TrackId::from_raw(3));
         state.current_offset = state.loaded_tracks.len();
         state.total_tracks = state.loaded_tracks.len();
@@ -62,7 +66,7 @@ mod tests {
     #[test]
     fn stale_pending_page_is_discarded_after_user_action() {
         let mut state = state_with_tracks();
-        state.play_queue = state.loaded_tracks.clone();
+        state.play_queue = (*state.loaded_tracks).clone();
         state.pending_next_track = Some(true);
         state.pending_page_generation = Some(state.queue_generation);
         assert!(!state.pending_page_is_stale());
@@ -80,10 +84,10 @@ mod tests {
     fn queue_drives_next_and_previous() {
         let mut state = state_with_tracks();
         state.play_mode = PlayMode::LoopAll;
-        state.loaded_tracks = vec![track(1), track(2), track(3)];
+        state.loaded_tracks = Arc::new(vec![track(1), track(2), track(3)]);
         state.current_track_id = Some(TrackId::from_raw(2));
         // 队列为空时按历史行为回退；这里手动建立真实队列。
-        state.play_queue = state.loaded_tracks.clone();
+        state.play_queue = (*state.loaded_tracks).clone();
         state.queue_index = Some(1);
 
         assert_eq!(
@@ -96,8 +100,8 @@ mod tests {
     #[test]
     fn queue_wraps_at_the_end() {
         let mut state = state_with_tracks();
-        state.loaded_tracks = vec![track(1), track(2), track(3)];
-        state.play_queue = state.loaded_tracks.clone();
+        state.loaded_tracks = Arc::new(vec![track(1), track(2), track(3)]);
+        state.play_queue = (*state.loaded_tracks).clone();
         state.queue_index = Some(2);
         state.current_track_id = Some(TrackId::from_raw(3));
 
@@ -108,7 +112,7 @@ mod tests {
     fn shuffle_queue_keeps_anchor_first() {
         let mut state = state_with_tracks();
         state.play_mode = PlayMode::Shuffle;
-        state.loaded_tracks = vec![track(1), track(2), track(3), track(4)];
+        state.loaded_tracks = Arc::new(vec![track(1), track(2), track(3), track(4)]);
         state.current_track_id = Some(TrackId::from_raw(3));
         state.rebuild_queue(TrackId::from_raw(3));
 
@@ -143,6 +147,42 @@ mod tests {
         state.active_playback_generation = Some(2);
         assert!(state.is_active_playback_request());
     }
+
+    #[test]
+    fn play_queue_trim_keeps_current_and_future_tracks() {
+        // 当前曲目在队尾附近：只截掉已播过的队头，下标同步左移。
+        let mut state = UiState {
+            play_queue: (1..=1005).map(track).collect(),
+            queue_index: Some(1000),
+            current_track_id: Some(TrackId::from_raw(1001)),
+            ..UiState::default()
+        };
+
+        state.trim_play_queue();
+
+        assert_eq!(state.play_queue.len(), MAX_PLAY_QUEUE);
+        assert_eq!(state.queue_index, Some(995));
+        assert_eq!(state.play_queue[995].id, TrackId::from_raw(1001));
+        assert_eq!(
+            state.play_queue.last().map(|item| item.id),
+            Some(TrackId::from_raw(1005)),
+            "截头不能动到当前曲目之后的顺序"
+        );
+
+        // 极端情况：当前曲目就在队头，前面无可删，只能截尾，绝不能删当前曲目。
+        let mut head = UiState {
+            play_queue: (1..=1005).map(track).collect(),
+            queue_index: Some(0),
+            current_track_id: Some(TrackId::from_raw(1)),
+            ..UiState::default()
+        };
+
+        head.trim_play_queue();
+
+        assert_eq!(head.play_queue.len(), MAX_PLAY_QUEUE);
+        assert_eq!(head.queue_index, Some(0));
+        assert_eq!(head.play_queue[0].id, TrackId::from_raw(1));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -167,16 +207,6 @@ impl PlayMode {
             Self::LoopAll => "列表循环",
             Self::LoopOne => "单曲循环",
             Self::Shuffle => "随机",
-        }
-    }
-}
-
-impl PanelKind {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Hidden => Self::NowPlaying,
-            Self::NowPlaying => Self::Queue,
-            Self::Queue => Self::Hidden,
         }
     }
 }
@@ -340,7 +370,6 @@ pub struct UiState {
     pub sidebar_selection: SidebarItem,
     pub settings_tab: SettingsTab,
     pub nav_history: Vec<NavState>,
-    pub search_query: String,
     pub(crate) current_search_query: String,
     pub(crate) current_track_id: Option<TrackId>,
     pub(crate) play_mode: PlayMode,
@@ -349,7 +378,9 @@ pub struct UiState {
     pub(crate) play_queue: Vec<TrackSummary>,
     /// 当前曲目在 `play_queue` 中的下标。
     pub(crate) queue_index: Option<usize>,
-    pub(crate) loaded_tracks: Vec<TrackSummary>,
+    /// 当前列表窗口。用 `Arc<Vec<_>>` 而不是裸 `Vec`：列表每帧都要把数据交给
+    /// `uniform_list` 的 `'static` 闭包，裸 `Vec` 只能整份克隆，Arc 只加引用计数。
+    pub(crate) loaded_tracks: Arc<Vec<TrackSummary>>,
     /// `loaded_tracks[0]` 在完整查询结果中的下标；裁剪窗口后用于保持分页语义。
     pub(crate) loaded_start: usize,
     pub(crate) total_tracks: usize,
@@ -361,6 +392,9 @@ pub struct UiState {
     has_total_tracks: bool,
     library_generation: u64,
     play_request_generation: u64,
+    /// 每次发起播放意图时自增。异步补全曲目信息期间用户若又点了别的歌，
+    /// 回来时代次已经变化，旧请求直接丢弃，避免「先点的后播」。
+    play_intent_seq: u64,
     active_playback_generation: Option<u64>,
     pending_next_track: Option<bool>,
     /// 发起翻页时的队列代次；用户切歌 / 重建队列会推进代次，使旧的等待结果作废。
@@ -381,7 +415,6 @@ impl std::fmt::Debug for UiState {
             .field("sidebar_selection", &self.sidebar_selection)
             .field("settings_tab", &self.settings_tab)
             .field("nav_history_len", &self.nav_history.len())
-            .field("search_query", &self.search_query)
             .field("current_search_query", &self.current_search_query)
             .field("current_track_id", &self.current_track_id)
             .field("play_mode", &self.play_mode)
@@ -411,14 +444,13 @@ impl Default for UiState {
             sidebar_selection: SidebarItem::LocalMusic,
             settings_tab: SettingsTab::Library,
             nav_history: Vec::new(),
-            search_query: String::new(),
             current_search_query: String::new(),
             current_track_id: None,
             play_mode: PlayMode::LoopAll,
             play_history: Vec::new(),
             play_queue: Vec::new(),
             queue_index: None,
-            loaded_tracks: Vec::new(),
+            loaded_tracks: Arc::new(Vec::new()),
             loaded_start: 0,
             total_tracks: 0,
             current_offset: 0,
@@ -429,6 +461,7 @@ impl Default for UiState {
             has_total_tracks: false,
             library_generation: 0,
             play_request_generation: 0,
+            play_intent_seq: 0,
             active_playback_generation: None,
             pending_next_track: None,
             pending_page_generation: None,
@@ -462,13 +495,12 @@ impl UiState {
             return;
         }
 
-        self.search_query.clone_from(&query);
         self.current_search_query = query;
         self.invalidate_pending_page();
         self.play_history.clear();
         self.play_queue.clear();
         self.queue_index = None;
-        self.loaded_tracks.clear();
+        Arc::make_mut(&mut self.loaded_tracks).clear();
         self.loaded_start = 0;
         self.total_tracks = 0;
         self.current_offset = 0;
@@ -495,9 +527,38 @@ impl UiState {
             .min(self.loaded_tracks.len() - 1);
         let keep = end.saturating_sub(start) + 1;
 
-        self.loaded_tracks.drain(..start);
-        self.loaded_tracks.truncate(keep);
+        let tracks = Arc::make_mut(&mut self.loaded_tracks);
+        tracks.drain(..start);
+        tracks.truncate(keep);
         self.loaded_start = self.loaded_start.saturating_add(start);
+    }
+
+    /// 把播放队列收敛到 [`MAX_PLAY_QUEUE`] 以内。
+    ///
+    /// 只从**当前曲目之前**截断：那部分已经播过，删掉不影响「下一首」。
+    /// 截断后同步左移 `queue_index`，否则下标会指向错误的歌。
+    /// 极端情况（当前曲目就在队头、可删部分不够）改为截尾，保住当前曲目与后续顺序。
+    fn trim_play_queue(&mut self) {
+        let len = self.play_queue.len();
+        if len <= MAX_PLAY_QUEUE {
+            return;
+        }
+
+        let mut excess = len - MAX_PLAY_QUEUE;
+        let removable = self.queue_index.unwrap_or(0).min(excess);
+        if removable > 0 {
+            self.play_queue.drain(..removable);
+            if let Some(index) = self.queue_index.as_mut() {
+                *index -= removable;
+            }
+            excess -= removable;
+        }
+
+        if excess > 0 {
+            // 当前曲目在队头附近，前面没有可删的；只能丢弃尾部未播部分，
+            // 绝不能把正在播放的曲目挤出队列。
+            self.play_queue.truncate(MAX_PLAY_QUEUE);
+        }
     }
 
     pub(crate) fn load_next_page(&mut self, cx: &mut Context<Self>) {
@@ -555,7 +616,7 @@ impl UiState {
                             state.total_tracks = offset.saturating_add(page_len);
                             state.has_total_tracks = true;
                         }
-                        state.loaded_tracks.extend(tracks);
+                        Arc::make_mut(&mut state.loaded_tracks).extend(tracks);
                         state.trim_loaded_tracks();
                         state.is_loading_more = false;
                         cx.notify();
@@ -620,38 +681,37 @@ impl UiState {
                 })
                 .await;
 
-            if let Err(error) = &result {
-                tracing::error!(error = %error, "library scan failed");
+            // 已有扫描在跑（启动扫描未结束）：不是故障，提示用户稍候即可。
+            let already_running = matches!(&result, Err(LibraryError::ScanAlreadyRunning));
+            match &result {
+                Ok(_) | Err(LibraryError::ScanAlreadyRunning) => {}
+                Err(error) => tracing::error!(error = %error, "library scan failed"),
             }
 
             if let Err(error) = this.update(cx, |state, cx| {
+                // 先无条件复位：即使代次已过期，也不能让界面永远停在「扫描中」。
+                state.is_scanning = false;
+
                 if state.library_generation != generation {
+                    cx.notify();
                     return;
                 }
 
-                state.library_generation = state.library_generation.wrapping_add(1);
-                state.is_scanning = false;
-                state.pending_next_track = None;
-                state.loaded_tracks.clear();
-                state.loaded_start = 0;
-                state.total_tracks = 0;
-                state.current_offset = 0;
-                state.is_loading_more = false;
-                state.has_total_tracks = false;
+                if already_running {
+                    state.pending_toast = Some("曲库正在扫描中，请稍候".to_owned());
+                    cx.notify();
+                    return;
+                }
+
+                state.invalidate_pending_page();
+                state.clear_page_state();
+                cx.notify();
                 state.load_next_page(cx);
             }) {
                 tracing::debug!(error = %error, "library scan completed after the UI state was dropped");
             }
         })
         .detach();
-    }
-
-    pub fn cycle_right_panel(&mut self) {
-        self.right_panel = self.right_panel.next();
-    }
-
-    pub fn set_right_panel(&mut self, panel: PanelKind) {
-        self.right_panel = panel;
     }
 
     pub fn toggle_left_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -796,13 +856,32 @@ impl UiState {
             self.apply_search(String::new(), cx);
             return;
         }
-        self.loaded_tracks.clear();
+        self.clear_page_state();
+        cx.notify();
+        self.load_next_page(cx);
+    }
+
+    /// 清空分页游标并推进代次，让在途的旧页结果失效。
+    ///
+    /// 只碰「列表分页」相关字段：搜索词、播放队列、当前曲目都保持原样。
+    fn clear_page_state(&mut self) {
+        Arc::make_mut(&mut self.loaded_tracks).clear();
         self.loaded_start = 0;
         self.total_tracks = 0;
         self.current_offset = 0;
         self.is_loading_more = false;
         self.has_total_tracks = false;
         self.library_generation = self.library_generation.wrapping_add(1);
+    }
+
+    /// 曲库内容变化（扫描入库完成）后重新加载第一页。
+    ///
+    /// 与 [`Self::reset_list_for_navigation`] 的区别：**保留当前搜索词**，
+    /// 用户正在搜东西时扫描结束不该把搜索框和结果一起清掉；也**保留播放队列**，
+    /// 启动扫描可能在用户正在播放时结束，清队列会把「下一首 / 上一首」弄断。
+    pub(crate) fn reload_library(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_pending_page();
+        self.clear_page_state();
         cx.notify();
         self.load_next_page(cx);
     }
@@ -824,7 +903,7 @@ impl UiState {
 
     /// 以 `anchor` 为基准重建队列：顺序模式按列表现序，随机模式打乱且 anchor 置顶。
     fn rebuild_queue(&mut self, anchor: TrackId) {
-        let mut queue = self.loaded_tracks.clone();
+        let mut queue = (*self.loaded_tracks).clone();
         if queue.is_empty() {
             self.play_queue.clear();
             self.queue_index = None;
@@ -954,11 +1033,13 @@ impl UiState {
 
         // 新一页加载完成后把曲目接到队列尾部，保证续播顺序与面板显示一致。
         if !self.play_queue.is_empty() {
-            for track in &self.loaded_tracks {
+            for track in self.loaded_tracks.iter() {
                 if !self.play_queue.iter().any(|item| item.id == track.id) {
                     self.play_queue.push(track.clone());
                 }
             }
+            // 追加后立刻收敛长度，队列不会随播放时长无限增长。
+            self.trim_play_queue();
         }
 
         if let Some(id) = self.next_track_candidate(automatic) {
@@ -1044,6 +1125,29 @@ impl UiState {
 
     pub(crate) fn is_current_play_request(&self, id: TrackId, generation: u64) -> bool {
         self.current_track_id == Some(id) && self.play_request_generation == generation
+    }
+
+    /// 登记一次播放意图，返回本次代次。
+    pub(crate) fn begin_play_intent(&mut self) -> u64 {
+        self.play_intent_seq = self.play_intent_seq.wrapping_add(1);
+        self.play_intent_seq
+    }
+
+    /// 异步补全曲目信息返回后，用它判断用户是否已经发起了新的播放意图。
+    pub(crate) fn is_current_play_intent(&self, intent: u64) -> bool {
+        self.play_intent_seq == intent
+    }
+
+    /// 取播放所需的列表读模型。
+    ///
+    /// 先查当前列表窗口，再查播放队列：队列里的曲目可能早已滑出 600 条窗口，
+    /// 但队列本身就持有完整的 `TrackSummary`，不必再回数据库。
+    pub(crate) fn track_summary(&self, id: TrackId) -> Option<TrackSummary> {
+        self.loaded_tracks
+            .iter()
+            .find(|track| track.id == id)
+            .or_else(|| self.play_queue.iter().find(|track| track.id == id))
+            .cloned()
     }
 
     pub(crate) fn mark_playback_started(&mut self, id: TrackId, generation: u64) {

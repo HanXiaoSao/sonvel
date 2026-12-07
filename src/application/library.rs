@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::base::bus::{self, AppEvent, EventSender};
 use crate::base::id::TrackId;
@@ -19,6 +20,10 @@ pub enum LibraryError {
     Scanner(#[from] ScannerError),
     #[error("track not found: {0}")]
     TrackNotFound(TrackId),
+    /// 已有扫描在跑。扫描会写库并按 `seen_paths` 清理记录，
+    /// 两次并发扫描会互相把对方刚入库的曲目当成「已删除」，必须互斥。
+    #[error("a library scan is already running")]
+    ScanAlreadyRunning,
 }
 
 /// 右侧「正在播放」面板需要的曲目详情。
@@ -36,6 +41,23 @@ pub struct LibraryService {
     repository: Arc<dyn TrackRepository>,
     scanner: Arc<dyn TrackScanner>,
     events: EventSender,
+    /// 扫描闸门：同一时刻只允许一次扫描。用原子标志而不是 `Mutex`，
+    /// 是因为这里要「抢不到就立刻拒绝」，而不是排队等待。
+    scanning: AtomicBool,
+}
+
+/// 扫描闸门的 RAII 守卫。
+///
+/// `scan()` 里有多个 `?` 提前返回点，手写复位迟早会漏一个；
+/// 交给 `Drop` 保证任何退出路径都会释放闸门。
+struct ScanGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for ScanGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
 }
 
 impl LibraryService {
@@ -48,7 +70,18 @@ impl LibraryService {
             repository,
             scanner,
             events,
+            scanning: AtomicBool::new(false),
         }
+    }
+
+    /// 抢占扫描闸门；已有扫描在跑时返回 [`LibraryError::ScanAlreadyRunning`]。
+    fn begin_scan(&self) -> Result<ScanGuard<'_>, LibraryError> {
+        self.scanning
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| LibraryError::ScanAlreadyRunning)?;
+        Ok(ScanGuard {
+            flag: &self.scanning,
+        })
     }
 
     pub fn total(&self) -> Result<u64, LibraryError> {
@@ -92,25 +125,40 @@ impl LibraryService {
         })
     }
 
+    /// 按 ID 取播放需要的列表读模型。
+    ///
+    /// 用于「曲目已滑出列表窗口、内存里查不到」时兜底：仍然要能播，不能静默丢弃。
+    pub fn get_track_summary(&self, id: TrackId) -> Result<TrackSummary, LibraryError> {
+        let track = self
+            .repository
+            .find(id)?
+            .ok_or(LibraryError::TrackNotFound(id))?;
+        let metadata = track.metadata;
+        Ok(TrackSummary {
+            id: track.id,
+            title: metadata.title,
+            artist: metadata.artist.unwrap_or_else(|| UNKNOWN_ARTIST.to_owned()),
+            album: metadata.album.unwrap_or_else(|| UNKNOWN_ALBUM.to_owned()),
+            duration: Duration::from_millis(u64::from(metadata.duration_ms)),
+        })
+    }
+
     /// 同步扫描并入库。阻塞调用方，UI 请用 [`Self::spawn_scan`]。
+    ///
+    /// 同一时刻只允许一次扫描：两次扫描各持一份 `seen_paths`，
+    /// 并发时会把对方刚入库的曲目当成「文件已删除」清理掉。
     pub fn scan(
         &self,
         roots: &[PathBuf],
         control: &ScanControl,
     ) -> Result<ScanReport, LibraryError> {
+        let _guard = self.begin_scan()?;
         let roots_to_clean: Vec<_> = roots.iter().filter(|root| root.is_dir()).cloned().collect();
-        bus::emit(&self.events, AppEvent::ScanStarted { roots: roots.len() });
         let started = Instant::now();
 
-        let outcome = self.scanner.scan(roots, control, &mut |progress| {
-            bus::emit(
-                &self.events,
-                AppEvent::ScanProgress {
-                    discovered: progress.discovered,
-                    processed: progress.processed,
-                },
-            );
-        })?;
+        // 扫描进度目前没有消费端（界面未做进度条），不往总线发空转事件；
+        // 需要进度展示时再把回调接上。
+        let outcome = self.scanner.scan(roots, control, &mut |_| {})?;
 
         let report = outcome.report;
         let upsert = self.repository.upsert_batch(&outcome.tracks)?;
@@ -133,21 +181,14 @@ impl LibraryService {
 
         tracing::info!(
             discovered = report.discovered,
+            indexed = upsert.total(),
+            skipped = report.skipped,
             inserted = upsert.inserted,
             updated = upsert.updated,
             failed = report.failed,
             total,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "library scan finished"
-        );
-        bus::emit(
-            &self.events,
-            AppEvent::ScanFinished {
-                discovered: report.discovered,
-                indexed: upsert.total(),
-                skipped: report.skipped,
-                failed: report.failed,
-                elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            },
         );
         bus::emit(&self.events, AppEvent::LibraryChanged { total });
 
@@ -169,6 +210,10 @@ impl LibraryService {
                 let _entered = span.enter();
                 match service.scan(&roots, &control) {
                     Ok(_) | Err(LibraryError::Scanner(ScannerError::Cancelled)) => {}
+                    // 启动扫描撞上用户手动扫描：不是故障，静默跳过即可。
+                    Err(LibraryError::ScanAlreadyRunning) => {
+                        tracing::info!("another library scan is running; skipping background scan");
+                    }
                     Err(error) => {
                         tracing::warn!("library scan failed: {error}");
                         bus::emit(

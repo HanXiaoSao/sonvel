@@ -1,4 +1,12 @@
 [toolchain]
-channel = "stable"
+# 锁定实际验证过的版本，不用 "stable"。
+#
+# 依赖全部用 `=` 精确锁定，工具链若跟随 stable 漂移，新版本新增的 clippy lint
+# 会让 `cargo clippy -- -D warnings` 在没有任何代码改动的情况下突然失败。
+# 升级方式：改这里 + 同步 `.github/workflows/ci.yml` 的 `toolchain`，再跑一遍四件套。
+#
+# 注意：`Cargo.toml` 的 `rust-version = "1.89"` 是「最低支持版本」，与本文件
+# 「验证版本」是两件事，不要混为一谈。
+channel = "1.99.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

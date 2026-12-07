@@ -15,8 +15,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use crate::base::config::HotkeyAction;
-use crate::base::id::TrackId;
-use crate::base::time::Timestamp;
 
 #[derive(Debug)]
 pub enum PlayerCommand {
@@ -84,24 +82,14 @@ impl Default for PlaybackSnapshot {
 }
 
 /// 后台 → UI 的唯一事件枚举。
+///
+/// 只保留**确有消费端**的事件：曾经有 `ScanStarted` / `ScanProgress` / `ScanFinished` /
+/// `TrackChanged` / `TrackRejected`，但 UI 从未消费，属于纯空转，已删除。
+/// 扫描进度目前不做界面展示，需要时再加，不要先建通道再找用途。
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
-    /// 扫描开始。
-    ScanStarted { roots: usize },
-    /// 扫描进度，按固定间隔节流上报，避免刷屏。
-    ScanProgress { discovered: u64, processed: u64 },
-    /// 扫描完成。
-    ScanFinished {
-        discovered: u64,
-        indexed: usize,
-        skipped: usize,
-        failed: usize,
-        elapsed_ms: u64,
-    },
     /// 曲库内容发生变化，UI 据此重新拉取列表。
     LibraryChanged { total: u64 },
-    /// 当前播放曲目发生变化。
-    TrackChanged(TrackId),
     /// 播放进度或状态更新。
     PlaybackProgress(PlaybackSnapshot),
     /// 播放状态发生变化。
@@ -128,12 +116,6 @@ pub enum AppEvent {
     },
     /// 扫描整体失败（目录不可读、数据库错误等）。
     ScanFailed { reason: String },
-    /// 单条曲目无法解析，仅用于诊断面板。
-    TrackRejected {
-        path: PathBuf,
-        reason: String,
-        at: Timestamp,
-    },
 }
 
 /// 双通道：关键事件无界（不丢、不阻塞），进度事件有界（可丢、可溢出）。
@@ -228,16 +210,13 @@ pub fn channel() -> (EventSender, EventReceiver) {
 }
 
 fn is_low_value(event: &AppEvent) -> bool {
-    matches!(
-        event,
-        AppEvent::ScanProgress { .. } | AppEvent::PlaybackProgress(_)
-    )
+    matches!(event, AppEvent::PlaybackProgress(_))
 }
 
 /// 发送事件。**全程不阻塞后台线程。**
 ///
 /// 两类事件走两条通道，边界在发送时划清（并在发送时打上全局序号）：
-/// - 进度事件（`ScanProgress` / `PlaybackProgress`）走**有界**通道，满了就丢，
+/// - 进度事件（`PlaybackProgress`）走**有界**通道，满了就丢，
 ///   因为下一帧必然会有更新值，旧值没有保留价值；
 /// - 关键事件（切歌、状态变化、播放结束、失败、Seek 完成等）走**无界**通道，
 ///   既不阻塞也不会被丢弃，UI 状态永远能对齐。
