@@ -15,9 +15,20 @@ use crate::ui::theme::{ThemeChoice, control_radius};
 
 pub use crate::ui::state::SettingsTab;
 
-type TabChangeCallback = Arc<dyn Fn(SettingsTab, &mut App) + 'static>;
 type ThemeChangeCallback = Arc<dyn Fn(ThemeChoice, &mut App) + 'static>;
 type LyricColorCallback = Arc<dyn Fn(Option<String>, &mut App) + 'static>;
+type ToggleCallback = Arc<dyn Fn(bool, &mut App) + 'static>;
+
+/// 启动与关闭行为开关：三个布尔值 + 各自回调。
+#[derive(Clone)]
+pub struct BehaviorSettings {
+    pub auto_scan: bool,
+    pub launch_on_startup: bool,
+    pub minimize_to_tray: bool,
+    pub on_auto_scan: ToggleCallback,
+    pub on_launch_on_startup: ToggleCallback,
+    pub on_minimize_to_tray: ToggleCallback,
+}
 
 /// 歌词配色：当前值 + 两个回调（`None` 表示恢复跟随主题）。
 #[derive(Clone)]
@@ -47,12 +58,11 @@ pub fn settings_view(
     theme_choice: ThemeChoice,
     lyric_colors: LyricColorSettings,
     hotkey_settings: gpui_kit::Entity<HotkeySettings>,
-    on_tab_change: impl Fn(SettingsTab, &mut App) + 'static,
     on_theme_change: impl Fn(ThemeChoice, &mut App) + 'static,
+    behavior: BehaviorSettings,
     on_select_dir: impl Fn(&mut App) + 'static,
     on_scan: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
-    let text_size = px(13.0 * tokens.font_scale);
     let title_size = px(21.0 * tokens.font_scale);
     let path_text = library_path
         .map(|path| path.to_string_lossy().into_owned())
@@ -63,7 +73,6 @@ pub fn settings_view(
         "扫描音乐目录"
     };
     let tokens = *tokens;
-    let on_tab_change: TabChangeCallback = Arc::new(on_tab_change);
     let on_theme_change: ThemeChangeCallback = Arc::new(on_theme_change);
 
     let content = match selected_tab {
@@ -72,45 +81,106 @@ pub fn settings_view(
             .flex()
             .flex_col()
             .gap_3()
-            .rounded(control_radius(tokens.control_style))
-            .border(px(1.0))
-            .border_color(tokens.border)
-            .bg(tokens.surface)
-            .p_4()
+            .child(section_title(tokens, "音乐库"))
             .child(
                 div()
-                    .text_size(text_size)
-                    .text_color(tokens.foreground)
-                    .child("音乐库"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0 * tokens.font_scale))
-                    .text_color(tokens.muted_foreground)
-                    .child(path_text),
-            )
-            .child(
-                div()
+                    .w_full()
                     .flex()
-                    .gap_2()
-                    .child(
+                    .flex_col()
+                    .rounded(control_radius(tokens.control_style))
+                    .border(px(1.0))
+                    .border_color(tokens.border)
+                    .bg(tokens.surface)
+                    .px_4()
+                    .child(setting_row(
+                        tokens,
+                        "音乐目录",
+                        path_text,
                         Button::new("select-music-directory")
-                            .label("选择文件夹")
+                            .label("更改目录")
                             .on_click(move |_, _, app| on_select_dir(app)),
-                    )
+                    ))
+                    .child(divider(tokens))
+                    .child(setting_row(
+                        tokens,
+                        "启动时自动扫描",
+                        "每次启动后在后台比对目录，新增与删除的曲目自动入库。",
+                        toggle_switch(tokens, "toggle-auto-scan", behavior.auto_scan, {
+                            let on_toggle = Arc::clone(&behavior.on_auto_scan);
+                            move |value, app| on_toggle(value, app)
+                        }),
+                    ))
+                    .child(divider(tokens))
                     .child(
-                        Button::new("scan-music-directory")
-                            .label(button_label)
-                            .primary()
-                            .disabled(is_scanning || library_path.is_none())
-                            .on_click(move |_, _, app| on_scan(app)),
+                        div().flex().justify_end().py_3().child(
+                            Button::new("scan-music-directory")
+                                .label(button_label)
+                                .primary()
+                                .disabled(is_scanning || library_path.is_none())
+                                .on_click(move |_, _, app| on_scan(app)),
+                        ),
                     ),
             )
             .into_any_element(),
         SettingsTab::Appearance => {
-            appearance_view(tokens, theme_choice, on_theme_change, lyric_colors)
+            appearance_view(tokens, theme_choice, on_theme_change, lyric_colors).into_any_element()
         }
+        SettingsTab::CloseToTray => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_title(tokens, "启动与关闭"))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(control_radius(tokens.control_style))
+                    .border(px(1.0))
+                    .border_color(tokens.border)
+                    .bg(tokens.surface)
+                    .px_4()
+                    .child(setting_row(
+                        tokens,
+                        "开机自动运行",
+                        "写入当前用户的启动项，登录 Windows 后自动打开。",
+                        toggle_switch(
+                            tokens,
+                            "toggle-launch-on-startup",
+                            behavior.launch_on_startup,
+                            {
+                                let on_toggle = Arc::clone(&behavior.on_launch_on_startup);
+                                move |value, app| on_toggle(value, app)
+                            },
+                        ),
+                    ))
+                    .child(divider(tokens))
+                    .child(setting_row(
+                        tokens,
+                        "关闭主窗口时最小化到托盘",
+                        "关闭后从托盘菜单恢复；当前实现为最小化窗口，进程不退出。",
+                        toggle_switch(
+                            tokens,
+                            "toggle-minimize-to-tray",
+                            behavior.minimize_to_tray,
+                            {
+                                let on_toggle = Arc::clone(&behavior.on_minimize_to_tray);
+                                move |value, app| on_toggle(value, app)
+                            },
+                        ),
+                    )),
+            )
+            .into_any_element(),
         SettingsTab::Hotkeys => hotkey_settings.into_any_element(),
+        SettingsTab::About => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(section_title(tokens, "关于 sonvel"))
+            .child(about_view(tokens))
+            .into_any_element(),
     };
 
     div()
@@ -126,96 +196,19 @@ pub fn settings_view(
             div()
                 .text_size(title_size)
                 .text_color(tokens.foreground)
-                .child("设置"),
+                .child(selected_tab.label()),
         )
         .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.0))
-                .gap_5()
-                .child(settings_nav(tokens, selected_tab, on_tab_change))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .min_h(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .child(content),
-                ),
+            div().flex().flex_1().min_h(px(0.0)).child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(content),
+            ),
         )
-}
-
-fn settings_nav(
-    tokens: ThemeTokens,
-    selected_tab: SettingsTab,
-    on_tab_change: TabChangeCallback,
-) -> impl IntoElement {
-    let items = [
-        (
-            "settings-nav-library",
-            "音乐库",
-            SettingsTab::Library,
-            SettingsTab::Library == selected_tab,
-        ),
-        (
-            "settings-nav-appearance",
-            "外观",
-            SettingsTab::Appearance,
-            SettingsTab::Appearance == selected_tab,
-        ),
-        (
-            "settings-nav-hotkeys",
-            "快捷键",
-            SettingsTab::Hotkeys,
-            SettingsTab::Hotkeys == selected_tab,
-        ),
-    ];
-
-    let mut nav = div().w(px(168.0)).flex_none().flex().flex_col().gap_2();
-
-    for (id, label, tab, selected) in items {
-        let on_tab_change = Arc::clone(&on_tab_change);
-        let mut item = div()
-            .id(id)
-            .w_full()
-            .h(px(38.0))
-            .px_3()
-            .flex()
-            .items_center()
-            .rounded(control_radius(tokens.control_style))
-            .border(px(1.0))
-            .border_color(if selected {
-                tokens.accent
-            } else {
-                tokens.border
-            })
-            .bg(if selected {
-                tokens.accent.opacity(0.14)
-            } else {
-                tokens.surface
-            })
-            .text_size(px(13.0 * tokens.font_scale))
-            .text_color(if selected {
-                tokens.accent
-            } else {
-                tokens.foreground
-            })
-            .hover(move |style| {
-                style.bg(if selected {
-                    tokens.accent.opacity(0.18)
-                } else {
-                    tokens.hover
-                })
-            })
-            .child(label);
-
-        item = item.on_click(move |_, _, app| on_tab_change(tab, app));
-        nav = nav.child(item);
-    }
-
-    nav
 }
 
 fn appearance_view(
@@ -417,5 +410,163 @@ fn theme_card(
                 .text_size(px(12.0 * tokens.font_scale))
                 .text_color(tokens.muted_foreground)
                 .child(choice.description()),
+        )
+}
+
+/// 「关于」分组。
+fn about_view(tokens: ThemeTokens) -> impl IntoElement {
+    let hint_size = px(12.0 * tokens.font_scale);
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(control_radius(tokens.control_style))
+        .border(px(1.0))
+        .border_color(tokens.border)
+        .bg(tokens.surface)
+        .p_4()
+        .child(
+            div()
+                .text_size(px(15.0 * tokens.font_scale))
+                .text_color(tokens.foreground)
+                .child("sonvel"),
+        )
+        .child(info_row(tokens, "版本", env!("CARGO_PKG_VERSION")))
+        .child(info_row(tokens, "仓库", "github.com/HanXiaoSao/sonvel"))
+        .child(info_row(tokens, "许可", "MIT License"))
+        .child(info_row(tokens, "数据目录", "%LOCALAPPDATA%\\sonvel"))
+        .child(
+            div()
+                .text_size(hint_size)
+                .text_color(tokens.muted_foreground)
+                .child("本地音乐播放器 · Rust + GPUI 原生渲染，不使用 WebView"),
+        )
+}
+
+/// 「标签 —— 值」一行，设置页与关于页共用。
+fn info_row(tokens: ThemeTokens, label: &'static str, value: &'static str) -> impl IntoElement {
+    let text_size = px(13.0 * tokens.font_scale);
+
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(text_size)
+                .text_color(tokens.muted_foreground)
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(text_size)
+                .text_color(tokens.foreground)
+                .child(value),
+        )
+}
+
+/// 分组标题：左侧 2px 主色竖条 + 粗体文字。
+fn section_title(tokens: ThemeTokens, title: &'static str) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(2.0))
+                .h(px(14.0))
+                .rounded_full()
+                .bg(tokens.accent),
+        )
+        .child(
+            div()
+                .text_size(px(14.0 * tokens.font_scale))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.foreground)
+                .child(title),
+        )
+}
+
+/// 设置项之间的极浅分割线。
+fn divider(tokens: ThemeTokens) -> impl IntoElement {
+    div().w_full().h(px(1.0)).bg(tokens.border.opacity(0.5))
+}
+
+/// 一行设置项：左侧「标题 + 说明」，右侧控件。
+fn setting_row(
+    tokens: ThemeTokens,
+    title: &'static str,
+    description: impl Into<gpui_kit::SharedString>,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    let description = description.into();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .py_3()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_color(tokens.foreground)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0 * tokens.font_scale))
+                        .text_color(tokens.muted_foreground)
+                        .child(description),
+                ),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// 胶囊拨动开关：圆角轨道 + 圆形滑块，开=主色。
+///
+/// 没做位移动画：GPUI 的过渡要靠 `with_animation` 加状态机，本轮只保证
+/// 状态与外观正确，动画等 UI 稳定后再补。
+fn toggle_switch(
+    tokens: ThemeTokens,
+    id: &'static str,
+    on: bool,
+    on_toggle: impl Fn(bool, &mut App) + 'static,
+) -> impl IntoElement {
+    const TRACK_W: f32 = 36.0;
+    const TRACK_H: f32 = 20.0;
+    const KNOB: f32 = 16.0;
+    let knob_left = if on { TRACK_W - KNOB - 2.0 } else { 2.0 };
+
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(TRACK_W))
+        .h(px(TRACK_H))
+        .relative()
+        .rounded_full()
+        .bg(if on {
+            tokens.accent
+        } else {
+            tokens.foreground.opacity(0.20)
+        })
+        .cursor_pointer()
+        .on_click(move |_, _, app| on_toggle(!on, app))
+        .child(
+            div()
+                .absolute()
+                .top(px(2.0))
+                .left(px(knob_left))
+                .w(px(KNOB))
+                .h(px(KNOB))
+                .rounded_full()
+                .bg(tokens.background),
         )
 }

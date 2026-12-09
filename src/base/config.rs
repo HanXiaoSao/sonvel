@@ -122,6 +122,12 @@ pub struct Config {
     pub font_scale: f32,
     pub skin_preset: String,
     pub library_paths: Vec<PathBuf>,
+    /// 启动时是否自动扫描曲库目录。
+    pub auto_scan_on_startup: bool,
+    /// 关闭主窗口时最小化到托盘，而不是退出程序。
+    pub minimize_to_tray_on_close: bool,
+    /// 开机自动运行（以注册表 `HKCU\...\Run` 为准）。
+    pub launch_on_startup: bool,
     pub app_hotkeys: HashMap<HotkeyAction, String>,
     pub global_hotkeys: HashMap<HotkeyAction, String>,
     /// 歌词显示模式，持久化在配置文件里。
@@ -182,6 +188,9 @@ impl Default for Config {
             font_scale: 1.0,
             skin_preset: "default".to_owned(),
             library_paths: Vec::new(),
+            auto_scan_on_startup: true,
+            minimize_to_tray_on_close: false,
+            launch_on_startup: false,
             app_hotkeys,
             global_hotkeys,
             lyrics_mode: LyricsMode::Line,
@@ -221,7 +230,7 @@ impl Config {
             .unwrap_or_else(|| PathBuf::from(APP_NAME))
     }
 
-    pub(crate) fn resolve_app_dir() -> Result<PathBuf, ConfigError> {
+    pub fn resolve_app_dir() -> Result<PathBuf, ConfigError> {
         if let Some(path) = APP_DIR.get() {
             return Ok(path.clone());
         }
@@ -251,7 +260,7 @@ impl Config {
         }
 
         for (index, candidate) in candidates.iter().enumerate() {
-            match fs::create_dir_all(candidate) {
+            match fs::create_dir_all(candidate).and_then(|()| ensure_writable(candidate)) {
                 Ok(()) => {
                     if index > 0 {
                         tracing::warn!(
@@ -266,7 +275,7 @@ impl Config {
                     tracing::warn!(
                         directory = %candidate.display(),
                         error = %error,
-                        "could not create data directory; trying the next fallback"
+                        "data directory is not writable; trying the next fallback"
                     );
                     failures.push(format!("{}: {error}", candidate.display()));
                 }
@@ -453,6 +462,19 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// 确认目录真的可写。
+///
+/// `create_dir_all` 对「已存在但没有写权限」的目录返回 Ok，数据库随后在扫描
+/// 入库时才暴露 "attempt to write a readonly database"，日志也会因为创建不了
+/// 文件而静默失败。这里用一次真实的创建 + 删除探测，失败就换下一个候选目录。
+/// 不提权、不改 ACL。
+pub(crate) fn ensure_writable(dir: &Path) -> std::io::Result<()> {
+    let probe = dir.join(format!(".sonvel-write-probe-{}", std::process::id()));
+    let handle = fs::File::create(&probe)?;
+    drop(handle);
+    fs::remove_file(&probe)
 }
 
 /// 配置保存的进程内串行锁：同一时刻只允许一个保存动作做替换。

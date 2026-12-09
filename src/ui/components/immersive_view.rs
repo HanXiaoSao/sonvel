@@ -10,18 +10,19 @@ use std::sync::Arc;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Animation, AnimationExt, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
-use crate::ui::components::common::{IconButtonSpec, icon_button};
+use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
 use crate::ui::components::player_bar::PlayerBarView;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 use crate::ui::state::NowPlayingState;
+use crate::ui::theme::cubic_bezier;
 
 const IMMERSIVE_COVER_SIZE: f32 = 360.0;
 const IMMERSIVE_INFO_WIDTH: f32 = 520.0;
@@ -41,6 +42,9 @@ pub struct ImmersiveView {
     /// 底部播放条（含进度条）是否显示；会话内状态，不写配置。
     controls_visible: bool,
     menu_open: bool,
+    /// 悬停中的按钮 id 与上一个，供按钮悬停渐变使用。
+    hovered_button: Option<&'static str>,
+    previous_button: Option<&'static str>,
 }
 
 impl ImmersiveView {
@@ -66,6 +70,8 @@ impl ImmersiveView {
             on_toggle_display: Arc::new(on_toggle_display),
             controls_visible: true,
             menu_open: false,
+            hovered_button: None,
+            previous_button: None,
         }
     }
 
@@ -92,6 +98,35 @@ impl ImmersiveView {
         cx.notify();
     }
 
+    /// 退出沉浸态。
+    ///
+    /// 这里**不做淡出**：覆盖层必须在同一帧卸载，否则「先置 closing、等定时器
+    /// 再卸载」的写法一旦定时器或回调没跑成，就会留下一个透明但 occlude 的
+    /// 覆盖层，把主界面（包括播放条）挡在后面，表现为"退出后界面没了"。
+    /// 进场动画保留，退场直接切，宁可少一段动画也不能把界面弄丢。
+    fn begin_exit(&mut self, cx: &mut Context<Self>) {
+        let exit = Arc::clone(&self.on_exit);
+        exit(cx);
+    }
+
+    /// 记录按钮悬停变化，只影响按钮底色。
+    fn set_hovered_button(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
+        match id {
+            Some(id) if self.hovered_button != Some(id) => {
+                self.previous_button = self.hovered_button;
+                self.hovered_button = Some(id);
+                cx.notify();
+            }
+            Some(_) => {}
+            None => {
+                if let Some(current) = self.hovered_button.take() {
+                    self.previous_button = Some(current);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.menu_open = false;
         cx.notify();
@@ -99,13 +134,15 @@ impl ImmersiveView {
 }
 
 impl Render for ImmersiveView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
+        let viewport_height = f32::from(window.viewport_size().height);
         let this = cx.entity().clone();
-        let exit = Arc::clone(&self.on_exit);
         let toggle_mode = Arc::clone(&self.on_toggle_mode);
         let toggle_display = Arc::clone(&self.on_toggle_display);
 
+        let hovered_button = self.hovered_button;
+        let previous_button = self.previous_button;
         let (mode, display) = {
             let config = self.config.read(cx);
             (config.lyrics_mode, config.lyrics_display_mode)
@@ -125,9 +162,27 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-exit", icons::CHEVRON_DOWN, "退出沉浸页")
                     .hit_size(34.0)
                     .icon_size(19.0),
+                hover_state_for(hovered_button, previous_button, "immersive-exit"),
                 {
-                    let exit = Arc::clone(&exit);
-                    move |_, app| exit(app)
+                    let this = this.clone();
+                    move |hovered, app| {
+                        this.update(app, |view, cx| {
+                            view.set_hovered_button(
+                                if hovered {
+                                    Some("immersive-exit")
+                                } else {
+                                    None
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                },
+                {
+                    let this = this.clone();
+                    move |_, app| {
+                        this.update(app, |view, cx| view.begin_exit(cx));
+                    }
                 },
             ))
             .child(icon_button(
@@ -135,7 +190,28 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-to-main", icons::ARROW_RIGHT, "返回主界面")
                     .hit_size(34.0)
                     .icon_size(19.0),
-                move |_, app| exit(app),
+                hover_state_for(hovered_button, previous_button, "immersive-to-main"),
+                {
+                    let this = this.clone();
+                    move |hovered, app| {
+                        this.update(app, |view, cx| {
+                            view.set_hovered_button(
+                                if hovered {
+                                    Some("immersive-to-main")
+                                } else {
+                                    None
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                },
+                {
+                    let this = this.clone();
+                    move |_, app| {
+                        this.update(app, |view, cx| view.begin_exit(cx));
+                    }
+                },
             ));
 
         let content = div()
@@ -207,6 +283,22 @@ impl Render for ImmersiveView {
                 )
                 .hit_size(34.0)
                 .icon_size(18.0),
+                hover_state_for(hovered_button, previous_button, "immersive-controls-toggle"),
+                {
+                    let this = this.clone();
+                    move |hovered, app| {
+                        this.update(app, |view, cx| {
+                            view.set_hovered_button(
+                                if hovered {
+                                    Some("immersive-controls-toggle")
+                                } else {
+                                    None
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                },
                 {
                     let this = this.clone();
                     move |_, app| {
@@ -219,6 +311,22 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-lyrics-menu", icons::TRANSLATE, "歌词显示设置")
                     .hit_size(34.0)
                     .icon_size(18.0),
+                hover_state_for(hovered_button, previous_button, "immersive-lyrics-menu"),
+                {
+                    let this = this.clone();
+                    move |hovered, app| {
+                        this.update(app, |view, cx| {
+                            view.set_hovered_button(
+                                if hovered {
+                                    Some("immersive-lyrics-menu")
+                                } else {
+                                    None
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                },
                 {
                     let this = this.clone();
                     move |_, app| {
@@ -320,7 +428,23 @@ impl Render for ImmersiveView {
             );
         }
 
-        root
+        // 铃音 PlayerDetail 的配方：600ms、cubic-bezier(0.22, 1, 0.36, 1)、
+        // translateY(100%) → 0 同时 opacity 0 → 1。
+        //
+        // GPUI 的 Div 没有 transform，位移只能改 `top`；为了让盒子尺寸不变，
+        // `bottom` 同时反向偏移同样的距离（top = d, bottom = -d 时高度不变）。
+        let slide = std::rc::Rc::new(cubic_bezier(0.22, 1.0, 0.36, 1.0));
+        root.with_animation(
+            "immersive-fade-in",
+            Animation::new(std::time::Duration::from_millis(600)).with_easing({
+                let slide = std::rc::Rc::clone(&slide);
+                move |delta| slide(delta)
+            }),
+            move |el, delta| {
+                let offset = viewport_height * (1.0 - delta);
+                el.top(px(offset)).bottom(px(-offset)).opacity(delta)
+            },
+        )
     }
 }
 

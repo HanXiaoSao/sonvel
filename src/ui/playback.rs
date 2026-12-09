@@ -139,6 +139,17 @@ pub(crate) fn request_track_play(
     record_history: bool,
     app: &mut App,
 ) {
+    request_track_play_from(wiring, id, None, record_history, app);
+}
+
+/// 从指定位置开始播放（断点续播）。`start` 为 `None` 时等同 [`request_track_play`]。
+pub(crate) fn request_track_play_from(
+    wiring: &PlaybackWiring,
+    id: TrackId,
+    start: Option<Duration>,
+    record_history: bool,
+    app: &mut App,
+) {
     if wiring.ui.read(app).playback_unavailable().is_some() {
         wiring
             .ui
@@ -154,7 +165,7 @@ pub(crate) fn request_track_play(
     // 队列里的曲目可能早已滑出 600 条窗口，但队列本身持有完整摘要，
     // 直接取用即可，不需要为了一次点击跑一趟 SQL。
     if let Some(track) = wiring.ui.read(app).track_summary(id) {
-        start_track_play(wiring, id, track, intent, record_history, app);
+        start_track_play_from(wiring, id, track, intent, record_history, start, app);
         return;
     }
 
@@ -168,9 +179,9 @@ pub(crate) fn request_track_play(
             .spawn(async move { fetch_library.get_track_summary(id) })
             .await;
         match summary {
-            Ok(track) => {
-                cx.update(|app| start_track_play(&wiring, id, track, intent, record_history, app));
-            }
+            Ok(track) => cx.update(|app| {
+                start_track_play_from(&wiring, id, track, intent, record_history, start, app)
+            }),
             Err(error) => {
                 tracing::warn!(
                     track_id = id.raw(),
@@ -184,12 +195,16 @@ pub(crate) fn request_track_play(
 }
 
 /// 真正落地一次播放：曲目摘要已经确定，之后只剩「取路径 → 发指令」。
-fn start_track_play(
+/// 带起始位置的播放：在 `Play` 之后紧跟一条 `Seek`。
+/// 两条命令在同一个异步块里顺序发送，Actor 按 channel 顺序处理，
+/// 因此 Seek 一定发生在 Play 完成之后——这是断点续播的基础。
+fn start_track_play_from(
     wiring: &PlaybackWiring,
     id: TrackId,
     track: TrackSummary,
     intent: u64,
     record_history: bool,
+    start: Option<Duration>,
     app: &mut App,
 ) {
     // 异步补全返回时用户可能已经发起了新的播放意图：代次不一致就整单丢弃。
@@ -245,6 +260,14 @@ fn start_track_play(
         match commands.send_timeout(PlayerCommand::Play(path), PLAYER_COMMAND_TIMEOUT) {
             Ok(()) => {
                 ui.update(cx, |state, _| state.mark_playback_started(id, generation));
+                // 断点续播：紧跟 Play 发送 Seek，Actor 按 channel 顺序处理。
+                if let Some(position) = start
+                    && !position.is_zero()
+                    && let Err(error) =
+                        commands.send_timeout(PlayerCommand::Seek(position), PLAYER_COMMAND_TIMEOUT)
+                {
+                    tracing::warn!(error = %error, "failed to send resume seek");
+                }
             }
             Err(error) => {
                 tracing::error!(

@@ -11,8 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, InteractiveElement, IntoElement, Keystroke, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Animation, AnimationExt, App, InteractiveElement, IntoElement, Keystroke, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::ui::context::ThemeTokens;
@@ -27,6 +27,7 @@ pub struct IconButtonSpec<'a> {
     label: &'a str,
     shortcut: Option<&'static str>,
     enabled: bool,
+    active: bool,
     hit_size: f32,
     icon_size: f32,
 }
@@ -40,6 +41,7 @@ impl<'a> IconButtonSpec<'a> {
             label,
             shortcut: None,
             enabled: true,
+            active: false,
             hit_size: 30.0,
             icon_size: 16.0,
         }
@@ -56,6 +58,7 @@ impl<'a> IconButtonSpec<'a> {
             label,
             shortcut: None,
             enabled: true,
+            active: false,
             hit_size: 30.0,
             icon_size: 16.0,
         }
@@ -71,6 +74,14 @@ impl<'a> IconButtonSpec<'a> {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// 常亮态：用于「当前就在这个视图里」的入口（如设置页的齿轮）。
+    ///
+    /// 底色用悬浮色、图标用主色，和纯 hover 区分开：鼠标移开也保持高亮。
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
         self
     }
 
@@ -99,22 +110,61 @@ enum IconSource {
 ///
 /// 这是所有图标入口（侧栏折叠、播放模式、音量、播放控制）的唯一实现，
 /// 不要在别处重复拼装图标 + tooltip。
-pub fn icon_button(
+/// 单个图标按钮当前处于哪种悬停阶段。
+///
+/// GPUI 没有 CSS transition，也没有"动画结束回调"；渐变只能靠
+/// `with_animation` 的 key 变化触发一次 0→1 的插值。因此由**持有按钮的
+/// Entity** 记住"当前悬停的是谁 / 上一次是谁"，按钮本身保持无状态：
+/// - 正在悬停 → 播 0→1（基础色 → 悬停色）
+/// - 刚离开   → 播 0→1（悬停色 → 基础色）
+/// - 都不是   → 静态基础色（新挂载的按钮不会闪一下）
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoverState {
+    Idle,
+    Entering,
+    Leaving,
+}
+
+/// 由容器的「当前 / 上一个悬停 id」算出某个按钮的阶段。
+pub(crate) fn hover_state_for(
+    current: Option<&'static str>,
+    previous: Option<&'static str>,
+    id: &'static str,
+) -> HoverState {
+    if current == Some(id) {
+        HoverState::Entering
+    } else if previous == Some(id) {
+        HoverState::Leaving
+    } else {
+        HoverState::Idle
+    }
+}
+
+pub(crate) fn icon_button(
     tokens: &ThemeTokens,
     spec: IconButtonSpec<'_>,
+    hover: HoverState,
+    on_hover: impl Fn(bool, &mut App) + 'static,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let enabled = spec.enabled;
+    let active = spec.active;
     let idle_foreground = tokens.muted_foreground;
     // 底色用前景色叠加：浅色主题变淡灰、深色主题变淡白，避免依赖各主题的 hover 色。
     let hover_background = tokens.foreground.opacity(0.10);
     let active_background = tokens.foreground.opacity(0.18);
-    let active_foreground = tokens.foreground;
     let label = SharedString::from(spec.label.to_owned());
     let shortcut = spec.shortcut;
 
-    div()
+    // 常亮态（如设置齿轮）的底色就是悬停色，离开时回到它而不是透明。
+    let base_background = if active {
+        hover_background
+    } else {
+        tokens.background.opacity(0.0)
+    };
+
+    let button = div()
         .id(spec.id)
         .flex_none()
         .w(px(spec.hit_size))
@@ -123,15 +173,17 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .text_color(if enabled {
-            idle_foreground
-        } else {
+        .text_color(if !enabled {
             idle_foreground.opacity(0.35)
+        } else if active {
+            tokens.accent
+        } else {
+            idle_foreground
         })
         .when(enabled, move |this| {
             this.cursor_pointer()
-                .hover(move |style| style.bg(hover_background).text_color(active_foreground))
                 .active(move |style| style.bg(active_background))
+                .on_hover(move |hovered, _, app| on_hover(*hovered, app))
                 .on_click(move |_, window, app| on_click(window, app))
         })
         .tooltip(move |window, cx| {
@@ -146,5 +198,38 @@ pub fn icon_button(
         .child(match spec.icon {
             IconSource::Named(icon) => Icon::new(icon).with_size(px(spec.icon_size)),
             IconSource::Data(data) => Icon::default().data(data).with_size(px(spec.icon_size)),
-        })
+        });
+
+    // 只改背景色，100ms 过渡；不涉及任何布局属性。
+    let animation = Animation::new(std::time::Duration::from_millis(100));
+    let id = spec.id;
+    match hover {
+        HoverState::Idle => button.bg(base_background).into_any_element(),
+        HoverState::Entering => button
+            .with_animation(
+                SharedString::from(format!("{id}-hover-in")),
+                animation,
+                move |el, delta| {
+                    el.bg(crate::ui::theme::lerp_color(
+                        base_background,
+                        hover_background,
+                        delta,
+                    ))
+                },
+            )
+            .into_any_element(),
+        HoverState::Leaving => button
+            .with_animation(
+                SharedString::from(format!("{id}-hover-out")),
+                animation,
+                move |el, delta| {
+                    el.bg(crate::ui::theme::lerp_color(
+                        hover_background,
+                        base_background,
+                        delta,
+                    ))
+                },
+            )
+            .into_any_element(),
+    }
 }

@@ -7,14 +7,14 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Window, canvas, div, px, relative,
+    Animation, AnimationExt, App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement,
+    Styled, Window, canvas, div, px, relative,
 };
 
 use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
 use crate::domain::track::TrackSummary;
-use crate::ui::components::common::{IconButtonSpec, icon_button};
+use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
 use crate::ui::components::now_playing::cover_art;
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
@@ -25,7 +25,11 @@ type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
 type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
 
 /// 播放条高度。进度层叠在顶部，不占布局高度。
-const PLAYER_BAR_HEIGHT: f32 = 72.0;
+///
+/// 92px 对齐设计稿的 `--player-h`。比 80px 再高 12px 的收益：
+/// 左侧封面（48px）与右侧音量滑块周围的留白更舒展，三段内容
+/// （曲目信息 / 控制簇 / 音量）各自有独立的呼吸空间。
+const PLAYER_BAR_HEIGHT: f32 = 92.0;
 
 pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
@@ -36,6 +40,11 @@ pub(crate) struct PlayerBarState {
     volume_preview: Option<f32>,
     /// 鼠标是否停在音量滑块上；与进度条一致，用于浮出百分比提示。
     is_volume_hovered: bool,
+    /// 播放/暂停按钮是否悬停。
+    play_hovered: bool,
+    /// 当前悬停的图标按钮 id 与上一个，供悬停渐变使用。
+    hovered_button: Option<&'static str>,
+    previous_button: Option<&'static str>,
 }
 
 impl PlayerBarState {
@@ -47,6 +56,9 @@ impl PlayerBarState {
             is_volume_dragging: false,
             volume_preview: None,
             is_volume_hovered: false,
+            play_hovered: false,
+            hovered_button: None,
+            previous_button: None,
         }
     }
 
@@ -126,6 +138,32 @@ impl PlayerBarState {
         self.is_volume_hovered
     }
 
+    /// 记录图标按钮的悬停变化。
+    pub(crate) fn set_hovered_button(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
+        match id {
+            Some(id) if self.hovered_button != Some(id) => {
+                self.previous_button = self.hovered_button;
+                self.hovered_button = Some(id);
+                cx.notify();
+            }
+            Some(_) => {}
+            None => {
+                if let Some(current) = self.hovered_button.take() {
+                    self.previous_button = Some(current);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// 播放按钮悬停状态。只影响透明度，不动布局。
+    pub(crate) fn set_play_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.play_hovered != hovered {
+            self.play_hovered = hovered;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_volume_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if self.is_volume_hovered != hovered {
             self.is_volume_hovered = hovered;
@@ -194,6 +232,7 @@ pub(crate) struct PlayerBarView {
     on_cycle_mode: PlayerAction,
     on_set_volume: VolumeAction,
     on_toggle_immersive: PlayerAction,
+    on_toggle_queue: PlayerAction,
 }
 
 impl PlayerBarView {
@@ -212,6 +251,7 @@ impl PlayerBarView {
         on_cycle_mode: impl Fn(&mut App) + 'static,
         on_set_volume: impl Fn(f32, &mut App) + 'static,
         on_toggle_immersive: impl Fn(&mut App) + 'static,
+        on_toggle_queue: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -226,6 +266,7 @@ impl PlayerBarView {
             on_cycle_mode: Arc::new(on_cycle_mode),
             on_set_volume: Arc::new(on_set_volume),
             on_toggle_immersive: Arc::new(on_toggle_immersive),
+            on_toggle_queue: Arc::new(on_toggle_queue),
         }
     }
 
@@ -254,7 +295,16 @@ impl PlayerBarView {
 impl Render for PlayerBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
-        let (current_track, snapshot, volume, volume_dragging, volume_hovered) = {
+        let (
+            current_track,
+            snapshot,
+            volume,
+            volume_dragging,
+            volume_hovered,
+            play_hovered,
+            hovered_button,
+            previous_button,
+        ) = {
             let bar = state.read(cx);
             (
                 bar.current_track.clone(),
@@ -262,11 +312,15 @@ impl Render for PlayerBarView {
                 bar.effective_volume(),
                 bar.is_volume_dragging(),
                 bar.is_volume_hovered(),
+                bar.play_hovered,
+                bar.hovered_button,
+                bar.previous_button,
             )
         };
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
-        let cover = cover_art(&self.tokens, now_playing, 44.0);
+        // 48px：播放条 92px 高，封面略过一半，与设计稿的比例一致。
+        let cover = cover_art(&self.tokens, now_playing, 48.0);
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
@@ -275,6 +329,8 @@ impl Render for PlayerBarView {
         let on_cycle_mode = Arc::clone(&self.on_cycle_mode);
         let on_set_volume = Arc::clone(&self.on_set_volume);
         let on_toggle_immersive = Arc::clone(&self.on_toggle_immersive);
+        let hover_state = self.state.clone();
+        let on_toggle_queue = Arc::clone(&self.on_toggle_queue);
         player_bar(
             state,
             current_track,
@@ -282,6 +338,12 @@ impl Render for PlayerBarView {
             volume,
             volume_dragging,
             volume_hovered,
+            play_hovered,
+            hovered_button,
+            previous_button,
+            move |id, app| {
+                hover_state.update(app, |bar, cx| bar.set_hovered_button(id, cx));
+            },
             play_mode,
             playback_available,
             &self.tokens,
@@ -293,6 +355,7 @@ impl Render for PlayerBarView {
             move |app| on_cycle_mode(app),
             move |value, app| on_set_volume(value, app),
             move |app| on_toggle_immersive(app),
+            move |app| on_toggle_queue(app),
         )
     }
 }
@@ -306,6 +369,10 @@ pub(crate) fn player_bar(
     volume: f32,
     volume_dragging: bool,
     volume_hovered: bool,
+    play_hovered: bool,
+    hovered_button: Option<&'static str>,
+    previous_button: Option<&'static str>,
+    on_hover_button: impl Fn(Option<&'static str>, &mut App) + 'static,
     play_mode: PlayMode,
     playback_available: bool,
     tokens: &ThemeTokens,
@@ -317,6 +384,7 @@ pub(crate) fn player_bar(
     on_cycle_mode: impl Fn(&mut App) + 'static,
     on_set_volume: impl Fn(f32, &mut App) + 'static,
     on_toggle_immersive: impl Fn(&mut App) + 'static,
+    on_toggle_queue: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens_value = *tokens;
     let text_size = px(13.0 * tokens.font_scale);
@@ -343,6 +411,10 @@ pub(crate) fn player_bar(
         icons::VOLUME_HIGH
     };
     let on_set_volume = Arc::new(on_set_volume);
+    let on_hover_button = std::rc::Rc::new(on_hover_button);
+    let play_state = state.clone();
+    let on_toggle_immersive = Arc::new(on_toggle_immersive);
+    let immersive_for_entry = Arc::clone(&on_toggle_immersive);
 
     // 只有左侧「封面 + 歌名」这一小块可以进沉浸页，避免整条播放条都是热区导致误触。
     let now_playing_entry = div()
@@ -356,7 +428,7 @@ pub(crate) fn player_bar(
         .flex_none()
         .cursor_pointer()
         .hover(move |style| style.bg(tokens_value.hover))
-        .on_click(move |_, _, app| on_toggle_immersive(app))
+        .on_click(move |_, _, app| immersive_for_entry(app))
         .child(cover)
         .child(
             div()
@@ -378,6 +450,50 @@ pub(crate) fn player_bar(
                         .child(artist),
                 ),
         );
+
+    let queue_button = icon_button(
+        tokens,
+        IconButtonSpec::new_data("player-bar-queue", icons::QUEUE, "播放队列")
+            .hit_size(30.0)
+            .icon_size(16.0),
+        hover_state_for(hovered_button, previous_button, "player-bar-queue"),
+        {
+            let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+            move |hovered, app| {
+                on_hover_button(
+                    if hovered {
+                        Some("player-bar-queue")
+                    } else {
+                        None
+                    },
+                    app,
+                );
+            }
+        },
+        move |_, app| on_toggle_queue(app),
+    );
+
+    let immersive_button = icon_button(
+        tokens,
+        IconButtonSpec::new_data("player-bar-immersive", icons::MAXIMIZE, "进入沉浸页")
+            .hit_size(30.0)
+            .icon_size(16.0),
+        hover_state_for(hovered_button, previous_button, "player-bar-immersive"),
+        {
+            let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+            move |hovered, app| {
+                on_hover_button(
+                    if hovered {
+                        Some("player-bar-immersive")
+                    } else {
+                        None
+                    },
+                    app,
+                );
+            }
+        },
+        move |_, app| on_toggle_immersive(app),
+    );
 
     let volume_group = div()
         .flex_none()
@@ -426,6 +542,16 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
                                 .hit_size(34.0)
                                 .icon_size(19.0),
+                            hover_state_for(hovered_button, previous_button, "play-mode"),
+                            {
+                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                move |hovered, app| {
+                                    on_hover_button(
+                                        if hovered { Some("play-mode") } else { None },
+                                        app,
+                                    );
+                                }
+                            },
                             move |_, app| on_cycle_mode(app),
                         ))
                         .child(icon_button(
@@ -433,16 +559,37 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
                                 .hit_size(34.0)
                                 .icon_size(19.0),
+                            hover_state_for(hovered_button, previous_button, "previous-track"),
+                            {
+                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                move |hovered, app| {
+                                    on_hover_button(
+                                        if hovered {
+                                            Some("previous-track")
+                                        } else {
+                                            None
+                                        },
+                                        app,
+                                    );
+                                }
+                            },
                             move |_, app| on_previous(app),
                         )),
                 )
-                .child(play_button(
-                    tokens_value,
-                    is_playing,
-                    play_label,
-                    playback_available,
-                    move |app| on_toggle_play(app),
-                ))
+                .child({
+                    let pressed_state = play_state;
+                    play_button(
+                        tokens_value,
+                        is_playing,
+                        play_label,
+                        playback_available,
+                        play_hovered,
+                        move |hovered, app| {
+                            pressed_state.update(app, |bar, cx| bar.set_play_hovered(hovered, cx));
+                        },
+                        move |app| on_toggle_play(app),
+                    )
+                })
                 .child(
                     div()
                         .w(px(76.0))
@@ -455,6 +602,16 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
                                 .hit_size(34.0)
                                 .icon_size(19.0),
+                            hover_state_for(hovered_button, previous_button, "next-track"),
+                            {
+                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                move |hovered, app| {
+                                    on_hover_button(
+                                        if hovered { Some("next-track") } else { None },
+                                        app,
+                                    );
+                                }
+                            },
                             move |_, app| on_next(app),
                         )),
                 ),
@@ -476,6 +633,8 @@ pub(crate) fn player_bar(
                 .gap_4()
                 .child(now_playing_entry)
                 .child(div().flex_1())
+                .child(queue_button)
+                .child(immersive_button)
                 .child(volume_group)
                 .child(controls),
         )
@@ -509,7 +668,8 @@ fn volume_slider(
     let move_on_set = Arc::clone(&on_set_volume);
     let down_on_set = Arc::clone(&on_set_volume);
 
-    let thumb_size = if dragging { 12.0 } else { 10.0 };
+    // 滑块在拖动时放大到 14px，静止 10px：足够点中，又不会在细条上显得笨重。
+    let thumb_size = if dragging { 14.0 } else { 10.0 };
     // 与进度条同一套「悬浮变粗再拖动」，但厚度低一档。
     let track_height = if hovered || dragging { 3.0 } else { 2.0 };
     const SLIDER_HEIGHT: f32 = 20.0;
@@ -650,8 +810,12 @@ fn play_button(
     is_playing: bool,
     label: &'static str,
     available: bool,
+    hovered: bool,
+    on_hover: impl Fn(bool, &mut App) + 'static,
     on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
+    let hover_handler = std::sync::Arc::new(on_hover);
+
     let icon = if is_playing {
         Icon::new(gpui_kit::assets::IconName::Pause)
     } else {
@@ -676,8 +840,6 @@ fn play_button(
         .when(available, |this| {
             this.bg(tokens.foreground)
                 .text_color(tokens.background)
-                .hover(|style| style.opacity(0.92))
-                .active(|style| style.opacity(0.82))
                 .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         })
         .when(!available, |this| {
@@ -687,6 +849,20 @@ fn play_button(
                     Tooltip::new("当前没有可用的音频输出设备").build(window, cx)
                 })
         })
+        // 按下反馈用 GPUI 的 active 样式：不触发状态变更，也就不会重挂载元素，
+        // 避免 mouse down 后元素被替换导致 on_click 收不到配对事件。
+        .active(move |style| style.opacity(0.82))
+        .on_hover(move |hovering, _, app| hover_handler(*hovering, app))
         .on_click(move |_, _, app| on_click(app))
         .child(div().ml(px(icon_offset)).child(icon))
+        // 按压反馈只改透明度：不触发布局，80ms 内变暗一点再回弹。
+        .with_animation(
+            gpui_kit::SharedString::from(format!("play-hover-{hovered}")),
+            Animation::new(std::time::Duration::from_millis(100)),
+            move |el, delta| {
+                // 只做悬停渐变；反向时从 0.92 回到 1.0。
+                let (from, to) = if hovered { (1.0, 0.92) } else { (0.92, 1.0) };
+                el.opacity(from + (to - from) * delta)
+            },
+        )
 }

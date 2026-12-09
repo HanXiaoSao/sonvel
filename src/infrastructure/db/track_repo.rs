@@ -4,7 +4,7 @@
 //! 领域层永远不会看到 `SELECT`。连接用 `Mutex` 串行化，满足 `Send + Sync`，
 //! 保证仓储可以被后台线程安全共享。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -16,14 +16,14 @@ use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
 use crate::domain::audio_format::AudioFormat;
 use crate::domain::error::RepositoryError;
-use crate::domain::ports::{TrackRepository, UpsertOutcome};
+use crate::domain::ports::{IndexedFile, TrackRepository, UpsertOutcome};
 use crate::domain::track::{
-    Track, TrackFilter, TrackMetadata, TrackQuery, TrackSort, TrackSummary, UNKNOWN_ALBUM,
-    UNKNOWN_ARTIST,
+    AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
+    TrackSort, TrackSummary, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
 };
 use crate::infrastructure::db::connection::map_sqlite_error;
 
-const SUMMARY_COLUMNS: &str = "id, title, artist, album, duration_ms";
+const SUMMARY_COLUMNS: &str = "id, title, artist, album, duration_ms, favorite";
 
 const UPSERT_SQL: &str = "
 INSERT INTO tracks (
@@ -74,7 +74,7 @@ WHERE path = ?1
 ";
 
 const TRACKS_PAGE_SQL: &str = "
-SELECT id, title, artist, album, duration_ms
+SELECT id, title, artist, album, duration_ms, favorite
 FROM tracks
 ORDER BY title COLLATE NOCASE ASC, id ASC
 LIMIT ?1 OFFSET ?2
@@ -86,10 +86,20 @@ LIMIT ?1 OFFSET ?2
 /// 并出现卡顿，应升级为 SQLite trigram 分词器或增加按拼音首字母的索引列，而不是
 /// 继续扩大 `LIKE` 条件数量。
 const TRACKS_PAGE_SEARCH_SELECT: &str =
-    "SELECT id, title, artist, album, duration_ms FROM tracks WHERE 1=1";
+    "SELECT id, title, artist, album, duration_ms, favorite FROM tracks WHERE 1=1";
 
 const PATHS_UNDER_ROOT_SQL: &str = "
 SELECT id, path
+FROM tracks
+WHERE substr(path, 1, length(?1)) = ?1
+";
+
+/// 取快照用：整行读出来，供增量扫描判断「是否未变化」并直接复用元数据。
+const FIND_UNDER_ROOT_SQL: &str = "
+SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
+       duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
+       modified_at, added_at, last_played_at, play_count, favorite, rating,
+       title_pinyin, artist_pinyin, album_pinyin
 FROM tracks
 WHERE substr(path, 1, length(?1)) = ?1
 ";
@@ -291,6 +301,35 @@ impl TrackRepository for SqliteTrackRepository {
         Ok(summaries)
     }
 
+    fn indexed_files_under(
+        &self,
+        root: &Path,
+    ) -> Result<HashMap<String, IndexedFile>, RepositoryError> {
+        let root_text = normalize_path(root);
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(FIND_UNDER_ROOT_SQL)
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([root_text.as_str()], map_track_row)
+            .map_err(map_sqlite_error)?;
+
+        let mut snapshot = HashMap::new();
+        for row in rows {
+            let track = row.map_err(map_sqlite_error)?;
+            let key = normalize_path(&track.metadata.path);
+            snapshot.insert(
+                key,
+                IndexedFile {
+                    modified_at: track.metadata.modified_at,
+                    file_size: track.metadata.file_size,
+                    metadata: track.metadata,
+                },
+            );
+        }
+        Ok(snapshot)
+    }
+
     fn remove_missing_under(
         &self,
         root: &Path,
@@ -357,6 +396,223 @@ impl TrackRepository for SqliteTrackRepository {
             .map_err(map_sqlite_error)?;
         Ok(track)
     }
+
+    fn set_favorite(&self, id: TrackId, favorite: bool) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        connection
+            .execute(
+                "UPDATE tracks SET favorite = ?1 WHERE id = ?2",
+                params![i64::from(favorite), id.raw()],
+            )
+            .map_err(map_sqlite_error)?;
+        Ok(())
+    }
+
+    fn record_plays(&self, plays: &[(TrackId, u32)], at: Timestamp) -> Result<(), RepositoryError> {
+        if plays.is_empty() {
+            return Ok(());
+        }
+
+        // 单事务 + 单条预编译语句：切歌高峰期几十次计数也只产生一次 fsync。
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction().map_err(map_sqlite_error)?;
+        {
+            let mut statement = transaction
+                .prepare(
+                    "UPDATE tracks \
+                     SET play_count = play_count + ?1, last_played_at = ?2 \
+                     WHERE id = ?3",
+                )
+                .map_err(map_sqlite_error)?;
+            for (id, count) in plays {
+                statement
+                    .execute(params![i64::from(*count), at.as_millis(), id.raw()])
+                    .map_err(map_sqlite_error)?;
+            }
+        }
+        transaction.commit().map_err(map_sqlite_error)?;
+        Ok(())
+    }
+
+    fn save_position(&self, id: TrackId, position_ms: u64) -> Result<(), RepositoryError> {
+        let connection = self.lock()?;
+        // position_ms 转 i64 时钳到上限，避免异常值溢出。
+        let stored = i64::try_from(position_ms).unwrap_or(i64::MAX);
+        connection
+            .execute(
+                "UPDATE tracks SET last_position_ms = ?1 WHERE id = ?2",
+                params![stored, id.raw()],
+            )
+            .map_err(map_sqlite_error)?;
+        Ok(())
+    }
+
+    fn resume_candidate(&self) -> Result<Option<(Track, u64)>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT * FROM tracks \
+                 WHERE last_position_ms > 0 AND last_played_at IS NOT NULL \
+                 ORDER BY last_played_at DESC, id DESC LIMIT 1",
+            )
+            .map_err(map_sqlite_error)?;
+        let mut rows = statement.query([]).map_err(map_sqlite_error)?;
+        match rows.next().map_err(map_sqlite_error)? {
+            Some(row) => {
+                let position_ms = row.get::<_, i64>(25).map_err(map_sqlite_error)?;
+                let track = map_track_row(row).map_err(map_sqlite_error)?;
+                Ok(Some((track, u64::try_from(position_ms).unwrap_or(0))))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn artists(&self) -> Result<Vec<ArtistEntry>, RepositoryError> {
+        let connection = self.lock()?;
+        // 按拼音列排序，而不是按原始的 artist 列：SQLite 对中文按 Unicode
+        // 码点比较，排出来的顺序和用户的直觉（按读音）完全不同，A-Z 索引条
+        // 也会因此变成一堆来回跳的字母。`MIN(artist_pinyin)` 取组内任一拼音
+        // （同一歌手的拼音列在同一批扫描里生成，值一致）。
+        let mut statement = connection
+            .prepare(
+                "SELECT artist, COUNT(*) FROM tracks \
+                 WHERE artist IS NOT NULL AND artist <> '' \
+                 GROUP BY artist \
+                 ORDER BY MIN(artist_pinyin) COLLATE NOCASE ASC, artist COLLATE NOCASE ASC",
+            )
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(ArtistEntry {
+                    name: row.get(0)?,
+                    track_count: row.get::<_, i64>(1)?.max(0) as u32,
+                })
+            })
+            .map_err(map_sqlite_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(map_sqlite_error)
+    }
+
+    fn albums(&self) -> Result<Vec<AlbumEntry>, RepositoryError> {
+        let connection = self.lock()?;
+        // 同 `artists`：按拼音排，否则中文专辑在列表里的顺序与索引条字母对不上。
+        let mut statement = connection
+            .prepare(
+                "SELECT album, COALESCE(MIN(artist), ''), COUNT(*) FROM tracks \
+                 WHERE album IS NOT NULL AND album <> '' \
+                 GROUP BY album \
+                 ORDER BY MIN(album_pinyin) COLLATE NOCASE ASC, album COLLATE NOCASE ASC",
+            )
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(AlbumEntry {
+                    name: row.get(0)?,
+                    artist: row.get(1)?,
+                    track_count: row.get::<_, i64>(2)?.max(0) as u32,
+                })
+            })
+            .map_err(map_sqlite_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(map_sqlite_error)
+    }
+
+    fn stats(&self) -> Result<LibraryStats, RepositoryError> {
+        let connection = self.lock()?;
+        let (tracks, duration_ms, favorites, played, plays) = connection
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), \
+                        COALESCE(SUM(favorite), 0), \
+                        COALESCE(SUM(CASE WHEN last_played_at IS NOT NULL THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(play_count), 0) \
+                 FROM tracks",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .map_err(map_sqlite_error)?;
+        Ok(LibraryStats {
+            tracks: tracks.max(0) as u64,
+            favorites: favorites.max(0) as u64,
+            played: played.max(0) as u64,
+            total_duration: Duration::from_millis(duration_ms.max(0) as u64),
+            total_plays: plays.max(0) as u64,
+        })
+    }
+
+    fn title_index(&self) -> Result<Vec<(String, u64)>, RepositoryError> {
+        // 只取排序列，不取整行：几百首歌的标题串很便宜，整行实体不必要。
+        // 排序必须与 `order_clause(TitleAsc)` 完全一致，否则算出的 offset
+        // 和分页结果对不上，点索引会跳到错误位置。
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT title, title_pinyin FROM tracks \
+                 ORDER BY (title_pinyin = ''), title_pinyin COLLATE NOCASE ASC, \
+                          title COLLATE NOCASE ASC, id ASC",
+            )
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .map_err(map_sqlite_error)?;
+
+        let mut groups: Vec<(String, u64)> = Vec::new();
+        for (offset, row) in rows.enumerate() {
+            let (title, pinyin) = row.map_err(map_sqlite_error)?;
+            // 首字母取自拼音列（与 SQL 排序同源）；列为空时退回按标题字面判断。
+            let group = match pinyin.as_deref().and_then(|value| value.chars().next()) {
+                Some(initial) if initial.is_ascii_alphabetic() => {
+                    initial.to_ascii_uppercase().to_string()
+                }
+                _ => fallback_group(&title).to_owned(),
+            };
+            if groups.last().map(|(name, _)| name.as_str()) != Some(group.as_str()) {
+                groups.push((group, offset as u64));
+            }
+        }
+        Ok(groups)
+    }
+}
+
+/// 拼音列为空时的回退分组：按标题字面判断。
+fn fallback_group(title: &str) -> &'static str {
+    use pinyin::ToPinyin;
+
+    let Some(first) = title.chars().next() else {
+        return "…";
+    };
+    if first.is_ascii_alphabetic() {
+        const LETTERS: [&str; 26] = [
+            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q",
+            "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+        ];
+        let index = usize::from(first.to_ascii_uppercase() as u8 - b'A');
+        return LETTERS.get(index).copied().unwrap_or("…");
+    }
+    if first.is_ascii_digit() {
+        return "#";
+    }
+    if let Some(pinyin) = first.to_pinyin() {
+        let initial = pinyin.first_letter().chars().next().unwrap_or_default();
+        if initial.is_ascii_alphabetic() {
+            const LETTERS: [&str; 26] = [
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+                "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+            ];
+            let index = usize::from(initial.to_ascii_uppercase() as u8 - b'A');
+            return LETTERS.get(index).copied().unwrap_or("…");
+        }
+    }
+    "…"
 }
 
 fn count_rows(connection: &Connection) -> Result<i64, RepositoryError> {
@@ -377,6 +633,7 @@ fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
     Ok(TrackSummary {
         id: TrackId::from_raw(row.get(0)?),
         title: row.get(1)?,
+        favorite: row.get::<_, i64>(5)? != 0,
         artist: row
             .get::<_, Option<String>>(2)?
             .unwrap_or_else(|| UNKNOWN_ARTIST.to_owned()),
@@ -458,14 +715,28 @@ fn filter_clause(filter: &TrackFilter) -> (String, Vec<Value>) {
     match filter {
         TrackFilter::All => (String::new(), Vec::new()),
         TrackFilter::Keyword(keyword) => {
-            let pattern = format!("%{}%", escape_like(keyword));
-            (
-                " WHERE (title LIKE ?1 ESCAPE '\\' \
-                  OR artist LIKE ?1 ESCAPE '\\' \
-                  OR album LIKE ?1 ESCAPE '\\')"
-                    .to_owned(),
-                vec![Value::Text(pattern)],
-            )
+            // 与 `build_track_search_sql` 保持同一套语义：多关键词 AND，
+            // 每个词在「标题 / 艺人 / 专辑」+ 三列拼音里 OR。
+            // UI 的 `query()` 走这条路径；漏掉拼音列会让 `zjl → 周杰伦`
+            // 这类首字母搜索失效（中文仍能命中字面列，所以不易察觉）。
+            let patterns: Vec<String> = keyword
+                .split_whitespace()
+                .map(|term| format!("%{}%", escape_like(term)))
+                .collect();
+            if patterns.is_empty() {
+                return (String::new(), Vec::new());
+            }
+            let mut clause = String::from(" WHERE 1=1");
+            let mut values = Vec::with_capacity(patterns.len());
+            for (index, pattern) in patterns.iter().enumerate() {
+                let param = index + 1;
+                clause.push_str(&format!(
+                    " AND (title LIKE ?{param} ESCAPE '\\' OR artist LIKE ?{param} ESCAPE '\\' OR album LIKE ?{param} ESCAPE '\\' \
+                     OR title_pinyin LIKE ?{param} ESCAPE '\\' OR artist_pinyin LIKE ?{param} ESCAPE '\\' OR album_pinyin LIKE ?{param} ESCAPE '\\')"
+                ));
+                values.push(Value::Text(pattern.clone()));
+            }
+            (clause, values)
         }
         TrackFilter::Artist(name) => (
             " WHERE artist = ?1".to_owned(),
@@ -476,21 +747,42 @@ fn filter_clause(filter: &TrackFilter) -> (String, Vec<Value>) {
             vec![Value::Text(name.clone())],
         ),
         TrackFilter::FavoriteOnly => (" WHERE favorite = 1".to_owned(), Vec::new()),
+        TrackFilter::PlayedOnly => (" WHERE last_played_at IS NOT NULL".to_owned(), Vec::new()),
     }
 }
 
+/// 排序子句。
+///
+/// # 为什么标题 / 艺人 / 专辑按拼音列排
+///
+/// SQLite 的 `COLLATE NOCASE` 对中文是按 Unicode 码点比较的，排出来的顺序与
+/// 读音毫无关系（「周杰伦」的码点远大于「艾热」）。这会让 A-Z 索引条的分组
+/// 字母来回跳（Y B C D W W E C…），看起来像随机排列。
+///
+/// 库里已有入库时生成的 `*_pinyin` 列（全拼 + 连写 + 首字母），用它排序就能
+/// 得到用户直觉上的顺序，索引条的分组也自然单调递增。拼音列为空时（旧数据
+/// 或纯英文名）回退到原列，保证排序结果仍然稳定。
 fn order_clause(sort: TrackSort) -> &'static str {
     match sort {
-        TrackSort::TitleAsc => " ORDER BY title COLLATE NOCASE ASC, id ASC",
+        // 空拼音排最后，避免旧数据挤在列表最前面。
+        TrackSort::TitleAsc => {
+            " ORDER BY (title_pinyin = ''), title_pinyin COLLATE NOCASE ASC, \
+              title COLLATE NOCASE ASC, id ASC"
+        }
         TrackSort::ArtistAsc => {
-            " ORDER BY (artist IS NULL), artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC"
+            " ORDER BY (artist IS NULL), (artist_pinyin = ''), \
+              artist_pinyin COLLATE NOCASE ASC, artist COLLATE NOCASE ASC, \
+              title COLLATE NOCASE ASC"
         }
         TrackSort::AlbumAsc => {
-            " ORDER BY (album IS NULL), album COLLATE NOCASE ASC, disc_no ASC, track_no ASC"
+            " ORDER BY (album IS NULL), (album_pinyin = ''), \
+              album_pinyin COLLATE NOCASE ASC, album COLLATE NOCASE ASC, \
+              disc_no ASC, track_no ASC"
         }
         TrackSort::AddedDesc => " ORDER BY added_at DESC, id DESC",
         TrackSort::DurationAsc => " ORDER BY duration_ms ASC, id ASC",
         TrackSort::DurationDesc => " ORDER BY duration_ms DESC, id DESC",
+        TrackSort::LastPlayedDesc => " ORDER BY last_played_at DESC, id DESC",
     }
 }
 
@@ -594,6 +886,42 @@ mod tests {
     }
 
     #[test]
+    fn save_position_and_resume_candidate_round_trip() {
+        let repo = repository();
+        repo.upsert_batch(&[
+            metadata("C:/music/a.mp3", "A", "Artist A"),
+            metadata("C:/music/b.mp3", "B", "Artist B"),
+        ])
+        .unwrap();
+
+        // 没有进度时没有续播候选。
+        assert!(repo.resume_candidate().unwrap().is_none());
+
+        let tracks = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::All,
+                sort: TrackSort::TitleAsc,
+                limit: 10,
+                offset: 0,
+            })
+            .unwrap();
+        let id_a = tracks.iter().find(|t| t.title == "A").unwrap().id;
+
+        // 写入进度并标记最近播放。
+        repo.save_position(id_a, 42_000).unwrap();
+        repo.record_plays(&[(id_a, 1)], Timestamp::from_millis(1_700_000_000_000))
+            .unwrap();
+
+        let (resumed, position_ms) = repo
+            .resume_candidate()
+            .unwrap()
+            .expect("should have a resume candidate");
+        assert_eq!(resumed.id, id_a);
+        assert_eq!(resumed.metadata.title, "A");
+        assert_eq!(position_ms, 42_000);
+    }
+
+    #[test]
     fn upsert_inserts_then_updates_without_duplicating() {
         let repo = repository();
         let first = repo
@@ -675,6 +1003,55 @@ mod tests {
 
         assert_eq!(page.len(), 10);
         assert_eq!(page[0].title, "Track 020");
+    }
+
+    #[test]
+    fn query_by_keyword_matches_pinyin_like_the_ui_does() {
+        // 回归：UI 的搜索走 `query()` → `filter_clause()`，而不是
+        // `query_tracks_page()`。两条路径必须都能命中拼音，否则会出现
+        // 「中文能搜、zjl 搜不到周杰伦」。
+        let repo = repository();
+        repo.upsert_batch(&[
+            metadata("C:/music/a.mp3", "龙卷风", "周杰伦"),
+            metadata("C:/music/b.mp3", "晴天", "周杰伦"),
+            metadata("C:/music/c.mp3", "卷风", "其他艺人"),
+        ])
+        .unwrap();
+
+        let by_initials = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::Keyword("zjl".to_owned()),
+                sort: TrackSort::TitleAsc,
+                limit: 50,
+                offset: 0,
+            })
+            .unwrap();
+        assert_eq!(by_initials.len(), 2);
+        assert!(
+            by_initials
+                .iter()
+                .all(|track| track.artist.contains("周杰伦"))
+        );
+
+        let by_full = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::Keyword("zhou jielun".to_owned()),
+                sort: TrackSort::TitleAsc,
+                limit: 50,
+                offset: 0,
+            })
+            .unwrap();
+        assert_eq!(by_full.len(), 2);
+
+        let by_chinese = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::Keyword("周杰伦".to_owned()),
+                sort: TrackSort::TitleAsc,
+                limit: 50,
+                offset: 0,
+            })
+            .unwrap();
+        assert_eq!(by_chinese.len(), 2);
     }
 
     #[test]

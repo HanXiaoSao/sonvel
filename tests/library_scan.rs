@@ -16,6 +16,7 @@ use sonvel::domain::audio_format::AudioFormat;
 use sonvel::domain::error::ScannerError;
 use sonvel::domain::ports::{
     ScanControl, ScanOutcome, ScanProgress, ScanReport, TrackRepository, TrackScanner,
+    UpsertOutcome,
 };
 use sonvel::domain::track::{TrackFilter, TrackMetadata};
 use sonvel::infrastructure::db::{connection, migrations, track_repo::SqliteTrackRepository};
@@ -50,6 +51,10 @@ impl TrackScanner for FakeScanner {
                 failed: 0,
             },
             complete: self.complete,
+            upsert: UpsertOutcome {
+                inserted: self.tracks.len(),
+                updated: 0,
+            },
         })
     }
 }

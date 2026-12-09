@@ -78,9 +78,12 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+        DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::Controls::MARGINS;
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, GWLP_WNDPROC, GetClientRect, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
@@ -145,6 +148,67 @@ mod imp {
                 std::ptr::from_ref(&DWMWA_COLOR_NONE).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+        }
+        apply_corner_preference(hwnd);
+        restore_shadow(hwnd);
+    }
+
+    /// 窗口圆角跟随系统设置。
+    ///
+    /// `DWMWCP_DEFAULT` 的含义就是「用系统默认」：
+    /// - Windows 11 → 系统会给窗口加圆角（4~8px，随 DPI 缩放）
+    /// - Windows 10 → 该系统没有圆角能力，保持直角
+    ///
+    /// **不能写死 `DWMWCP_ROUND`**：那会在 Win10 上无效（属性不存在），
+    /// 又会在 Win11 上强制圆角、覆盖用户可能关掉的系统选项。
+    ///
+    /// Windows 10 build 22000 之前没有这个属性，`DwmSetWindowAttribute`
+    /// 会返回 `E_INVALIDARG`——这是预期行为，**不能当成错误上报**，
+    /// 否则 Win10 用户每次启动都会看到一条红字。
+    fn apply_corner_preference(hwnd: HWND) {
+        unsafe {
+            let preference: i32 = DWMWCP_DEFAULT;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                std::ptr::from_ref(&preference).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    /// 把系统窗口阴影加回来。
+    ///
+    /// 接管 `WM_NCCALCSIZE` 之后，窗口的非客户区被压缩到 0，DWM 认为这个窗口
+    /// 「没有边框」，于是不再绘制窗口阴影和缩放动画——视觉上就是一块光秃秃
+    /// 贴在桌面上的方块。两个属性缺一不可：
+    ///
+    /// - `DWMWA_NCRENDERING_POLICY = ENABLED`：显式要求 DWM 继续为非客户区
+    ///   做渲染（阴影、投影都属于这部分），否则压缩后的窗口会被当成无框窗口；
+    /// - `DwmExtendFrameIntoClientArea(1,1,1,1)`：留一条 1px 的边框区域给 DWM，
+    ///   让它有东西可以挂阴影。传 0 会让阴影消失，传过大会重新露出系统边框。
+    ///
+    /// 不改 `DWMWA_BORDER_COLOR`：描边已经由上面的 `COLOR_NONE` 关掉，
+    /// 这里只负责阴影。
+    fn restore_shadow(hwnd: HWND) {
+        unsafe {
+            let policy: i32 = DWMNCRP_ENABLED;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY as u32,
+                std::ptr::from_ref(&policy).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+
+            // 四边各 1px：足够让 DWM 判定「这是有边框的窗口」，又不至于
+            // 在客户区里露出一条可见的系统描边。
+            let margins = MARGINS {
+                cxLeftWidth: 1,
+                cxRightWidth: 1,
+                cyTopHeight: 1,
+                cyBottomHeight: 1,
+            };
+            DwmExtendFrameIntoClientArea(hwnd, std::ptr::from_ref(&margins));
         }
     }
 

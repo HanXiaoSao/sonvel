@@ -8,7 +8,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use directories::BaseDirs;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::filter::LevelFilter;
@@ -32,6 +31,12 @@ use sonvel::ui::state::UiState;
 use sonvel::ui::theme::{self, SkinPreset, ThemeChoice};
 
 fn main() {
+    // 先解析数据目录：它会做真实写探测并降级到可写位置。日志和数据库必须
+    // 落在同一个已验证可写的目录，否则会出现「日志创建失败、数据库只读」
+    // 这种同源故障（LOCALAPPDATA 目录存在但无写权限时曾实际发生）。
+    if let Err(error) = Config::resolve_app_dir() {
+        eprintln!("cannot resolve a writable data directory: {error}");
+    }
     let _log_guard = init_tracing();
 
     let mut config = Config::load();
@@ -65,7 +70,7 @@ fn main() {
         };
     let services = Arc::new(services);
 
-    if !config.library_paths.is_empty() {
+    if config.auto_scan_on_startup && !config.library_paths.is_empty() {
         match services
             .library
             .spawn_scan(config.library_paths.clone(), ScanControl::new())
@@ -115,7 +120,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
                     None,
-                    size(px(1280.0), px(720.0)),
+                    size(px(1200.0), px(800.0)),
                     cx,
                 )),
                 titlebar: Some(TitlebarOptions {
@@ -235,27 +240,24 @@ fn build_services(
     ))
 }
 
+/// 日志目录跟随数据目录。
+///
+/// `Config::resolve_app_dir()` 已在 `main` 开头做过写探测与降级，这里直接用
+/// 它选出的目录，保证日志与数据库同源：绝不会再出现「数据库换了可写目录、
+/// 日志却停在只读的 LOCALAPPDATA」这种分裂。
 fn log_directory() -> PathBuf {
-    if let Some(dirs) = BaseDirs::new() {
-        let directory = dirs.data_local_dir().join("sonvel").join("logs");
-        if fs::create_dir_all(&directory).is_ok() {
-            return directory;
+    let directory = Config::app_dir().join("logs");
+    match fs::create_dir_all(&directory) {
+        Ok(()) => directory,
+        Err(error) => {
+            // 数据目录已验证可写，这里失败属于异常；退回临时目录兜底。
+            eprintln!(
+                "cannot create log directory {}: {error}",
+                directory.display()
+            );
+            env::temp_dir().join("sonvel").join("logs")
         }
     }
-
-    let fallback = env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".sonvel_data")
-        .join("logs");
-    if fs::create_dir_all(&fallback).is_ok() {
-        return fallback;
-    }
-
-    let temporary = env::temp_dir().join("sonvel").join("logs");
-    if let Err(error) = fs::create_dir_all(&temporary) {
-        eprintln!("cannot create any log directory: {error}");
-    }
-    temporary
 }
 
 /// 初始化日志：stdout + 按天轮转的文件，保留最近 7 天。

@@ -50,6 +50,8 @@ pub struct ThemeTokens {
     pub lyric_active: Hsla,
     /// 歌词非当前行颜色：配置了就用配置，否则回退主题 muted_foreground。
     pub lyric_inactive: Hsla,
+    /// 设计稿调色板。新组件应优先用它，而不是上面那些历史字段。
+    pub palette: Palette,
 }
 
 pub struct UiContext {
@@ -76,43 +78,147 @@ impl UiContext {
 
     pub fn tokens(&self, cx: &App) -> ThemeTokens {
         let theme = self.theme.read(cx);
+        let is_dark = cx.theme().mode.is_dark();
+        // 配色以设计稿的令牌表为准，而不是 gpui-kit 的默认主题：
+        // 设计稿是「黑白灰 + 单一朱橙强调色」，中性色承担 90% 界面，
+        // 强调色只用于当前播放 / 选中 / 主操作 / 焦点环。
+        // 这里统一从 `palette` 取值，避免各组件再去 `cx.theme()` 里捞色。
+        let palette = Palette::for_mode(is_dark);
         ThemeTokens {
             font_scale: theme.font_scale,
-            is_dark: cx.theme().mode.is_dark(),
+            is_dark,
             row_height: theme.row_height,
             control_style: theme.control_style,
-            list_background: cx.theme().colors.list,
-            sidebar: cx.theme().sidebar,
-            sidebar_border: cx.theme().sidebar_border,
-            sidebar_foreground: cx.theme().sidebar_foreground,
-            border: cx.theme().border,
-            muted_foreground: cx.theme().muted_foreground,
-            status_bar: cx.theme().status_bar,
-            status_bar_border: cx.theme().status_bar_border,
-            accent: cx.theme().tokens.accent.color,
-            accent_foreground: cx.theme().tokens.accent_foreground.color,
-            primary: cx.theme().primary,
-            danger: cx.theme().danger,
-            foreground: cx.theme().foreground,
-            list: cx.theme().colors.list,
-            hover: cx.theme().colors.list_hover,
-            surface: cx.theme().colors.list,
-            background: cx.theme().background,
-            title_bar: cx.theme().title_bar,
-            title_bar_border: cx.theme().title_bar_border,
-            input_background: cx.theme().input_background(),
+            list_background: palette.bg,
+            sidebar: palette.bg,
+            sidebar_border: palette.border,
+            sidebar_foreground: palette.text,
+            border: palette.border,
+            muted_foreground: palette.text_3,
+            status_bar: palette.bg,
+            status_bar_border: palette.border,
+            accent: palette.accent,
+            accent_foreground: palette.accent_fg,
+            primary: palette.accent,
+            danger: palette.danger,
+            foreground: palette.text,
+            list: palette.bg,
+            hover: palette.surface_hover,
+            surface: palette.surface,
+            background: palette.bg,
+            title_bar: palette.bg,
+            title_bar_border: palette.border,
+            input_background: palette.surface_2,
             lyrics_mode: self.config.read(cx).lyrics_mode,
             lyrics_display_mode: self.config.read(cx).lyrics_display_mode,
             lyric_active: resolve_lyric_color(
                 self.config.read(cx).lyric_active_color.as_deref(),
-                cx.theme().accent,
+                palette.accent,
             ),
             lyric_inactive: resolve_lyric_color(
                 self.config.read(cx).lyric_inactive_color.as_deref(),
-                cx.theme().muted_foreground,
+                palette.text_3,
             ),
+            palette,
         }
     }
+}
+
+/// 设计稿的完整调色板。
+///
+/// 直接对应 `music-player-ui` 的 `:root[data-theme]` 变量表。
+/// 之所以单独建一个结构而不是继续用 `ThemeTokens` 的零散字段：
+/// 设计稿新增了不少语义色（text-2 / surface-2 / accent-soft 等），
+/// 逐个往 `ThemeTokens` 里加会让它膨胀成第二个主题系统。
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    /// 页面底色。
+    pub bg: Hsla,
+    /// 下沉区域（侧栏底部、播放条）底色。
+    pub bg_sunken: Hsla,
+    /// 卡片 / 面板底色。
+    pub surface: Hsla,
+    /// 次级面板（选中行、分组头）。
+    pub surface_2: Hsla,
+    /// 三级面板（输入框内嵌、标签）。
+    pub surface_3: Hsla,
+    /// 悬停叠加层。
+    pub surface_hover: Hsla,
+    pub border: Hsla,
+    /// 主文字。
+    pub text: Hsla,
+    /// 次级文字（艺人、专辑）。
+    pub text_2: Hsla,
+    /// 三级文字（序号、说明）。
+    pub text_3: Hsla,
+    /// 四级文字（禁用）。
+    pub text_4: Hsla,
+    /// 强调色：当前播放 / 选中 / 主操作 / 焦点环。
+    pub accent: Hsla,
+    /// 强调色上的前景色。
+    pub accent_fg: Hsla,
+    /// 强调色的低透明度填充（选中行底色）。
+    pub accent_soft: Hsla,
+    /// 危险操作（删除）。
+    pub danger: Hsla,
+}
+
+impl Palette {
+    /// 按明暗取调色板。
+    ///
+    /// 数值直接对应设计稿 `:root[data-theme]` 的变量表。
+    pub fn for_mode(is_dark: bool) -> Self {
+        if is_dark {
+            Self {
+                bg: hex(0x0B0B0DFF),
+                bg_sunken: hex(0x0E0E10FF),
+                surface: hex(0x141416FF),
+                surface_2: hex(0x1A1A1DFF),
+                surface_3: hex(0x222226FF),
+                // rgba(255,255,255,.055)
+                surface_hover: hex(0xFFFFFF0E),
+                border: hex(0x26262AFF),
+                text: hex(0xF5F5F7FF),
+                text_2: hex(0x9E9EA8FF),
+                text_3: hex(0x6C6C76FF),
+                text_4: hex(0x4C4C55FF),
+                accent: hex(0xFF6A45FF),
+                accent_fg: hex(0x17110DFF),
+                // rgba(255,106,69,.13)
+                accent_soft: hex(0xFF6A4521),
+                danger: hex(0xFF5F56FF),
+            }
+        } else {
+            Self {
+                bg: hex(0xFFFFFFFF),
+                bg_sunken: hex(0xF6F6F7FF),
+                surface: hex(0xFFFFFFFF),
+                surface_2: hex(0xF4F4F5FF),
+                surface_3: hex(0xEDEDEFFF),
+                // rgba(16,16,18,.045)
+                surface_hover: hex(0x1010120B),
+                border: hex(0xE7E7EAFF),
+                text: hex(0x101012FF),
+                text_2: hex(0x5F5F68FF),
+                text_3: hex(0x8B8B95FF),
+                text_4: hex(0xB3B3BCFF),
+                accent: hex(0xE14A1BFF),
+                accent_fg: hex(0xFFFFFFFF),
+                // rgba(225,74,27,.09)
+                accent_soft: hex(0xE14A1B17),
+                danger: hex(0xD93025FF),
+            }
+        }
+    }
+}
+
+/// `0xRRGGBBAA` → `Hsla`。
+///
+/// 统一按 RGBA 解析，不透明色把末位写成 `FF` 即可。这样调色板里
+/// 半透明叠层（hover / accent-soft）与实色共用同一种写法，不会出现
+/// 「哪些是 6 位、哪些是 8 位」的歧义。
+fn hex(value: u32) -> Hsla {
+    Hsla::from(gpui_kit::rgba(value))
 }
 
 /// 解析 `#RRGGBB` / `RRGGBB`，失败或为空时回退到主题色。

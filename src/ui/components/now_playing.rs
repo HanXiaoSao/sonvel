@@ -1,16 +1,16 @@
-//! 右侧「正在播放」面板。
+//! 曲目封面与文字组件。
 //!
-//! 文字与封面来自独立的 [`NowPlayingState`] Entity；本文件只负责排版与
-//! 把「提取 → 解码」串成后台任务。`render()` 里没有任何 IO 与时间判断。
+//! 右侧面板下线后，这里只保留沉浸页复用的 `cover_art` / `track_info`，
+//! 以及「提取 → 解码」的后台任务。所有渲染函数都是纯函数，只读 props。
 
 use std::io::Cursor;
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, BackgroundExecutor, Context, Entity, FontWeight, Image as GpuiImage,
-    ImageFormat, IntoElement, ObjectFit, ParentElement, Render, RenderImage, Styled, StyledImage,
-    SvgRenderer, Window, div, img, linear_color_stop, linear_gradient, px,
+    AnyElement, App, BackgroundExecutor, Entity, FontWeight, Image as GpuiImage, ImageFormat,
+    IntoElement, ObjectFit, ParentElement, RenderImage, Styled, StyledImage, SvgRenderer, div, img,
+    linear_color_stop, linear_gradient, px,
 };
 
 use crate::application::{LibraryError, LibraryService};
@@ -19,39 +19,8 @@ use crate::infrastructure::image_loader::{self, CoverArt};
 use crate::ui::context::ThemeTokens;
 use crate::ui::state::NowPlayingState;
 
-const COVER_SIZE: f32 = 240.0;
 /// 大图解码上限；原图可能上千像素，解码成 RGBA 会吃掉数十 MB。
 const MAX_COVER_SIZE: u32 = 512;
-
-pub struct NowPlayingView {
-    state: Entity<NowPlayingState>,
-    tokens: ThemeTokens,
-}
-
-impl NowPlayingView {
-    pub(crate) fn new(state: Entity<NowPlayingState>, tokens: ThemeTokens) -> Self {
-        Self { state, tokens }
-    }
-
-    pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
-        let changed = self.tokens.font_scale != tokens.font_scale
-            || self.tokens.background != tokens.background
-            || self.tokens.surface != tokens.surface
-            || self.tokens.border != tokens.border
-            || self.tokens.foreground != tokens.foreground
-            || self.tokens.muted_foreground != tokens.muted_foreground;
-        if changed {
-            self.tokens = tokens;
-            cx.notify();
-        }
-    }
-}
-
-impl Render for NowPlayingView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        now_playing(&self.tokens, self.state.read(cx))
-    }
-}
 
 /// 曲目文字的排版参数。右侧面板与沉浸式全屏共用同一套文字组件。
 #[derive(Debug, Clone, Copy)]
@@ -61,38 +30,6 @@ pub(crate) struct TrackTextLayout {
     pub artist_size: f32,
     pub album_size: f32,
     pub centered: bool,
-}
-
-/// 面板主体：大封面 + 曲目信息。纯函数，只读 props。
-pub fn now_playing(tokens: &ThemeTokens, state: &NowPlayingState) -> impl IntoElement {
-    div()
-        .flex_1()
-        .h_full()
-        .min_h(px(0.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_5()
-        .px_5()
-        .py_6()
-        .bg(linear_gradient(
-            160.0,
-            linear_color_stop(tokens.background, 0.0),
-            linear_color_stop(tokens.surface, 1.0),
-        ))
-        .child(cover_art(tokens, state, COVER_SIZE))
-        .child(track_info(
-            tokens,
-            state,
-            TrackTextLayout {
-                max_width: COVER_SIZE,
-                title_size: 20.0,
-                artist_size: 13.0,
-                album_size: 11.0,
-                centered: true,
-            },
-        ))
 }
 
 /// 曲目标题 / 艺人 / 专辑，右侧面板与全屏页共用。

@@ -16,7 +16,7 @@ pub struct Migration {
 }
 
 /// 当前 schema 版本，与 `MIGRATIONS` 最后一项一致。
-pub const LATEST_VERSION: i64 = 3;
+pub const LATEST_VERSION: i64 = 4;
 
 const V1_INITIAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -82,6 +82,12 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: "",
     },
+    // v4 加断点续播进度列。与 v3 同理：SQLite 不支持 ADD COLUMN IF NOT EXISTS，
+    // 由 `apply_v4_position_column` 在事务内检查后追加。
+    Migration {
+        version: 4,
+        sql: "",
+    },
 ];
 
 /// 补齐所有未执行的迁移，返回迁移后的版本号。
@@ -99,6 +105,8 @@ pub fn apply(connection: &mut Connection) -> Result<i64, RepositoryError> {
             // SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS；
             // 对 user_version=0 但已有 tracks 表的旧库逐列检查，绝不删表。
             apply_v3_pinyin_columns(&transaction).map_err(map_sqlite_error)?;
+        } else if migration.version == 4 {
+            apply_v4_position_column(&transaction).map_err(map_sqlite_error)?;
         } else {
             transaction
                 .execute_batch(migration.sql)
@@ -137,6 +145,29 @@ fn apply_v3_pinyin_columns(transaction: &rusqlite::Transaction<'_>) -> rusqlite:
     )
 }
 
+/// v4：追加断点续播进度列。
+///
+/// 用 `PRAGMA table_info` 检查而非 `ADD COLUMN IF NOT EXISTS`（SQLite 不支持）。
+/// 默认 0 表示从未记录进度；只在事务内 ALTER，绝不删表或改已有数据。
+fn apply_v4_position_column(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let mut statement = transaction.prepare("PRAGMA table_info(tracks)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+
+    if !columns
+        .iter()
+        .any(|existing| existing == "last_position_ms")
+    {
+        transaction.execute(
+            "ALTER TABLE tracks ADD COLUMN last_position_ms INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn schema_version(connection: &Connection) -> Result<i64, RepositoryError> {
     connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -162,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_database_reaches_latest_version_with_pinyin_columns() {
+    fn fresh_database_reaches_latest_version_with_all_columns() {
         let mut conn = connection::open_memory().unwrap();
         assert_eq!(schema_version(&conn).unwrap(), 0);
 
@@ -170,7 +201,12 @@ mod tests {
         assert_eq!(schema_version(&conn).unwrap(), LATEST_VERSION);
 
         let columns = columns(&conn, "tracks");
-        for expected in ["title_pinyin", "artist_pinyin", "album_pinyin"] {
+        for expected in [
+            "title_pinyin",
+            "artist_pinyin",
+            "album_pinyin",
+            "last_position_ms",
+        ] {
             assert!(
                 columns.iter().any(|column| column == expected),
                 "missing column {expected}"

@@ -3,15 +3,19 @@
 //! 领域层只声明"需要什么能力"，基础设施层提供实现。
 //! 这里的 trait 一律使用领域类型，禁止出现 `rusqlite`、`rodio`、`lofty` 等实现细节。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::base::id::TrackId;
+use crate::base::time::Timestamp;
 use crate::domain::error::{RepositoryError, ScannerError};
-use crate::domain::track::{Track, TrackFilter, TrackMetadata, TrackQuery, TrackSummary};
+use crate::domain::track::{
+    AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
+    TrackSummary,
+};
 
 /// 一次批量写入的结果，用于扫描完成后回报进度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +50,17 @@ pub trait TrackRepository: Send + Sync {
         search_query: Option<&str>,
     ) -> Result<Vec<TrackSummary>, RepositoryError>;
 
+    /// 读取指定根目录下所有已入库文件的增量扫描快照。
+    ///
+    /// 返回「规范化路径 → 判据 + 元数据」。扫描器用它判断哪些文件未变化、
+    /// 可以直接复用而不必重新解析标签。
+    ///
+    /// 键必须与扫描器使用的路径规范化规则一致，否则永远命中不了。
+    fn indexed_files_under(
+        &self,
+        root: &Path,
+    ) -> Result<HashMap<String, IndexedFile>, RepositoryError>;
+
     fn remove_missing_under(
         &self,
         root: &Path,
@@ -56,6 +71,44 @@ pub trait TrackRepository: Send + Sync {
 
     /// 按 ID 取完整曲目，供播放与详情使用。
     fn find(&self, id: TrackId) -> Result<Option<Track>, RepositoryError>;
+
+    /// 设置收藏标记。
+    fn set_favorite(&self, id: TrackId, favorite: bool) -> Result<(), RepositoryError>;
+
+    /// 批量累计播放次数并刷新最近播放时间。
+    ///
+    /// 一次调用在**单个事务**内完成，`plays` 里的次数是"增量"而不是终值：
+    /// 同一首歌在一次批量里可以计多次（用户来回切歌），实现必须累加。
+    fn record_plays(&self, plays: &[(TrackId, u32)], at: Timestamp) -> Result<(), RepositoryError>;
+
+    /// 保存断点续播进度（毫秒）。
+    ///
+    /// 由播放事件泵节流写入，不阻塞 UI；实现只更新单列，不触碰播放次数。
+    fn save_position(&self, id: TrackId, position_ms: u64) -> Result<(), RepositoryError>;
+
+    /// 取最近一次有进度的待续播曲目。
+    ///
+    /// 按 `last_played_at` 倒序取 `last_position_ms > 0` 的第一首；进度为 0
+    /// 表示上次已播完或从未记录，不作为续播候选。返回完整曲目以便拿到路径。
+    fn resume_candidate(&self) -> Result<Option<(Track, u64)>, RepositoryError>;
+
+    /// 曲库里出现过的歌手（含曲目数）。
+    fn artists(&self) -> Result<Vec<ArtistEntry>, RepositoryError>;
+
+    /// 曲库里出现过的专辑（含曲目数）。
+    fn albums(&self) -> Result<Vec<AlbumEntry>, RepositoryError>;
+
+    /// 曲库总览。
+    fn stats(&self) -> Result<LibraryStats, RepositoryError>;
+
+    /// 全库字母索引：每个分组字母，以及该组第一首曲目在**全库排序结果**中的偏移。
+    ///
+    /// 索引条必须基于全库而不是当前已加载的窗口：分页一次只取 50 首，
+    /// 若按已加载数据算分组，用户会在滚到后面之前只看到 A/B/C。
+    ///
+    /// 返回 `(分组字母, 该组第一条的 offset)`，按 offset 升序。分组字母由
+    /// 实现方按与排序一致的规则计算（拼音首字母），保证单调递增。
+    fn title_index(&self) -> Result<Vec<(String, u64)>, RepositoryError>;
 }
 
 /// 一次扫描的统计。
@@ -90,6 +143,25 @@ pub struct ScanOutcome {
     /// 调用方**只有在 `complete == true` 时**才能据此清理失效记录；
     /// 否则移动硬盘/NAS 短暂不可读会把曲库记录误删。
     pub complete: bool,
+    /// 本次扫描的增量统计：多少新增、多少因文件变化而更新。
+    ///
+    /// 由扫描器在收集阶段就能确定的「新增 / 变化」计数填好后交给应用层，
+    /// 应用层不必再为区分它们而多跑一次查询。
+    pub upsert: UpsertOutcome,
+}
+
+/// 库里已有文件的一条记录，供增量扫描判断「是否需要重新解析」。
+///
+/// 定义在领域层而不是基础设施层：扫描器（infrastructure）和应用层
+/// （application）都要用它传递数据，放在任一侧都会让另一边反向依赖。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedFile {
+    /// 库里的完整元数据。命中快照时直接复用，不再读文件。
+    pub metadata: TrackMetadata,
+    /// 入库时记录的文件修改时间。
+    pub modified_at: Timestamp,
+    /// 入库时记录的文件大小。
+    pub file_size: u64,
 }
 
 /// 扫描取消开关。跨线程共享，UI 点"取消"时置位即可。
@@ -123,6 +195,25 @@ pub trait TrackScanner: Send + Sync {
         control: &ScanControl,
         on_progress: &mut dyn FnMut(ScanProgress),
     ) -> Result<ScanOutcome, ScannerError>;
+
+    /// 增量扫描：跳过未变化的文件，直接复用 `indexed` 里的元数据。
+    ///
+    /// `indexed` 是「库内已有记录」的快照，键为实现方与存储层一致的规范化路径。
+    /// `force_refresh` 为真时忽略快照、全部重解析（用于 mtime 精度不够的场景）。
+    ///
+    /// 默认实现退化为全量扫描：这样即便某个实现不支持增量，语义仍然正确，
+    /// 只是慢一些——比让调用方分支处理「这个实现到底支不支持」更安全。
+    fn scan_incremental(
+        &self,
+        roots: &[PathBuf],
+        control: &ScanControl,
+        on_progress: &mut dyn FnMut(ScanProgress),
+        indexed: &HashMap<String, IndexedFile>,
+        force_refresh: bool,
+    ) -> Result<ScanOutcome, ScannerError> {
+        let _ = (indexed, force_refresh);
+        self.scan(roots, control, on_progress)
+    }
 }
 
 /// 音频输出领域错误。基础设施实现必须把自身错误映射到这里。

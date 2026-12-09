@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, Styled,
     Subscription, Task, Window, div, px,
@@ -8,7 +9,6 @@ use gpui_kit::{
 
 use crate::ui::context::ThemeTokens;
 use crate::ui::state::UiState;
-use crate::ui::theme::control_radius;
 
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -95,19 +95,27 @@ impl SearchBoxState {
 impl Render for SearchBoxState {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
-        let radius = control_radius(tokens.control_style);
-        let text_size = px(12.0 * tokens.font_scale);
+        let text_size = px(13.0 * tokens.font_scale);
 
+        // 对齐设计稿：全圆角胶囊、surface-2 底、左侧搜索图标，
+        // **不带任何快捷键标记**（设计稿里的 ⌘K 是 macOS 习惯，
+        // Windows 下显示出来只会误导）。
         div()
-            .h(px(28.0))
-            .w(px(320.0))
+            .h(px(32.0))
+            .w(px(360.0))
             .flex()
             .items_center()
-            .px_2()
-            .rounded(radius)
-            .bg(tokens.input_background)
+            .gap(px(8.0))
+            .px(px(12.0))
+            .rounded(px(999.0))
+            .bg(tokens.palette.surface_2)
             .text_size(text_size)
-            .text_color(tokens.muted_foreground)
+            .text_color(tokens.palette.text_3)
+            .child(
+                Icon::default()
+                    .data(crate::ui::icons::SEARCH)
+                    .with_size(px(15.0)),
+            )
             .child(
                 Input::new(&self.input)
                     .id("sonvel-search")
@@ -117,7 +125,7 @@ impl Render for SearchBoxState {
                     .focus_bordered(false)
                     .w_full()
                     .text_size(text_size)
-                    .text_color(tokens.foreground),
+                    .text_color(tokens.palette.text),
             )
     }
 }

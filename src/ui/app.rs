@@ -1,36 +1,37 @@
 use std::time::Duration;
 
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, PathPromptOptions,
-    Render, Styled, Subscription, Window, div, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Context, Entity,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription,
+    UniformListScrollHandle, Window, div, px,
 };
 
 use crate::base::bus::{AppEvent, HotkeyCommand, PlayerCommand, TrayCommand};
 use crate::base::config::{Config, HotkeyAction};
 use crate::base::id::TrackId;
 use crate::ui::actions::{UiAction, dispatch};
+use crate::ui::components::album_grid::album_grid;
+use crate::ui::components::browse_view::artist_list;
 use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
 };
 use crate::ui::components::immersive_view::ImmersiveView;
+use crate::ui::components::list_chrome::{BackToTopState, IndexBarState};
 use crate::ui::components::lyrics_view::LyricsView;
-use crate::ui::components::now_playing::NowPlayingView;
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
-use crate::ui::components::queue_panel::QueueData;
-use crate::ui::components::right_panel::right_panel;
+use crate::ui::components::queue_panel::{QueueData, queue_panel};
 use crate::ui::components::search_box::SearchBoxState;
-use crate::ui::components::settings_view::{LyricColorSettings, settings_view};
-use crate::ui::components::sidebar::sidebar;
-use crate::ui::components::thumbnail::ThumbnailStore;
-use crate::ui::components::title_bar::title_bar;
-use crate::ui::components::top_bar::top_bar;
-use crate::ui::components::track_list::track_list;
+use crate::ui::components::settings_view::{BehaviorSettings, LyricColorSettings, settings_view};
+use crate::ui::components::sidebar::{settings_sidebar, sidebar};
+use crate::ui::components::statistics_view::statistics_view;
+use crate::ui::components::thumbnail::{ContextCallback, FavoriteCallback, ThumbnailStore};
+use crate::ui::components::top_bar::{TopBarActions, TopBarState, top_bar};
+use crate::ui::components::track_list::{self as track_list, ListCrumb, track_list};
 use crate::ui::context::{ThemeTokens, UiContext};
-use crate::ui::state::{NowPlayingState, SidebarItem, UiState};
-use crate::ui::theme::{ThemeChoice, apply_theme};
+use crate::ui::state::{BrowseFocus, NowPlayingState, SidebarItem, UiState};
+use crate::ui::theme::{ThemeChoice, apply_theme, cubic_bezier};
 
 use crate::ui::playback::{
     PLAYER_COMMAND_TIMEOUT, PlaybackWiring, TransportAction, apply_transport, next_track,
@@ -64,10 +65,15 @@ pub struct Root {
     player_bar_state: Entity<PlayerBarState>,
     player_bar_view: Entity<PlayerBarView>,
     now_playing_state: Entity<NowPlayingState>,
-    now_playing_view: Entity<NowPlayingView>,
     immersive_view: Entity<ImmersiveView>,
     lyrics_view: Entity<LyricsView>,
     thumbnail_store: Entity<ThumbnailStore>,
+    /// 曲目列表的滚动句柄：右下角「定位到正在播放」要靠它跳转。
+    track_scroll: UniformListScrollHandle,
+    /// A-Z 索引条：独立 Entity，滚动/悬停只重绘这一小块。
+    index_bar: Entity<IndexBarState>,
+    /// 回顶按钮：独立 Entity，只在滚动超过阈值时出现。
+    back_to_top: Entity<BackToTopState>,
     search_box: Entity<SearchBoxState>,
     hotkey_settings: Entity<HotkeySettings>,
     window_handle: Option<AnyWindowHandle>,
@@ -76,6 +82,8 @@ pub struct Root {
     _window_activation: Subscription,
     event_pump_started: bool,
     toast: Option<Toast>,
+    /// toast 是否正在淡出。
+    toast_closing: bool,
     toast_seq: u64,
     /// 歌词已加载到哪首曲目；事件泵每轮比对当前曲目来触发解析。
     lyrics_loaded_for: Option<crate::base::id::TrackId>,
@@ -138,6 +146,7 @@ impl Root {
             let volume_wiring = wiring.clone();
             let mode_ui = context.ui.clone();
             let immersive_ui = context.ui.clone();
+            let queue_ui = context.ui.clone();
             cx.new(|_| {
                 PlayerBarView::new(
                     view_state,
@@ -169,13 +178,11 @@ impl Root {
                     move |_app| {
                         immersive_ui.update(_app, |state, cx| state.toggle_immersive(cx));
                     },
+                    move |_app| {
+                        queue_ui.update(_app, |state, cx| state.toggle_queue_drawer(cx));
+                    },
                 )
             })
-        };
-
-        let now_playing_view = {
-            let state = now_playing_state.clone();
-            cx.new(|_| NowPlayingView::new(state, tokens))
         };
 
         let immersive_view = {
@@ -306,6 +313,19 @@ impl Root {
             })
         };
 
+        // 关闭拦截：配置要求「最小化到托盘」时拦住关闭，只最小化窗口。
+        // GPUI 没有隐藏窗口的公开 API，最小化是当前能做到的最接近行为：
+        // 进程继续运行，托盘菜单可以恢复窗口。
+        let close_config = context.config.clone();
+        window.on_window_should_close(cx, move |window, app| {
+            if close_config.read(app).minimize_to_tray_on_close {
+                window.minimize_window();
+                false
+            } else {
+                true
+            }
+        });
+
         // 窗口激活状态：建窗时就注册，首次聚焦不必等一帧。
         let window_focused = window.is_window_active();
         notify_hotkey_window_focus(&context.services.hotkey_updates, window_focused);
@@ -316,6 +336,18 @@ impl Root {
             notify_hotkey_window_focus(&updates, focused);
         });
 
+        let track_scroll = UniformListScrollHandle::new();
+        // 索引条与回顶按钮的初始数据是空的：真正的分组字母由
+        // `sync_list_chrome` 在每次渲染列表时按当前视图重算。
+        let index_bar = cx.new(|_| {
+            IndexBarState::new(
+                tokens,
+                std::rc::Rc::new(Vec::new()),
+                std::rc::Rc::new(|_, _| {}),
+            )
+        });
+        let back_to_top = cx.new(|_| BackToTopState::new(tokens, track_scroll.clone()));
+
         Self {
             context,
             focus_handle: cx.focus_handle(),
@@ -324,10 +356,12 @@ impl Root {
             player_bar_state,
             player_bar_view,
             now_playing_state,
-            now_playing_view,
             immersive_view,
             lyrics_view,
             thumbnail_store,
+            track_scroll,
+            index_bar,
+            back_to_top,
             search_box,
             hotkey_settings,
             window_handle: None,
@@ -335,6 +369,7 @@ impl Root {
             _window_activation: window_activation,
             event_pump_started: false,
             toast: None,
+            toast_closing: false,
             toast_seq: 0,
             lyrics_loaded_for: None,
         }
@@ -353,6 +388,14 @@ impl Root {
                 let lyrics = self.lyrics_view.clone();
                 let position = snapshot.position;
                 lyrics.update(cx, |view, cx| view.set_position(position, cx));
+                // 断点续播：播放中记录当前曲目进度，只写内存、后台节流落盘。
+                // 暂停/停止不写，避免把暂停位置误当续播点。
+                if snapshot.status == crate::base::bus::PlaybackStatus::Playing
+                    && let Some(id) = self.context.ui.read(cx).current_track_id
+                {
+                    let library = self.context.services.library.clone();
+                    library.save_position(id, position.as_millis().min(u64::MAX as u128) as u64);
+                }
                 None
             }
             AppEvent::PlaybackStatusChanged(status) => {
@@ -523,14 +566,32 @@ impl Root {
             id,
             message: message.into(),
         });
+        self.toast_closing = false;
         cx.notify();
 
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             executor.timer(TOAST_DURATION).await;
+            // 先进入淡出态，等 150ms 动画播完再真正移除。
+            let still_current = this
+                .update(cx, |root, cx| {
+                    if root.toast.as_ref().is_some_and(|toast| toast.id == id) {
+                        root.toast_closing = true;
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if !still_current {
+                return;
+            }
+            executor.timer(std::time::Duration::from_millis(150)).await;
             let _ = this.update(cx, |root, cx| {
                 if root.toast.as_ref().is_some_and(|toast| toast.id == id) {
                     root.toast = None;
+                    root.toast_closing = false;
                     cx.notify();
                 }
             });
@@ -552,8 +613,10 @@ impl Root {
             state.set_library_service(library_service);
             state.set_library_path(library_path, cx);
             state.load_next_page(cx);
+            // 索引条与首屏分页并行加载：它查的是一份轻量聚合，
+            // 不等 300 多首全部翻完，进来就能看到完整的 A-Z。
+            state.load_title_index(cx);
         });
-
         let background_executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             loop {
@@ -665,8 +728,6 @@ impl Root {
     /// 把主题同步给各子视图。放在 `render` 开头统一做，
     /// 避免每个区块各自记一遍「哪些组件需要跟着主题刷新」。
     fn sync_view_tokens(&self, tokens: ThemeTokens, cx: &mut Context<Self>) {
-        self.now_playing_view
-            .update(cx, |view, cx| view.update_tokens(tokens, cx));
         self.lyrics_view
             .update(cx, |view, cx| view.update_tokens(tokens, cx));
         self.immersive_view
@@ -680,39 +741,43 @@ impl Root {
         });
         self.search_box
             .update(cx, |state, cx| state.update_tokens(tokens, cx));
+        self.back_to_top
+            .update(cx, |state, cx| state.update_tokens(tokens, cx));
+        self.index_bar
+            .update(cx, |state, cx| state.update_tokens(tokens, cx));
     }
 
-    /// 第一行：自绘标题栏（侧栏开关 + 窗口按钮）。
-    fn render_title_bar(
-        &self,
-        tokens: &ThemeTokens,
-        window: &Window,
-        cx: &App,
-    ) -> impl IntoElement {
-        let show_left_sidebar = self.context.ui.read(cx).show_left_sidebar;
-        let toggle_ui = self.context.ui.clone();
-        let on_toggle_left_sidebar = move |app: &mut App| {
-            toggle_ui.update(app, |state, cx| state.toggle_left_sidebar(cx));
-        };
-        title_bar(
-            tokens,
-            show_left_sidebar,
-            window.is_maximized(),
-            on_toggle_left_sidebar,
-        )
-    }
-
-    /// 第二行：返回、搜索框、右侧面板开关。
-    fn render_app_bar(&self, tokens: &ThemeTokens, cx: &App) -> impl IntoElement {
-        let (show_right_panel, can_back) = {
+    /// 窗口顶栏（单行 44px）：返回 · 品牌 | 搜索 | 主题 · 设置 · 窗口按钮。
+    ///
+    /// 侧栏固定常显、扫描入口放在设置页，顶栏不再有折叠与刷新按钮。
+    fn render_top_bar(&self, tokens: &ThemeTokens, window: &Window, cx: &App) -> impl IntoElement {
+        let (settings_active, can_back, hovered_icon, previous_icon, page_label) = {
             let ui = self.context.ui.read(cx);
-            (ui.show_right_panel, ui.can_go_back())
+            // 下钻到歌手 / 专辑时顶栏显示具体名字，与「返回」按钮呼应。
+            let page_label = match &ui.browse_focus {
+                Some(BrowseFocus::Artist(name)) | Some(BrowseFocus::Album(name)) => name.clone(),
+                None => ui.sidebar_selection.label().to_owned(),
+            };
+            (
+                ui.sidebar_selection == SidebarItem::Settings,
+                ui.can_go_back(),
+                ui.hovered_icon,
+                ui.previous_icon,
+                page_label,
+            )
+        };
+
+        let hover_ui = self.context.ui.clone();
+        let on_hover_icon = move |id: Option<&'static str>, app: &mut App| {
+            hover_ui.update(app, |state, cx| state.set_hovered_icon(id, cx));
         };
 
         let back_ui = self.context.ui.clone();
+        let back_settings = self.hotkey_settings.clone();
         let back_search_box = self.search_box.clone();
         let root_focus = self.focus_handle.clone();
         let on_back = move |window: &mut Window, app: &mut App| {
+            back_settings.update(app, |state, cx| state.cancel_capture(cx));
             let went_back = back_ui.update(app, |state, cx| state.go_back(cx));
             if went_back {
                 back_search_box.update(app, |state, cx| state.clear(window, cx));
@@ -720,93 +785,157 @@ impl Root {
             }
         };
 
-        let toggle_ui = self.context.ui.clone();
-        let on_toggle_right_panel = move |app: &mut App| {
-            toggle_ui.update(app, |state, cx| state.toggle_right_panel_visible(cx));
+        // 齿轮是开关：已在设置页时再点一次回到音乐库，和主流播放器一致。
+        let settings_ui = self.context.ui.clone();
+        let on_open_settings = move |app: &mut App| {
+            settings_ui.update(app, |state, cx| {
+                let target = if state.sidebar_selection == SidebarItem::Settings {
+                    SidebarItem::LocalMusic
+                } else {
+                    SidebarItem::Settings
+                };
+                state.select_sidebar(target, cx);
+            });
+        };
+
+        let theme_config = self.context.config.clone();
+        let on_toggle_theme = move |app: &mut App| {
+            let next = match ThemeChoice::parse(&theme_config.read(app).theme) {
+                ThemeChoice::Dark => ThemeChoice::Light,
+                ThemeChoice::Light => ThemeChoice::Dark,
+            };
+            theme_config.update(app, |config, _| {
+                config.theme = next.as_str().to_owned();
+                if let Err(error) = config.save() {
+                    tracing::warn!(error = %error, "failed to save theme choice");
+                }
+            });
+            apply_theme(app, next);
         };
 
         top_bar(
             tokens,
-            show_right_panel,
-            can_back,
-            on_back,
-            on_toggle_right_panel,
+            TopBarState {
+                can_back,
+                is_maximized: window.is_maximized(),
+                is_dark: tokens.is_dark,
+                settings_active,
+                page_label,
+                hovered_icon,
+                previous_icon,
+            },
+            TopBarActions {
+                on_back: Box::new(on_back),
+                on_toggle_theme: Box::new(on_toggle_theme),
+                on_open_settings: Box::new(on_open_settings),
+                on_hover_icon: Box::new(on_hover_icon),
+            },
             self.search_box.clone(),
         )
     }
 
     /// 主体：侧栏 + 主内容 + 右侧面板。
     fn render_body(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let (show_left_sidebar, show_right_panel, panel_kind, sidebar_selection) = {
+        let (sidebar_selection, settings_tab) = {
             let ui = self.context.ui.read(cx);
-            (
-                ui.show_left_sidebar,
-                ui.show_right_panel,
-                ui.right_panel,
-                ui.sidebar_selection,
-            )
+            (ui.sidebar_selection, ui.settings_tab)
         };
 
         let main_content = self.render_main_content(tokens, cx);
-        let queue_data = self.queue_data(cx);
-        let now_playing_view = self.now_playing_view.clone();
 
         let nav_ui = self.context.ui.clone();
         let on_select_sidebar = move |item, app: &mut App| {
             dispatch(UiAction::SelectSidebar(item), &nav_ui, app);
         };
 
-        let fullscreen_ui = self.context.ui.clone();
-        let on_enter_fullscreen = move |app: &mut App| {
-            fullscreen_ui.update(app, |state, cx| state.set_immersive(true, cx));
+        // 设置模式下侧栏整栏换成设置分组；切换分组前先取消快捷键捕获，
+        // 否则离开快捷键页时键盘仍被设置页拦截。
+        let tab_ui = self.context.ui.clone();
+        let tab_settings = self.hotkey_settings.clone();
+        let on_select_settings_tab = move |tab, app: &mut App| {
+            tab_settings.update(app, |state, cx| state.cancel_capture(cx));
+            tab_ui.update(app, |state, cx| state.navigate_settings_tab(tab, cx));
         };
-        let panel_ui = self.context.ui.clone();
-        let on_toggle_panel_view = move |app: &mut App| {
-            panel_ui.update(app, |state, cx| state.toggle_right_panel_view(cx));
+        let back_ui = self.context.ui.clone();
+        let back_settings = self.hotkey_settings.clone();
+        let on_back_to_music = move |app: &mut App| {
+            back_settings.update(app, |state, cx| state.cancel_capture(cx));
+            back_ui.update(app, |state, cx| {
+                state.select_sidebar(SidebarItem::LocalMusic, cx)
+            });
+        };
+
+        // 侧栏固定常显：设置页换成设置分组，其余页显示资料库导航。
+        let side = if sidebar_selection == SidebarItem::Settings {
+            settings_sidebar(
+                &tokens,
+                settings_tab,
+                on_select_settings_tab,
+                on_back_to_music,
+            )
+            .into_any_element()
+        } else {
+            // 数量徽章只显示能真实算出的项：曲库总数、收藏数、播过的曲目数。
+            // 歌手 / 专辑要等聚合查询回来，没有数据时宁可留空也不编数字。
+            let counts = {
+                let ui = self.context.ui.read(cx);
+                let mut counts = vec![(SidebarItem::LocalMusic, ui.total_tracks)];
+                if let Some(stats) = ui.stats {
+                    counts.push((SidebarItem::Favorites, stats.favorites as usize));
+                    counts.push((SidebarItem::Recent, stats.played as usize));
+                }
+                counts
+            };
+            sidebar(cx, &tokens, sidebar_selection, &counts, on_select_sidebar).into_any_element()
         };
 
         div()
             .flex()
             .flex_1()
             .min_h(px(0.0))
-            .when(show_left_sidebar, |this| {
-                this.child(sidebar(cx, &tokens, sidebar_selection, on_select_sidebar))
-            })
+            .child(side)
+            // 右侧面板已下线：主内容直接吃掉剩余宽度（flex_1 + min_w(0) 在 track_list 内部）。
             .child(main_content)
-            .when(show_right_panel, move |this| {
-                this.child(right_panel(
-                    &tokens,
-                    panel_kind,
-                    now_playing_view,
-                    queue_data,
-                    on_enter_fullscreen,
-                    on_toggle_panel_view,
-                ))
-            })
     }
 
-    /// 队列面板的数据与回调。只认 `play_queue`（真实播放顺序）。
-    fn queue_data(&self, cx: &App) -> QueueData {
-        let (tracks, current) = {
-            let ui = self.context.ui.read(cx);
-            (ui.play_queue.clone(), ui.current_track_id)
-        };
-        let wiring = self.wiring();
-        QueueData {
-            tracks,
-            current,
-            on_play: std::sync::Arc::new(move |id: TrackId, app: &mut App| {
-                request_track_play(&wiring, id, true, app);
-            }),
-        }
-    }
-
-    /// 主内容区：设置页或曲目列表。
+    /// 主内容区：设置页、歌手 / 专辑 / 统计页，或曲目列表。
     fn render_main_content(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         // 先把选择读出来：`read` 的守卫不能在 match 分支里存活，否则下面借不到 `cx`。
-        let selected = self.context.ui.read(cx).sidebar_selection;
+        let (selected, browse_focus, artists, albums, stats) = {
+            let ui = self.context.ui.read(cx);
+            (
+                ui.sidebar_selection,
+                ui.browse_focus.clone(),
+                ui.artists.clone(),
+                ui.albums.clone(),
+                ui.stats,
+            )
+        };
+
+        // 下钻层就是普通曲目列表：过滤条件已由 `active_filter` 按名字接管，
+        // 因此这里不需要单独的「歌手详情」视图。
+        if browse_focus.is_some() {
+            return self.render_track_list(tokens, cx);
+        }
+
         match selected {
             SidebarItem::Settings => self.render_settings(tokens, cx),
+            SidebarItem::Artists => {
+                let ui = self.context.ui.clone();
+                artist_list(&tokens, artists, move |name, app| {
+                    ui.update(app, |state, cx| state.open_artist(name, cx));
+                })
+                .into_any_element()
+            }
+            SidebarItem::Albums => {
+                // 专辑页只有网格视图（设计稿 `02-albums`）：5 列封面卡片。
+                let ui = self.context.ui.clone();
+                album_grid(&tokens, albums, move |name, app| {
+                    ui.update(app, |state, cx| state.open_album(name, cx));
+                })
+                .into_any_element()
+            }
+            SidebarItem::Statistics => statistics_view(&tokens, stats).into_any_element(),
             _ => self.render_track_list(tokens, cx),
         }
     }
@@ -822,13 +951,6 @@ impl Root {
         let hotkey_settings = self.hotkey_settings.clone();
         hotkey_settings.update(cx, |state, cx| state.update_tokens(tokens, cx));
 
-        let tab_ui = self.context.ui.clone();
-        let tab_settings = hotkey_settings.clone();
-        let on_tab_change = move |tab, app: &mut App| {
-            tab_settings.update(app, |state, cx| state.cancel_capture(cx));
-            tab_ui.update(app, |state, cx| state.navigate_settings_tab(tab, cx));
-        };
-
         let dir_ui = self.context.ui.clone();
         let on_select_dir = move |app: &mut App| {
             prompt_for_library_path(config.clone(), dir_ui.clone(), app);
@@ -838,6 +960,55 @@ impl Root {
         let on_scan = move |app: &mut App| {
             scan_ui.update(app, |state, cx| state.scan_library(cx));
         };
+
+        let (auto_scan, launch_on_startup, minimize_to_tray) = {
+            let config = self.context.config.read(cx);
+            (
+                config.auto_scan_on_startup,
+                config.launch_on_startup,
+                config.minimize_to_tray_on_close,
+            )
+        };
+
+        let scan_config = self.context.config.clone();
+        let on_auto_scan = std::sync::Arc::new(move |value: bool, app: &mut App| {
+            scan_config.update(app, |config, _| {
+                config.auto_scan_on_startup = value;
+                if let Err(error) = config.save() {
+                    tracing::warn!(error = %error, "failed to save auto scan setting");
+                }
+            });
+        });
+
+        // 开机自启以注册表为准：写失败就不改配置，开关会自己弹回去。
+        let launch_config = self.context.config.clone();
+        let launch_ui = self.context.ui.clone();
+        let on_launch_on_startup = std::sync::Arc::new(move |value: bool, app: &mut App| {
+            match crate::infrastructure::system::autostart::apply(value) {
+                Ok(()) => {
+                    launch_config.update(app, |config, _| {
+                        config.launch_on_startup = value;
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to save launch setting");
+                        }
+                    });
+                }
+                Err(message) => {
+                    tracing::warn!(error = %message, "failed to update autostart entry");
+                    launch_ui.update(app, |state, cx| state.push_toast(message, cx));
+                }
+            }
+        });
+
+        let tray_config = self.context.config.clone();
+        let on_minimize_to_tray = std::sync::Arc::new(move |value: bool, app: &mut App| {
+            tray_config.update(app, |config, _| {
+                config.minimize_to_tray_on_close = value;
+                if let Err(error) = config.save() {
+                    tracing::warn!(error = %error, "failed to save tray setting");
+                }
+            });
+        });
 
         let theme_choice = ThemeChoice::parse(&self.context.config.read(cx).theme);
         let theme_config = self.context.config.clone();
@@ -886,8 +1057,15 @@ impl Root {
             theme_choice,
             lyric_colors,
             hotkey_settings,
-            on_tab_change,
             on_theme_change,
+            BehaviorSettings {
+                auto_scan,
+                launch_on_startup,
+                minimize_to_tray,
+                on_auto_scan,
+                on_launch_on_startup,
+                on_minimize_to_tray,
+            },
             on_select_dir,
             on_scan,
         )
@@ -896,37 +1074,305 @@ impl Root {
 
     /// 曲目列表（虚拟列表 + 分页加载）。
     fn render_track_list(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (tracks, current_track_id, is_loading, search_query) = {
+        let (tracks, current_track_id, is_loading, search_query, browse_focus) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.loaded_tracks.clone(),
                 ui.current_track_id,
                 ui.is_loading_more,
                 ui.current_search_query.clone(),
+                ui.browse_focus.clone(),
             )
         };
-
-        let load_ui = self.context.ui.clone();
-        let on_load_more = move |app: &mut App| {
-            load_ui.update(app, |state, cx| state.load_next_page(cx));
-        };
+        // 定位按钮要知道当前曲目在窗口里的位置；不在窗口内就不显示。
+        let current_index =
+            current_track_id.and_then(|id| tracks.iter().position(|track| track.id == id));
 
         let wiring = self.wiring();
         let on_play_track = move |id: TrackId, app: &mut App| {
             request_track_play(&wiring, id, true, app);
         };
 
+        let favorite_ui = self.context.ui.clone();
+        let on_favorite: FavoriteCallback =
+            std::sync::Arc::new(move |id: TrackId, app: &mut App| {
+                favorite_ui.update(app, |state, cx| state.toggle_favorite(id, cx));
+            });
+
+        // 下钻层（某个歌手 / 专辑）在列表顶部显示一条上下文，返回键不必去顶栏找。
+        let crumb = browse_focus.as_ref().map(|focus| match focus {
+            BrowseFocus::Artist(name) => ListCrumb {
+                back_label: "← 全部歌手",
+                title: name.clone(),
+                count: tracks.len(),
+            },
+            BrowseFocus::Album(name) => ListCrumb {
+                back_label: "← 全部专辑",
+                title: name.clone(),
+                count: tracks.len(),
+            },
+        });
+        let crumb_ui = self.context.ui.clone();
+        let on_crumb_back = move |app: &mut App| {
+            crumb_ui.update(app, |state, cx| {
+                state.go_back(cx);
+            });
+        };
+
+        let sort = self.context.ui.read(cx).sort();
+        let sort_ui = self.context.ui.clone();
+        let menu_ui = self.context.ui.clone();
+
+        // 索引条用**全库**分组数据，而不是当前已加载的窗口。
+        // 分页一次只取 50 首，按窗口算会导致「滚到底之前只看到 A/B/C」。
+        let title_index = self.context.ui.read(cx).title_index.clone();
+        let show_index = search_query.trim().is_empty()
+            && browse_focus.is_none()
+            && matches!(sort, crate::domain::track::TrackSort::TitleAsc);
+        let labels: Vec<&'static str> = if show_index {
+            title_index
+                .iter()
+                .map(|(label, _)| {
+                    // 分组标签来自仓储的静态字母集合，这里转成 `&'static str`
+                    // 以免每次渲染都分配字符串。
+                    crate::ui::components::browse_view::static_group(label)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let offsets: Vec<u64> = if show_index {
+            title_index.iter().map(|(_, offset)| *offset).collect()
+        } else {
+            Vec::new()
+        };
+
+        let jump_ui = self.context.ui.clone();
+        let jump_scroll = self.track_scroll.clone();
+        self.index_bar.update(cx, |bar, cx| {
+            bar.update(
+                tokens,
+                std::rc::Rc::new(labels),
+                std::rc::Rc::new(move |bucket: usize, app: &mut App| {
+                    let Some(&offset) = offsets.get(bucket) else {
+                        return;
+                    };
+                    // 索引给的是全库偏移，列表只有滑动窗口：先让状态把窗口
+                    // 重置到目标页，再把新窗口的第一行滚到顶部。
+                    let row =
+                        jump_ui.update(app, |state, cx| state.jump_to_offset(offset as usize, cx));
+                    jump_scroll.scroll_to_item(row, gpui_kit::ScrollStrategy::Top);
+                }),
+                cx,
+            );
+        });
+
         track_list(
             &tokens,
             tracks,
             &search_query,
             current_track_id,
+            current_index,
             is_loading,
             self.thumbnail_store.clone(),
-            on_load_more,
+            &self.track_scroll,
             on_play_track,
+            on_favorite,
+            {
+                // 菜单尺寸在打开时就按窗口夹好：点列表最底下那首歌也不会弹到窗口外。
+                let on_context: ContextCallback = std::sync::Arc::new(
+                    move |id: TrackId,
+                          position: gpui_kit::Point<gpui_kit::Pixels>,
+                          viewport: gpui_kit::Size<gpui_kit::Pixels>,
+                          app: &mut App| {
+                        menu_ui.update(app, |state, cx| {
+                            state.open_track_menu(id, position, viewport, cx);
+                        });
+                    },
+                );
+                Some(on_context)
+            },
+            sort,
+            move |next, app| {
+                sort_ui.update(app, |state, cx| state.set_sort(next, cx));
+            },
+            crumb,
+            on_crumb_back,
+            track_list::ChromeWiring {
+                index_bar: Some(self.index_bar.clone()),
+                back_to_top: Some(self.back_to_top.clone()),
+            },
         )
         .into_any_element()
+    }
+}
+
+impl Root {
+    /// 队列抽屉：右侧浮层 + 半透明遮罩，只做透明度动画，不动任何布局。
+    fn render_queue_drawer(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tokens = *tokens;
+        let (tracks, current) = {
+            let ui = self.context.ui.read(cx);
+            (ui.play_queue.clone(), ui.current_track_id)
+        };
+        let wiring = self.wiring();
+        let data = QueueData {
+            tracks,
+            current,
+            on_play: std::sync::Arc::new(move |id, app| {
+                request_track_play(&wiring, id, true, app);
+            }),
+        };
+
+        let mask_ui = self.context.ui.clone();
+        let close_ui = self.context.ui.clone();
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            // 遮罩：点击关闭。放在面板之前，天然位于面板下层。
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(gpui_kit::black().opacity(0.3))
+                    .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                        mask_ui.update(app, |state, cx| state.close_queue_drawer(cx));
+                    }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(320.0))
+                    .flex()
+                    .flex_col()
+                    .bg(tokens.surface)
+                    .border_l(px(1.0))
+                    .border_color(tokens.border)
+                    .child(
+                        div()
+                            .h(px(44.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px_4()
+                            .border_b(px(1.0))
+                            .border_color(tokens.border)
+                            .child(
+                                div()
+                                    .text_size(px(13.0 * tokens.font_scale))
+                                    .text_color(tokens.foreground)
+                                    .child("播放队列"),
+                            )
+                            .child(
+                                gpui_kit::component::button::Button::new("queue-drawer-close")
+                                    .label("关闭")
+                                    .on_click(move |_, _, app| {
+                                        close_ui
+                                            .update(app, |state, cx| state.close_queue_drawer(cx));
+                                    }),
+                            ),
+                    )
+                    .child(queue_panel(&tokens, data)),
+            )
+            // 淡入 / 淡出：只改透明度，布局完全不变。
+            .with_animation(
+                "queue-drawer-fade-in",
+                // 铃音侧栏的配方：opacity 200ms、cubic-bezier(0.22, 1, 0.36, 1)。
+                Animation::new(std::time::Duration::from_millis(200)).with_easing({
+                    let ease = cubic_bezier(0.22, 1.0, 0.36, 1.0);
+                    move |delta| ease(delta)
+                }),
+                move |el, delta| el.opacity(delta),
+            )
+    }
+
+    /// 曲目右键菜单：目前只有「下一首播放」一项。
+    ///
+    /// 菜单贴着鼠标位置渲染，外层铺一层透明遮罩，点空白处即关闭。
+    fn render_track_menu(
+        &self,
+        tokens: &ThemeTokens,
+        menu: crate::ui::state::TrackContextMenu,
+        favorite: bool,
+    ) -> impl IntoElement {
+        let tokens = *tokens;
+        let close_ui = self.context.ui.clone();
+        let play_ui = self.context.ui.clone();
+        let favorite_ui = self.context.ui.clone();
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                close_ui.update(app, |state, cx| state.close_track_menu(cx));
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(menu.x))
+                    .top(px(menu.y))
+                    .w(px(176.0))
+                    .py_1()
+                    .rounded(px(8.0))
+                    .bg(tokens.surface)
+                    .border(px(1.0))
+                    .border_color(tokens.border)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .id("track-menu-play-next")
+                            .px_3()
+                            .py_2()
+                            .text_size(px(12.0 * tokens.font_scale))
+                            .text_color(tokens.foreground)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(tokens.hover))
+                            .on_click(move |_, _, app| {
+                                play_ui.update(app, |state, cx| {
+                                    let ok = state.enqueue_next(menu.track_id, cx);
+                                    state.close_track_menu(cx);
+                                    if ok {
+                                        state.push_toast("已加入下一首播放", cx);
+                                    } else {
+                                        state.push_toast("这首歌不在当前列表里", cx);
+                                    }
+                                });
+                            })
+                            .child("下一首播放"),
+                    )
+                    .child(
+                        div()
+                            .id("track-menu-favorite")
+                            .px_3()
+                            .py_2()
+                            .text_size(px(12.0 * tokens.font_scale))
+                            .text_color(tokens.foreground)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(tokens.hover))
+                            .on_click(move |_, _, app| {
+                                favorite_ui.update(app, |state, cx| {
+                                    state.toggle_favorite(menu.track_id, cx);
+                                    state.close_track_menu(cx);
+                                });
+                            })
+                            .child(if favorite { "取消收藏" } else { "收藏" }),
+                    ),
+            )
     }
 }
 
@@ -954,7 +1400,7 @@ fn render_hotkey_osd(tokens: &ThemeTokens, message: String) -> impl IntoElement 
 }
 
 /// 全局错误提示。
-fn render_toast(tokens: &ThemeTokens, message: String) -> impl IntoElement {
+fn render_toast(tokens: &ThemeTokens, message: String, closing: bool) -> impl IntoElement {
     div()
         .absolute()
         .top(px(96.0))
@@ -974,6 +1420,16 @@ fn render_toast(tokens: &ThemeTokens, message: String) -> impl IntoElement {
                 .text_color(tokens.danger)
                 .child(message),
         )
+        // 150ms 淡入 / 淡出，只改透明度。
+        .with_animation(
+            if closing {
+                "toast-fade-out"
+            } else {
+                "toast-fade-in"
+            },
+            Animation::new(std::time::Duration::from_millis(150)),
+            move |el, delta| el.opacity(if closing { 1.0 - delta } else { delta }),
+        )
 }
 
 impl Render for Root {
@@ -983,7 +1439,10 @@ impl Render for Root {
 
         // 浮层文案提前取出：后面的布局会把 `cx` 移进闭包。
         let hotkey_osd = self.context.ui.read(cx).osd().map(str::to_owned);
-        let toast = self.toast.as_ref().map(|toast| toast.message.clone());
+        let toast = self
+            .toast
+            .as_ref()
+            .map(|toast| (toast.message.clone(), self.toast_closing));
         let is_immersive = self.context.ui.read(cx).is_immersive;
 
         let root_focus = self.focus_handle.clone();
@@ -992,7 +1451,16 @@ impl Render for Root {
         });
         let track_focus = self.focus_handle.clone();
 
+        let context_menu = self.context.ui.read(cx).context_menu;
+        let queue_open = self.context.ui.read(cx).show_right_panel;
+
         let mut root = div()
+            // 根容器需要显式的 id 与 role：它通过 `track_focus` 接管键盘焦点，
+            // 但没有可访问性节点时，屏幕阅读器只能朗读整个窗口。补上这两项，
+            // 焦点落回根容器时会被识别成「应用主区域」而不是一片空白。
+            .id("sonvel-root")
+            .role(gpui_kit::Role::Main)
+            .relative()
             .size_full()
             .overflow_hidden()
             .track_focus(&track_focus)
@@ -1019,8 +1487,7 @@ impl Render for Root {
                 app.stop_propagation();
                 root.handle_hotkey_action(action, app);
             }))
-            .child(self.render_title_bar(&tokens, window, cx))
-            .child(self.render_app_bar(&tokens, cx))
+            .child(self.render_top_bar(&tokens, window, cx))
             .child(self.render_body(tokens, cx));
 
         // 播放条与沉浸页互斥：沉浸页自己会渲染同一个播放条。
@@ -1033,8 +1500,21 @@ impl Render for Root {
         if let Some(message) = hotkey_osd {
             root = root.child(render_hotkey_osd(&tokens, message));
         }
-        if let Some(message) = toast {
-            root = root.child(render_toast(&tokens, message));
+        if let Some((message, closing)) = toast {
+            root = root.child(render_toast(&tokens, message, closing));
+        }
+        if queue_open {
+            root = root.child(self.render_queue_drawer(&tokens, cx));
+        }
+        if let Some(menu) = context_menu {
+            let favorite = {
+                let ui = self.context.ui.read(cx);
+                ui.loaded_tracks
+                    .iter()
+                    .find(|track| track.id == menu.track_id)
+                    .is_some_and(|track| track.favorite)
+            };
+            root = root.child(self.render_track_menu(&tokens, menu, favorite));
         }
         root
     }

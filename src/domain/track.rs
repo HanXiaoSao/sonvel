@@ -63,6 +63,8 @@ pub struct TrackSummary {
     pub artist: String,
     pub album: String,
     pub duration: Duration,
+    /// 是否已收藏；列表行据此渲染心形按钮。
+    pub favorite: bool,
 }
 
 /// 过滤条件。由 UI 构造，仓储翻译成 SQL，**不允许**调用方拼接 SQL 片段。
@@ -75,6 +77,8 @@ pub enum TrackFilter {
     Artist(String),
     Album(String),
     FavoriteOnly,
+    /// 只包含播过的曲目（「最近播放」用，配合 `TrackSort::LastPlayedDesc`）。
+    PlayedOnly,
 }
 
 impl TrackFilter {
@@ -93,6 +97,34 @@ pub enum TrackSort {
     AddedDesc,
     DurationAsc,
     DurationDesc,
+    /// 最近播放：没播过的排最后。
+    LastPlayedDesc,
+}
+
+/// 歌手聚合项（浏览页用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistEntry {
+    pub name: String,
+    pub track_count: u32,
+}
+
+/// 专辑聚合项（浏览页用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumEntry {
+    pub name: String,
+    pub artist: String,
+    pub track_count: u32,
+}
+
+/// 曲库总览，供「统计」页展示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LibraryStats {
+    pub tracks: u64,
+    pub favorites: u64,
+    /// 至少播放过一次的曲目数。
+    pub played: u64,
+    pub total_duration: Duration,
+    pub total_plays: u64,
 }
 
 /// 查询对象：过滤 + 排序 + 分页，一次描述完整意图。

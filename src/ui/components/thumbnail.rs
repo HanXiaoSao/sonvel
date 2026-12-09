@@ -8,10 +8,13 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext, BackgroundExecutor, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, Render, RenderImage, StatefulInteractiveElement, Styled,
-    StyledImage, Subscription, SvgRenderer, Window, div, img, px,
+    IntoElement, MouseButton, ObjectFit, ParentElement, Render, RenderImage,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, SvgRenderer, Window, div, img,
+    px,
 };
 
 use crate::application::LibraryService;
@@ -19,15 +22,38 @@ use crate::base::id::TrackId;
 use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
+use crate::ui::components::track_list::{
+    COL_ALBUM, COL_ARTIST, COL_DURATION, COL_INDEX, COL_TITLE, ROW_COVER_GAP, ROW_PADDING_RIGHT,
+    ROW_PADDING_X, row_cover_size,
+};
 use crate::ui::context::ThemeTokens;
+use crate::ui::icons;
 
 /// 行内播放回调类型别名，避免 `Arc<dyn Fn(...)>` 在字段与参数中重复展开。
 type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+/// 右键菜单回调：曲目 id + 鼠标位置（窗口坐标）+ 窗口可用尺寸。
+///
+/// 尺寸一并传出，是因为菜单要在这里就夹到可见范围；行视图拿不到
+/// 布局阶段之外的窗口信息，回调是唯一能同时看到两者的地方。
+pub(crate) type ContextCallback = Arc<
+    dyn Fn(TrackId, gpui_kit::Point<gpui_kit::Pixels>, gpui_kit::Size<gpui_kit::Pixels>, &mut App)
+        + 'static,
+>;
+
+/// 收藏切换回调：曲目 id。
+pub(crate) type FavoriteCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+
+/// 一行的交互回调。打包传参，避免 `row_for` 参数继续膨胀。
+#[derive(Clone)]
+pub(crate) struct RowCallbacks {
+    pub on_play: PlayCallback,
+    pub on_context: Option<ContextCallback>,
+    pub on_favorite: FavoriteCallback,
+}
 
 const MAX_THUMBNAILS: usize = 500;
 /// 同时进行的缩略图解码任务上限。超出的行保持占位，下一次渲染再重试。
 const MAX_CONCURRENT_LOADS: usize = 8;
-const THUMB_SIZE: f32 = 32.0;
 /// 缩略图解码上限：64x64 RGBA 约 16KB，500 张也仅约 8MB。
 const MAX_THUMB_PIXELS: u32 = 64;
 
@@ -100,7 +126,7 @@ impl ThumbnailStore {
         tokens: ThemeTokens,
         index: usize,
         is_current: bool,
-        on_play: PlayCallback,
+        callbacks: RowCallbacks,
         cx: &mut Context<Self>,
     ) -> Entity<TrackRowView> {
         let track_id = track.id;
@@ -111,7 +137,7 @@ impl ThumbnailStore {
                 Entry { row, thumbnail }
             });
             entry.row.update(cx, |row, cx| {
-                row.update_props(track, tokens, index, is_current, on_play, cx);
+                row.update_props(track, tokens, index, is_current, callbacks, cx);
             });
             (entry.row.clone(), entry.thumbnail.clone())
         };
@@ -207,6 +233,10 @@ pub(crate) struct TrackRowView {
     index: usize,
     is_current: bool,
     on_play: PlayCallback,
+    on_context: Option<ContextCallback>,
+    on_favorite: FavoriteCallback,
+    /// 鼠标是否悬停在本行。行背景直接按它切色，不走动画。
+    hovered: bool,
     thumbnail: Entity<Thumbnail>,
     _thumbnail_subscription: Subscription,
 }
@@ -221,11 +251,15 @@ impl TrackRowView {
                 artist: String::new(),
                 album: String::new(),
                 duration: std::time::Duration::ZERO,
+                favorite: false,
             },
             index: 0,
             is_current: false,
             tokens,
             on_play: Arc::new(|_, _| {}),
+            on_context: None,
+            on_favorite: Arc::new(|_, _| {}),
+            hovered: false,
             thumbnail,
             _thumbnail_subscription: subscription,
         }
@@ -237,7 +271,7 @@ impl TrackRowView {
         tokens: ThemeTokens,
         index: usize,
         is_current: bool,
-        on_play: PlayCallback,
+        callbacks: RowCallbacks,
         cx: &mut Context<Self>,
     ) {
         let changed = self.track != track
@@ -248,7 +282,9 @@ impl TrackRowView {
         self.tokens = tokens;
         self.index = index;
         self.is_current = is_current;
-        self.on_play = on_play;
+        self.on_play = callbacks.on_play;
+        self.on_context = callbacks.on_context;
+        self.on_favorite = callbacks.on_favorite;
         if changed {
             cx.notify();
         }
@@ -259,50 +295,55 @@ impl Render for TrackRowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let height = px(tokens.row_height);
-        let text_size = px(12.0 * tokens.font_scale);
-        let muted_size = px(11.0 * tokens.font_scale);
+        // 72px 行高下有足够空间把标题比副行放大一档，形成清晰的层级。
+        let text_size = px(13.5 * tokens.font_scale);
+        let muted_size = px(12.0 * tokens.font_scale);
         let duration_seconds = self.track.duration.as_secs();
         let duration = format!("{}:{:02}", duration_seconds / 60, duration_seconds % 60);
         let track_id = self.track.id;
         let on_play = Arc::clone(&self.on_play);
+        let on_context = self.on_context.clone();
+        let on_favorite = Arc::clone(&self.on_favorite);
+        let is_favorite = self.track.favorite;
+        let hovered = self.hovered;
+        let hover_entity = cx.entity().clone();
 
         let is_current = self.is_current;
-        // 不使用 accent：默认主题里 accent 的明暗方向不稳定，浅色下可能是白、暗色下可能是灰。
-        // 前景色在浅色主题是近黑、暗色主题是近白，是当前行唯一可靠的高对比色。
-        let (base_background, hover_background) = if is_current {
-            if tokens.is_dark {
-                (
-                    tokens.foreground.opacity(0.20),
-                    tokens.foreground.opacity(0.28),
-                )
-            } else {
-                (
-                    tokens.foreground.opacity(0.16),
-                    tokens.foreground.opacity(0.24),
-                )
-            }
+        // 配色按设计稿：当前行用 accent-soft 底 + accent 序号，
+        // 是「当前播放」这一语义唯一的视觉标记。之前用前景色叠加，
+        // 在明暗主题下明度方向不稳定，且与选中态没有区分度。
+        let base_background = if is_current {
+            tokens.palette.accent_soft
         } else {
-            (tokens.background, tokens.hover)
+            tokens.palette.bg
         };
-        let title_color = tokens.foreground;
-        let index_color = if is_current {
-            tokens.foreground
+        let hover_background = if is_current {
+            tokens.palette.accent_soft
         } else {
-            tokens.muted_foreground
+            tokens.palette.surface_hover
+        };
+        // 标题永远是主文字色；当前行靠底色和序号标出，不改字色，
+        // 避免长列表里整行变成彩色反而更难读。
+        let title_color = tokens.palette.text;
+        let index_color = if is_current {
+            tokens.palette.accent
+        } else {
+            tokens.palette.text_3
         };
         let secondary_color = if is_current {
-            tokens.foreground
+            tokens.palette.text_2
         } else {
-            tokens.muted_foreground
+            tokens.palette.text_3
         };
 
+        let cover_size = row_cover_size(f32::from(height));
         let cover = {
             let thumbnail = self.thumbnail.read(cx);
             let frame = div()
-                .w(px(THUMB_SIZE))
-                .h(px(THUMB_SIZE))
+                .w(px(cover_size))
+                .h(px(cover_size))
                 .flex_none()
-                .rounded(px(6.0))
+                .rounded(px(8.0))
                 .overflow_hidden()
                 .bg(tokens.surface);
             match thumbnail.image.clone() {
@@ -310,7 +351,7 @@ impl Render for TrackRowView {
                     img(image)
                         .w_full()
                         .h_full()
-                        .rounded(px(6.0))
+                        .rounded(px(8.0))
                         .object_fit(ObjectFit::Cover),
                 ),
                 None => frame.flex().items_center().justify_center().child(
@@ -322,18 +363,61 @@ impl Render for TrackRowView {
             }
         };
 
-        div()
+        // 行内心形按钮：收藏过的歌常亮，没收藏的只在悬停时浮现。
+        // 不做 layout 占位变化（宽度恒定），否则悬停时整行会抖一下。
+        let show_favorite = hovered || is_favorite;
+        let favorite_color = if is_favorite {
+            tokens.accent
+        } else {
+            tokens.muted_foreground
+        };
+        let favorite_button = div()
+            .id(gpui_kit::SharedString::from(format!(
+                "row-favorite-{}",
+                track_id.raw()
+            )))
+            .flex_none()
+            .w(px(20.0))
+            .h(px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .text_color(favorite_color)
+            .opacity(if show_favorite { 1.0 } else { 0.0 })
+            .when(show_favorite, |this| {
+                this.cursor_pointer()
+                    .hover(move |style| style.bg(tokens.foreground.opacity(0.12)))
+                    .on_click(move |_, _, app| {
+                        // 拦在这里：否则同一行的播放回调会跟着触发，点收藏变成切歌。
+                        app.stop_propagation();
+                        on_favorite(track_id, app);
+                    })
+            })
+            .child(Icon::default().data(icons::HEART).with_size(px(13.0)));
+
+        let row = div()
             .id(track_id.raw().to_string())
             .w_full()
             .h(height)
             .flex()
             .items_center()
-            .px_4()
+            // 右侧多留出滚动条与 A-Z 索引条的位置，否则索引条会压住时长列。
+            .pl(px(ROW_PADDING_X))
+            .pr(px(ROW_PADDING_RIGHT))
             .bg(base_background)
-            .hover(move |style| style.bg(hover_background))
+            .on_hover(move |hovered, _, app| {
+                let hovered = *hovered;
+                hover_entity.update(app, |view, cx| {
+                    if view.hovered != hovered {
+                        view.hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
             .child(
                 div()
-                    .w(gpui_kit::relative(0.05))
+                    .w(gpui_kit::relative(COL_INDEX))
                     .pr_2()
                     .truncate()
                     .text_size(text_size)
@@ -348,11 +432,11 @@ impl Render for TrackRowView {
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(0.35))
+                    .w(gpui_kit::relative(COL_TITLE))
                     .pr_3()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(ROW_COVER_GAP))
                     .child(cover)
                     .child(
                         div()
@@ -371,7 +455,7 @@ impl Render for TrackRowView {
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(0.30))
+                    .w(gpui_kit::relative(COL_ARTIST))
                     .pr_3()
                     .truncate()
                     .text_size(muted_size)
@@ -380,7 +464,7 @@ impl Render for TrackRowView {
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(0.20))
+                    .w(gpui_kit::relative(COL_ALBUM))
                     .pr_3()
                     .truncate()
                     .text_size(muted_size)
@@ -389,13 +473,45 @@ impl Render for TrackRowView {
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(0.10))
-                    .truncate()
-                    .text_size(text_size)
-                    .text_color(secondary_color)
-                    .text_right()
-                    .child(duration),
+                    .w(gpui_kit::relative(COL_DURATION))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(favorite_button)
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(text_size)
+                            .text_color(secondary_color)
+                            .text_right()
+                            .child(duration),
+                    ),
             )
             .on_click(move |_, _, app| on_play(track_id, app))
+            .on_mouse_down(MouseButton::Right, move |event, window, app| {
+                if let Some(handler) = &on_context {
+                    handler(track_id, event.position, window.viewport_size(), app);
+                }
+            });
+
+        // 只改背景色，不碰任何布局属性。
+        //
+        // # 为什么这里不再用 `with_animation`
+        //
+        // 旧实现用 `row-hover-{id}-{hovered}` 作动画 key，靠 key 变化触发
+        // 0→1 的插值。问题在于：虚拟列表滚动时行 Entity 会被复用，相邻两行
+        // 可能在同一帧内先后翻转 `hovered`，两行的 key 同时进入「新值」状态，
+        // 于是**两行同时播放高亮动画**——表现为「一起闪」。
+        //
+        // 现在的做法：悬停态直接切色。行高只有 64px，切换本身就是瞬时的
+        // 指针事件，用户感知不到缺少过渡；换来的是任何滚动/复用场景下
+        // 都不会出现相邻行串色。
+        let background = if hovered {
+            hover_background
+        } else {
+            base_background
+        };
+        row.bg(background).into_any_element()
     }
 }

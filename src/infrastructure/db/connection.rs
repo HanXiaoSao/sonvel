@@ -34,7 +34,23 @@ pub fn open_file(path: &Path) -> Result<Connection, RepositoryError> {
         RepositoryError::Unavailable(format!("open {}: {error}", path.display()))
     })?;
     configure(&connection)?;
+    // SQLite 允许以只读方式打开一个可读的数据库，直到第一次写入才报
+    // "attempt to write a readonly database"。启动时先探测一次，把问题
+    // 提前暴露在日志里；探测失败不阻断启动（启动失败更糟），写入路径的
+    // 错误会照常上报，只是文案会更明确（见 map_sqlite_error）。
+    if let Err(error) = probe_writable(&connection) {
+        tracing::warn!(
+            database = %path.display(),
+            %error,
+            "database write probe failed; library updates may fail until resolved"
+        );
+    }
     Ok(connection)
+}
+
+/// 一次 `BEGIN IMMEDIATE` + `ROLLBACK`：取得写锁但不写任何数据。
+fn probe_writable(connection: &Connection) -> Result<(), rusqlite::Error> {
+    connection.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
 }
 
 /// 仅用于把「权限 / 被占用」类错误标注到日志里，便于排查。
@@ -87,9 +103,13 @@ pub(crate) fn map_sqlite_error(error: rusqlite::Error) -> RepositoryError {
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked => {
                     RepositoryError::Locked
                 }
-                rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::SystemIoFailure => {
-                    RepositoryError::Unavailable(detail)
-                }
+                // 只读 / 权限不足属于「介质不可用」，不是 SQL 语句错误。
+                // 归入 Query 会显示成 "storage query failed: attempt to write
+                // a readonly database"，用户看不出是权限问题。
+                rusqlite::ErrorCode::CannotOpen
+                | rusqlite::ErrorCode::SystemIoFailure
+                | rusqlite::ErrorCode::ReadOnly
+                | rusqlite::ErrorCode::PermissionDenied => RepositoryError::Unavailable(detail),
                 _ => RepositoryError::Query(detail),
             }
         }

@@ -363,7 +363,6 @@ impl HotkeySettings {
 impl Render for HotkeySettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
-        let text_size = px(13.0 * tokens.font_scale);
         let mut app_section = settings_section(
             "应用内快捷键（仅在软件聚焦时生效）",
             "应用内按键只在主窗口聚焦时处理；单键可能影响打字。",
@@ -454,14 +453,15 @@ impl Render for HotkeySettings {
             .bg(tokens.surface)
             .p_4()
             .track_focus(&self.panel_focus)
+            // 应用内 / 全局左右并排，和主流播放器的快捷键页一致。
             .child(
                 div()
-                    .text_size(text_size)
-                    .text_color(tokens.foreground)
-                    .child("快捷键"),
-            )
-            .child(app_section)
-            .child(global_section);
+                    .w_full()
+                    .flex()
+                    .gap_4()
+                    .child(app_section)
+                    .child(global_section),
+            );
 
         content = content.child(
             div()
@@ -497,7 +497,8 @@ fn settings_section(
     tokens: ThemeTokens,
 ) -> gpui_kit::Div {
     div()
-        .w_full()
+        .flex_1()
+        .min_w(px(0.0))
         .flex()
         .flex_col()
         .gap_2()
