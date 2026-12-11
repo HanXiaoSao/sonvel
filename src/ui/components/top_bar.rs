@@ -43,9 +43,9 @@ const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 const WINDOW_BUTTON_ICON_SIZE: f32 = 14.0;
 
 /// 「还原」图标：默认图标清单里没有 restore，内联 Lucide 的 copy 路径。
-const RESTORE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
+const RESTORE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
 /// 「关闭」图标：`x.svg` 不在默认打包清单里，内联同一套 Lucide 路径。
-const CLOSE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
+const CLOSE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 
 /// 顶栏要展示的状态。
 pub(crate) struct TopBarState {
@@ -149,11 +149,11 @@ pub(crate) fn top_bar(
                         .justify_center()
                         .bg(tokens.palette.accent)
                         .text_color(tokens.palette.accent_fg)
-                        .child(Icon::default().data(icons::LOGO).with_size(px(15.0))),
+                        .child(Icon::default().data(icons::LOGO).with_size(px(16.0))),
                 )
                 .child(
                     div()
-                        .text_size(px(15.0 * tokens.font_scale))
+                        .text_size(tokens.font_h3())
                         .font_weight(gpui_kit::FontWeight::BOLD)
                         .text_color(tokens.palette.text)
                         .child("回声"),
@@ -168,7 +168,7 @@ pub(crate) fn top_bar(
                 )
                 .child(
                     div()
-                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.palette.text_2)
                         .child(page_label),
                 ),

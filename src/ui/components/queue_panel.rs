@@ -68,7 +68,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
                 div()
                     .w(px(24.0))
                     .flex_none()
-                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_size(tokens.font_micro())
                     .text_color(tokens.muted_foreground)
                     .text_right()
                     .child(format!("{}", index + 1)),
@@ -91,7 +91,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
                     .w(px(96.0))
                     .flex_none()
                     .truncate()
-                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_size(tokens.font_micro())
                     .text_color(tokens.muted_foreground)
                     .child(artist),
             )
@@ -99,7 +99,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
                 div()
                     .w(px(40.0))
                     .flex_none()
-                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_size(tokens.font_micro())
                     .text_color(tokens.muted_foreground)
                     .text_right()
                     .child(format_duration(track.duration)),

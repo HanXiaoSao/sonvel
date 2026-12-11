@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::base::bus::{self, AppEvent, EventSender};
 use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
+use crate::domain::audio_format::QualityTier;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::ports::{IndexedFile, ScanControl, ScanReport, TrackRepository, TrackScanner};
 use crate::domain::track::{AlbumEntry, ArtistEntry, LibraryStats};
@@ -344,6 +345,11 @@ impl LibraryService {
         Ok(self.repository.resume_candidate()?)
     }
 
+    /// 取单曲音质等级（播放条标签用）。
+    pub fn quality_tier(&self, id: TrackId) -> Result<Option<QualityTier>, LibraryError> {
+        Ok(self.repository.quality_tier(id)?)
+    }
+
     /// 立刻把待写入的播放计数落盘。
     ///
     /// 正常退出、统计页刷新前调用。返回实际写入的曲目数；
@@ -416,6 +422,12 @@ impl LibraryService {
             .find(id)?
             .ok_or(LibraryError::TrackNotFound(id))?;
         let metadata = track.metadata;
+        let quality = QualityTier::from_properties(
+            metadata.format,
+            metadata.bit_depth,
+            metadata.sample_rate_hz,
+            metadata.bitrate_kbps,
+        );
         Ok(TrackSummary {
             id: track.id,
             title: metadata.title,
@@ -423,6 +435,7 @@ impl LibraryService {
             album: metadata.album.unwrap_or_else(|| UNKNOWN_ALBUM.to_owned()),
             duration: Duration::from_millis(u64::from(metadata.duration_ms)),
             favorite: track.favorite,
+            quality,
         })
     }
 

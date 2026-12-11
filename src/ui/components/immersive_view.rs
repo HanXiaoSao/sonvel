@@ -465,7 +465,7 @@ fn menu_row(
         .justify_between()
         .px_2()
         .rounded(px(6.0))
-        .text_size(px(12.0 * tokens.font_scale))
+        .text_size(tokens.font_caption())
         .text_color(if selected {
             tokens.accent
         } else {
@@ -479,10 +479,10 @@ fn menu_row(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(Icon::default().data(icon).with_size(px(14.0)))
+                .child(Icon::default().data(icon).with_size(px(16.0)))
                 .child(label),
         )
         .when(selected, |this| {
-            this.child(Icon::default().data(icons::CHECK).with_size(px(14.0)))
+            this.child(Icon::default().data(icons::CHECK).with_size(px(16.0)))
         })
 }

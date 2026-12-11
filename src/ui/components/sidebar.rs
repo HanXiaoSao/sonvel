@@ -128,7 +128,7 @@ fn playlist_item(tokens: ThemeTokens, name: &'static str, from: u32, to: u32) ->
         .gap(px(10.0))
         .px(px(10.0))
         .rounded(px(NAV_ITEM_RADIUS))
-        .text_size(px(13.0 * tokens.font_scale))
+        .text_size(tokens.font_small())
         .text_color(tokens.palette.text_2)
         .hover(move |style| {
             style
@@ -167,7 +167,7 @@ fn new_playlist_item(tokens: ThemeTokens) -> impl IntoElement {
         .gap(px(10.0))
         .px(px(10.0))
         .rounded(px(NAV_ITEM_RADIUS))
-        .text_size(px(13.0 * tokens.font_scale))
+        .text_size(tokens.font_small())
         .text_color(tokens.palette.text_3)
         .hover(move |style| {
             style
@@ -229,7 +229,7 @@ fn group_label(tokens: ThemeTokens, label: &'static str) -> impl IntoElement {
         .px(px(10.0))
         .pt(px(12.0))
         .pb(px(6.0))
-        .text_size(px(11.0 * tokens.font_scale))
+        .text_size(tokens.font_micro())
         .text_color(tokens.palette.text_3)
         .child(label)
 }
@@ -270,7 +270,7 @@ fn nav_item(
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 // 选中时文字用前景色（accent），未选中时用主文字色。
                 .text_color(if selected {
                     tokens.palette.accent
@@ -282,7 +282,7 @@ fn nav_item(
         .children(count.map(|count| {
             div()
                 .flex_none()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(if selected {
                     tokens.palette.accent
                 } else {
@@ -308,7 +308,7 @@ fn plain_item(
         .items_center()
         .px(px(10.0))
         .rounded(px(NAV_ITEM_RADIUS))
-        .text_size(px(13.0 * tokens.font_scale))
+        .text_size(tokens.font_small())
         .cursor_pointer()
         .when(selected, |this| {
             this.bg(tokens.palette.accent_soft)

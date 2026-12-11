@@ -201,7 +201,7 @@ impl Render for LyricsView {
                 .justify_center()
                 .child(
                     div()
-                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.muted_foreground)
                         .child(empty_text),
                 )

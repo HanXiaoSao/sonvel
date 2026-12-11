@@ -69,7 +69,7 @@ pub(crate) fn statistics_view(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.0 * tokens.font_scale))
+            .text_size(tokens.font_caption())
             .text_color(tokens.muted_foreground)
             .child("正在统计曲库…")
             .into_any_element()
@@ -102,7 +102,7 @@ pub(crate) fn statistics_view(
                 .border_color(tokens.border)
                 .child(
                     div()
-                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.foreground)
                         .child("统计"),
                 ),
@@ -118,25 +118,25 @@ fn stat_card(tokens: ThemeTokens, card: StatCard) -> impl IntoElement {
         .flex_col()
         .gap_1()
         .p_3()
-        .rounded(px(8.0))
+        .rounded(px(10.0))
         .bg(tokens.surface)
         .border(px(1.0))
         .border_color(tokens.border)
         .child(
             div()
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.muted_foreground)
                 .child(card.label),
         )
         .child(
             div()
-                .text_size(px(22.0 * tokens.font_scale))
+                .text_size(tokens.font_h1())
                 .text_color(tokens.foreground)
                 .child(card.value),
         )
         .child(
             div()
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.muted_foreground)
                 .child(card.hint),
         )

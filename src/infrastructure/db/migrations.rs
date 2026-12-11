@@ -16,7 +16,7 @@ pub struct Migration {
 }
 
 /// 当前 schema 版本，与 `MIGRATIONS` 最后一项一致。
-pub const LATEST_VERSION: i64 = 4;
+pub const LATEST_VERSION: i64 = 5;
 
 const V1_INITIAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -88,6 +88,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: "",
     },
+    // v5 加音质位深列（B1）。沿用同样的「先查 PRAGMA 再 ALTER」模式。
+    Migration {
+        version: 5,
+        sql: "",
+    },
 ];
 
 /// 补齐所有未执行的迁移，返回迁移后的版本号。
@@ -107,6 +112,8 @@ pub fn apply(connection: &mut Connection) -> Result<i64, RepositoryError> {
             apply_v3_pinyin_columns(&transaction).map_err(map_sqlite_error)?;
         } else if migration.version == 4 {
             apply_v4_position_column(&transaction).map_err(map_sqlite_error)?;
+        } else if migration.version == 5 {
+            apply_v5_bit_depth_column(&transaction).map_err(map_sqlite_error)?;
         } else {
             transaction
                 .execute_batch(migration.sql)
@@ -168,6 +175,23 @@ fn apply_v4_position_column(transaction: &rusqlite::Transaction<'_>) -> rusqlite
     Ok(())
 }
 
+/// v5：追加音质位深列（B1）。
+///
+/// 可空：有损格式（MP3 / AAC / Ogg）本身没有位深概念，`NULL` 表示「不适用或
+/// 未知」，与「0 bit」区分开。旧库升级后该列为空，重新扫描即回填。
+fn apply_v5_bit_depth_column(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let mut statement = transaction.prepare("PRAGMA table_info(tracks)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+
+    if !columns.iter().any(|existing| existing == "bit_depth") {
+        transaction.execute("ALTER TABLE tracks ADD COLUMN bit_depth INTEGER", [])?;
+    }
+    Ok(())
+}
+
 pub fn schema_version(connection: &Connection) -> Result<i64, RepositoryError> {
     connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -206,6 +230,7 @@ mod tests {
             "artist_pinyin",
             "album_pinyin",
             "last_position_ms",
+            "bit_depth",
         ] {
             assert!(
                 columns.iter().any(|column| column == expected),

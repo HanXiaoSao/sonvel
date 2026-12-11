@@ -23,8 +23,8 @@ use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::components::track_list::{
-    COL_ALBUM, COL_ARTIST, COL_DURATION, COL_INDEX, COL_TITLE, ROW_COVER_GAP, ROW_PADDING_RIGHT,
-    ROW_PADDING_X, row_cover_size,
+    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, PAGE_PAD_X, ROW_COVER_GAP,
+    ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS, row_cover_size,
 };
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
@@ -252,6 +252,7 @@ impl TrackRowView {
                 album: String::new(),
                 duration: std::time::Duration::ZERO,
                 favorite: false,
+                quality: crate::domain::audio_format::QualityTier::Standard,
             },
             index: 0,
             is_current: false,
@@ -295,9 +296,9 @@ impl Render for TrackRowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let height = px(tokens.row_height);
-        // 72px 行高下有足够空间把标题比副行放大一档，形成清晰的层级。
-        let text_size = px(13.5 * tokens.font_scale);
-        let muted_size = px(12.0 * tokens.font_scale);
+        // 设计稿：行主文本 14px（--fs-body），艺人/专辑 13px（--fs-sm）。
+        let text_size = tokens.font_body();
+        let muted_size = tokens.font_small();
         let duration_seconds = self.track.duration.as_secs();
         let duration = format!("{}:{:02}", duration_seconds / 60, duration_seconds % 60);
         let track_id = self.track.id;
@@ -343,7 +344,7 @@ impl Render for TrackRowView {
                 .w(px(cover_size))
                 .h(px(cover_size))
                 .flex_none()
-                .rounded(px(8.0))
+                .rounded(px(10.0))
                 .overflow_hidden()
                 .bg(tokens.surface);
             match thumbnail.image.clone() {
@@ -351,12 +352,12 @@ impl Render for TrackRowView {
                     img(image)
                         .w_full()
                         .h_full()
-                        .rounded(px(8.0))
+                        .rounded(px(10.0))
                         .object_fit(ObjectFit::Cover),
                 ),
                 None => frame.flex().items_center().justify_center().child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.muted_foreground.opacity(0.35))
                         .child("♪"),
                 ),
@@ -382,7 +383,7 @@ impl Render for TrackRowView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .text_color(favorite_color)
             .opacity(if show_favorite { 1.0 } else { 0.0 })
             .when(show_favorite, |this| {
@@ -394,7 +395,7 @@ impl Render for TrackRowView {
                         on_favorite(track_id, app);
                     })
             })
-            .child(Icon::default().data(icons::HEART).with_size(px(13.0)));
+            .child(Icon::default().data(icons::HEART).with_size(px(16.0)));
 
         let row = div()
             .id(track_id.raw().to_string())
@@ -402,9 +403,13 @@ impl Render for TrackRowView {
             .h(height)
             .flex()
             .items_center()
-            // 右侧多留出滚动条与 A-Z 索引条的位置，否则索引条会压住时长列。
-            .pl(px(ROW_PADDING_X))
-            .pr(px(ROW_PADDING_RIGHT))
+            // 页面留白（32px）+ 行内留白（12px），与表头完全一致。
+            .pl(px(PAGE_PAD_X + ROW_PADDING_X))
+            .pr(px(PAGE_PAD_X + ROW_PADDING_RIGHT))
+            // 统一列距：与表头的 `gap` 完全一致，列与列之间的空白才均匀。
+            .gap(px(COL_GAP))
+            // 设计稿：整行 6px 圆角，悬浮/当前播放时铺满底色，视觉上是一片圆角色块。
+            .rounded(px(ROW_RADIUS))
             .bg(base_background)
             .on_hover(move |hovered, _, app| {
                 let hovered = *hovered;
@@ -416,56 +421,81 @@ impl Render for TrackRowView {
                 });
             })
             .child(
+                // 序号列：正在播放时显示波形图标（设计稿 `i-wave`），否则显示两位序号。
                 div()
-                    .w(gpui_kit::relative(COL_INDEX))
-                    .pr_2()
-                    .truncate()
-                    .text_size(text_size)
-                    .text_color(index_color)
-                    .font_weight(if is_current {
-                        FontWeight::BOLD
+                    .w(px(COL_INDEX_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if is_current {
+                        Icon::default()
+                            .data(icons::WAVE)
+                            .with_size(px(16.0))
+                            .text_color(tokens.accent)
+                            .into_any_element()
                     } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_right()
-                    .child(format!("{:02}", self.index + 1)),
+                        div()
+                            .truncate()
+                            .text_size(text_size)
+                            .text_color(index_color)
+                            .font_weight(FontWeight::NORMAL)
+                            // 设计稿：序号等宽字体、居中。
+                            .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                            .text_center()
+                            .child(format!("{:02}", self.index + 1))
+                            .into_any_element()
+                    }),
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(COL_TITLE))
-                    .pr_3()
+                    // 标题列吃掉剩余宽度，与表头的 flex_1 对应。
+                    .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .items_center()
                     .gap(px(ROW_COVER_GAP))
                     .child(cover)
+                    // 设计稿的两行结构：主行歌名、副行艺人。
+                    // 艺人不再是独立列，主次关系靠字号与颜色区分。
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .truncate()
-                            .text_size(text_size)
-                            .text_color(title_color)
-                            .font_weight(if is_current {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(self.track.title.clone()),
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(text_size)
+                                    .text_color(title_color)
+                                    .font_weight(if is_current {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(self.track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    // 副行 12px（设计稿 --fs-cap），灰色。
+                                    .text_size(tokens.font_caption())
+                                    .text_color(tokens.palette.text_2)
+                                    .child(self.track.artist.clone()),
+                            ),
                     ),
             )
+            // 音质徽章：独立一格，放在专辑列之前。
+            //
+            // 之前放在标题列内部，会把「歌名 / 艺人」挤到左边、徽章悬在半空，
+            // 而且标题列一拉宽徽章就离专辑越来越远。拆成独立列后，
+            // 各列间距由统一的 `gap` 决定，视觉上均匀。
             .child(
                 div()
-                    .w(gpui_kit::relative(COL_ARTIST))
-                    .pr_3()
-                    .truncate()
-                    .text_size(muted_size)
-                    .text_color(secondary_color)
-                    .child(self.track.artist.clone()),
-            )
-            .child(
-                div()
-                    .w(gpui_kit::relative(COL_ALBUM))
-                    .pr_3()
+                    // 专辑列：固定 190px，与表头一致。
+                    .w(px(COL_ALBUM_W))
                     .truncate()
                     .text_size(muted_size)
                     .text_color(secondary_color)
@@ -473,20 +503,25 @@ impl Render for TrackRowView {
             )
             .child(
                 div()
-                    .w(gpui_kit::relative(COL_DURATION))
+                    .w(px(COL_DURATION_W))
+                    // 时长右对齐、等宽字体：各行数字列能对齐。
+                    .truncate()
+                    .text_size(muted_size)
+                    .text_color(secondary_color)
+                    .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                    .text_right()
+                    .child(duration),
+            )
+            // 行尾操作列：收藏心形。设计稿 `.tr-actions` 默认透明、悬停行才显示。
+            .child(
+                div()
+                    .w(px(COL_ACTIONS_W))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap_2()
-                    .child(favorite_button)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(text_size)
-                            .text_color(secondary_color)
-                            .text_right()
-                            .child(duration),
-                    ),
+                    .opacity(if hovered { 1.0 } else { 0.0 })
+                    .child(favorite_button),
             )
             .on_click(move |_, _, app| on_play(track_id, app))
             .on_mouse_down(MouseButton::Right, move |event, window, app| {

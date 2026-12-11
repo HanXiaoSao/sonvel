@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use crate::domain::track::{ArtistEntry, UNKNOWN_ARTIST};
 use crate::ui::context::ThemeTokens;
+use crate::ui::icons;
 
 /// 下钻回调：把某个歌手的原始名字交回状态层。
 pub(crate) type OpenCallback = Arc<dyn Fn(String, &mut App) + 'static>;
@@ -136,28 +137,12 @@ pub(crate) fn artist_list(
             .flex_col()
             .bg(tokens.palette.bg)
             .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(15.0 * tokens.font_scale))
-                            .text_color(tokens.palette.text)
-                            .child("暂无歌手"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0 * tokens.font_scale))
-                            .text_color(tokens.palette.text_3)
-                            .child("曲库里还没有识别到歌手信息"),
-                    ),
-            );
+            .child(crate::ui::components::empty_state::empty_state(
+                &tokens,
+                Some(icons::USER),
+                "暂无歌手",
+                "曲库里还没有识别到歌手信息。",
+            ));
     }
 
     div()
@@ -200,7 +185,7 @@ fn group_badge(tokens: ThemeTokens, group: &'static str) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(18.0))
-        .text_size(px(11.0 * tokens.font_scale))
+        .text_size(tokens.font_micro())
         .text_color(tokens.palette.text_3)
         .child(group)
 }
@@ -216,13 +201,13 @@ fn browse_header(tokens: ThemeTokens, count: usize) -> impl IntoElement {
         .px(px(24.0))
         .child(
             div()
-                .text_size(px(22.0 * tokens.font_scale))
+                .text_size(tokens.font_h1())
                 .text_color(tokens.palette.text)
                 .child("歌手"),
         )
         .child(
             div()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.palette.text_3)
                 .child(format!("共 {count} 位")),
         )
@@ -260,14 +245,14 @@ fn artist_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.palette.text)
                 .child(title),
         )
         .child(
             div()
                 .flex_none()
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.palette.text_3)
                 .child(format!("{track_count} 首")),
         )

@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use crate::domain::track::{AlbumEntry, UNKNOWN_ALBUM, UNKNOWN_ARTIST};
 use crate::ui::context::ThemeTokens;
+use crate::ui::icons;
 
 /// 下钻回调：把专辑名交回状态层。
 type OpenCallback = Arc<dyn Fn(String, &mut App) + 'static>;
@@ -52,13 +53,13 @@ pub(crate) fn album_grid(
         .px(px(24.0))
         .child(
             div()
-                .text_size(px(22.0 * tokens.font_scale))
+                .text_size(tokens.font_h1())
                 .text_color(tokens.palette.text)
                 .child("专辑"),
         )
         .child(
             div()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.palette.text_3)
                 .child(format!("共 {count} 张")),
         );
@@ -71,28 +72,12 @@ pub(crate) fn album_grid(
             .flex_col()
             .bg(tokens.palette.bg)
             .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(15.0 * tokens.font_scale))
-                            .text_color(tokens.palette.text)
-                            .child("暂无专辑"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0 * tokens.font_scale))
-                            .text_color(tokens.palette.text_3)
-                            .child("曲库里还没有识别到专辑信息"),
-                    ),
-            );
+            .child(crate::ui::components::empty_state::empty_state(
+                &tokens,
+                Some(icons::DISC),
+                "暂无专辑",
+                "曲库里还没有识别到专辑信息。",
+            ));
     }
 
     let mut grid = div()
@@ -184,7 +169,7 @@ fn album_card(
                         // 1440 / 1920 两种常见窗口宽度下都合适。
                         .h(px(160.0))
                         .flex_none()
-                        .rounded(px(8.0))
+                        .rounded(px(10.0))
                         .overflow_hidden()
                         .bg(tokens.palette.surface_2)
                         .flex()
@@ -192,7 +177,7 @@ fn album_card(
                         .justify_center()
                         .child(
                             div()
-                                .text_size(px(28.0))
+                                .text_size(tokens.font_display())
                                 .text_color(tokens.palette.text_4)
                                 .child("♪"),
                         ),
@@ -202,7 +187,7 @@ fn album_card(
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.palette.text)
                         .child(title),
                 )
@@ -211,7 +196,7 @@ fn album_card(
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(11.0 * tokens.font_scale))
+                        .text_size(tokens.font_micro())
                         .text_color(tokens.palette.text_3)
                         .child(format!("{artist} · {} 首", track_count)),
                 ),

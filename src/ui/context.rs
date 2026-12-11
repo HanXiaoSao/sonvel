@@ -52,6 +52,63 @@ pub struct ThemeTokens {
     pub lyric_inactive: Hsla,
     /// 设计稿调色板。新组件应优先用它，而不是上面那些历史字段。
     pub palette: Palette,
+    /// 等宽字体族，用于时间码、数字与统计数值。
+    ///
+    /// 用 `Option<&'static str>` 而不是 `SharedString`：`ThemeTokens` 必须是
+    /// `Copy`（组件按值传递、每帧重建），而 `SharedString` 带引用计数不是 `Copy`。
+    /// 等宽字体名来自固定的候选清单，生命周期够用。
+    pub font_mono: Option<&'static str>,
+}
+
+impl ThemeTokens {
+    /// 按设计稿字阶取字号，并应用用户的字体缩放。
+    ///
+    /// 组件统一走这几个方法，不要在调用点写 `px(13.0 * tokens.font_scale)`：
+    /// 手写数字既容易漏乘 `font_scale`（缩放设置对那块不生效），
+    /// 也会让同一个界面出现 12/13/14 混排。
+    fn scaled(&self, base: f32) -> gpui_kit::Pixels {
+        crate::ui::theme::type_size(base, self.font_scale)
+    }
+
+    /// Display 28：页面主标题。
+    pub fn font_display(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::DISPLAY)
+    }
+
+    /// H1 22：详情页标题。
+    pub fn font_h1(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::H1)
+    }
+
+    /// H2 17：区块标题。
+    pub fn font_h2(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::H2)
+    }
+
+    /// H3 15：卡片标题。
+    pub fn font_h3(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::H3)
+    }
+
+    /// Body 14：正文。
+    pub fn font_body(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::BODY)
+    }
+
+    /// Small 13：列表主文本、导航项。
+    pub fn font_small(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::SMALL)
+    }
+
+    /// Caption 12：辅助说明。
+    pub fn font_caption(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::CAPTION)
+    }
+
+    /// Micro 11：分组标签、序号、徽章。
+    pub fn font_micro(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::MICRO)
+    }
 }
 
 pub struct UiContext {
@@ -120,6 +177,7 @@ impl UiContext {
                 palette.text_3,
             ),
             palette,
+            font_mono: crate::ui::theme::mono_font_family(),
         }
     }
 }

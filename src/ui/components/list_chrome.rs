@@ -238,7 +238,7 @@ impl Render for IndexBarState {
                     .justify_center()
                     // 默认完全透明（隐藏），悬浮时才可见。
                     .opacity(if visible { 1.0 } else { 0.0 })
-                    .text_size(px(13.0 * tokens.font_scale))
+                    .text_size(tokens.font_small())
                     .text_color(if is_active {
                         tokens.accent
                     } else {
@@ -307,7 +307,7 @@ impl Render for IndexBarState {
                                 .bg(tokens.surface)
                                 .border(px(1.0))
                                 .border_color(tokens.border)
-                                .text_size(px(28.0 * tokens.font_scale))
+                                .text_size(tokens.font_display())
                                 .text_color(tokens.foreground)
                                 .child(*label),
                         )

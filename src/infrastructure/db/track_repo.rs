@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_f
 
 use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
-use crate::domain::audio_format::AudioFormat;
+use crate::domain::audio_format::{AudioFormat, QualityTier};
 use crate::domain::error::RepositoryError;
 use crate::domain::ports::{IndexedFile, TrackRepository, UpsertOutcome};
 use crate::domain::track::{
@@ -23,16 +23,21 @@ use crate::domain::track::{
 };
 use crate::infrastructure::db::connection::map_sqlite_error;
 
-const SUMMARY_COLUMNS: &str = "id, title, artist, album, duration_ms, favorite";
+/// 列表读模型用到的列。
+///
+/// 最后四列（format / bit_depth / sample_rate_hz / bitrate_kbps）只为算出音质
+/// 等级：哨兵列在 `map_summary_row` 里调用与播放条同一个
+/// `QualityTier::from_properties`，**判定逻辑只有一份**。
+const SUMMARY_COLUMNS: &str = "id, title, artist, album, duration_ms, favorite, format, bit_depth, sample_rate_hz, bitrate_kbps";
 
 const UPSERT_SQL: &str = "
 INSERT INTO tracks (
     path, title, artist, album, album_artist, genre, year, track_no, disc_no,
-    duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
+    duration_ms, bitrate_kbps, sample_rate_hz, bit_depth, channels, file_size, format,
     modified_at, added_at, title_pinyin, artist_pinyin, album_pinyin
 ) VALUES (
     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-    ?18, ?19, ?20
+    ?18, ?19, ?20, ?21
 )
 ON CONFLICT(path) DO UPDATE SET
     title           = excluded.title,
@@ -46,6 +51,7 @@ ON CONFLICT(path) DO UPDATE SET
     duration_ms     = excluded.duration_ms,
     bitrate_kbps    = excluded.bitrate_kbps,
     sample_rate_hz  = excluded.sample_rate_hz,
+    bit_depth       = excluded.bit_depth,
     channels        = excluded.channels,
     file_size       = excluded.file_size,
     format          = excluded.format,
@@ -59,7 +65,7 @@ const FIND_SQL: &str = "
 SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
        duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
        modified_at, added_at, last_played_at, play_count, favorite, rating,
-       title_pinyin, artist_pinyin, album_pinyin
+       title_pinyin, artist_pinyin, album_pinyin, last_position_ms, bit_depth
 FROM tracks
 WHERE id = ?1
 ";
@@ -68,13 +74,13 @@ const FIND_BY_PATH_SQL: &str = "
 SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
        duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
        modified_at, added_at, last_played_at, play_count, favorite, rating,
-       title_pinyin, artist_pinyin, album_pinyin
+       title_pinyin, artist_pinyin, album_pinyin, last_position_ms, bit_depth
 FROM tracks
 WHERE path = ?1
 ";
 
 const TRACKS_PAGE_SQL: &str = "
-SELECT id, title, artist, album, duration_ms, favorite
+SELECT id, title, artist, album, duration_ms, favorite, format, bit_depth, sample_rate_hz, bitrate_kbps
 FROM tracks
 ORDER BY title COLLATE NOCASE ASC, id ASC
 LIMIT ?1 OFFSET ?2
@@ -85,8 +91,8 @@ LIMIT ?1 OFFSET ?2
 /// 性能兜底：本地曲库在数万首级别用 `LIKE` 全表扫描仍可接受；若未来突破 5 万首
 /// 并出现卡顿，应升级为 SQLite trigram 分词器或增加按拼音首字母的索引列，而不是
 /// 继续扩大 `LIKE` 条件数量。
-const TRACKS_PAGE_SEARCH_SELECT: &str =
-    "SELECT id, title, artist, album, duration_ms, favorite FROM tracks WHERE 1=1";
+const TRACKS_PAGE_SEARCH_SELECT: &str = "SELECT id, title, artist, album, duration_ms, favorite, \
+     format, bit_depth, sample_rate_hz, bitrate_kbps FROM tracks WHERE 1=1";
 
 const PATHS_UNDER_ROOT_SQL: &str = "
 SELECT id, path
@@ -209,6 +215,7 @@ impl TrackRepository for SqliteTrackRepository {
                         i64::from(item.duration_ms),
                         item.bitrate_kbps,
                         item.sample_rate_hz,
+                        item.bit_depth,
                         item.channels,
                         i64::try_from(item.file_size).unwrap_or(i64::MAX),
                         item.format.extension(),
@@ -467,6 +474,36 @@ impl TrackRepository for SqliteTrackRepository {
         }
     }
 
+    fn quality_tier(&self, id: TrackId) -> Result<Option<QualityTier>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT format, bit_depth, sample_rate_hz, bitrate_kbps \
+                 FROM tracks WHERE id = ?1",
+            )
+            .map_err(map_sqlite_error)?;
+        let mut rows = statement.query([id.raw()]).map_err(map_sqlite_error)?;
+        let Some(row) = rows.next().map_err(map_sqlite_error)? else {
+            return Ok(None);
+        };
+
+        let format: String = row.get(0).map_err(map_sqlite_error)?;
+        // 格式解析失败说明库里存了不认识的扩展名：不给音质标签，而不是瞎猜。
+        let Some(format) = AudioFormat::from_extension(&format) else {
+            return Ok(None);
+        };
+        let bit_depth = as_option_u32(row.get(1).map_err(map_sqlite_error)?);
+        let sample_rate = as_option_u32(row.get(2).map_err(map_sqlite_error)?);
+        let bitrate = as_option_u32(row.get(3).map_err(map_sqlite_error)?);
+
+        Ok(Some(QualityTier::from_properties(
+            format,
+            bit_depth,
+            sample_rate,
+            bitrate,
+        )))
+    }
+
     fn artists(&self) -> Result<Vec<ArtistEntry>, RepositoryError> {
         let connection = self.lock()?;
         // 按拼音列排序，而不是按原始的 artist 列：SQLite 对中文按 Unicode
@@ -630,6 +667,23 @@ fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
             Box::new(error),
         )
     })?;
+
+    // 音质等级在 Rust 侧判定：格式字符串在这里能精确还原成 AudioFormat
+    // （ALAC 与 AAC 都存 "m4a"，只有还原成枚举后才能区分无损/有损），
+    // 与播放条共用 `QualityTier::from_properties`，判定逻辑只有一份。
+    let format_raw = row.get::<_, String>(6)?;
+    let format = AudioFormat::from_extension(&format_raw);
+    let quality = match format {
+        Some(format) => QualityTier::from_properties(
+            format,
+            as_option_u32(row.get(7)?),
+            as_option_u32(row.get(8)?),
+            as_option_u32(row.get(9)?),
+        ),
+        // 库里存了不认识的扩展名：不猜，按标准音质兜底。
+        None => QualityTier::Standard,
+    };
+
     Ok(TrackSummary {
         id: TrackId::from_raw(row.get(0)?),
         title: row.get(1)?,
@@ -641,6 +695,7 @@ fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
             .get::<_, Option<String>>(3)?
             .unwrap_or_else(|| UNKNOWN_ALBUM.to_owned()),
         duration: Duration::from_millis(duration_ms),
+        quality,
     })
 }
 
@@ -670,6 +725,8 @@ fn map_track_row(row: &Row<'_>) -> rusqlite::Result<Track> {
         duration_ms: as_u32(row.get(10)?),
         bitrate_kbps: as_option_u32(row.get(11)?),
         sample_rate_hz: as_option_u32(row.get(12)?),
+        // 按列名取：v4/v5 之后新列都追加在末尾，用固定下标会随迁移顺序漂移。
+        bit_depth: as_option_u32(row.get("bit_depth")?),
         channels: as_option_u8(row.get(13)?),
         file_size: as_u64(row.get(14)?),
         modified_at: Timestamp::from_millis(row.get(16)?),
@@ -858,6 +915,7 @@ mod tests {
             duration_ms: 210_000,
             bitrate_kbps: Some(320),
             sample_rate_hz: Some(44_100),
+            bit_depth: Some(16),
             channels: Some(2),
             file_size: 8_400_000,
             modified_at: Timestamp::from_millis(1_700_000_000_000),
@@ -919,6 +977,59 @@ mod tests {
         assert_eq!(resumed.id, id_a);
         assert_eq!(resumed.metadata.title, "A");
         assert_eq!(position_ms, 42_000);
+    }
+
+    #[test]
+    fn quality_tier_reads_back_from_database() {
+        let repo = repository();
+        // 测试 helper 是 16bit / 44.1kHz 的 MP3：有损 + 320kbps → 高品质。
+        repo.upsert_batch(&[metadata("C:/music/q.mp3", "Q", "Artist")])
+            .unwrap();
+        let tracks = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::All,
+                sort: TrackSort::TitleAsc,
+                limit: 10,
+                offset: 0,
+            })
+            .unwrap();
+        let id = tracks[0].id;
+
+        assert_eq!(repo.quality_tier(id).unwrap(), Some(QualityTier::High));
+        // 不存在的曲目返回 None，不是错误。
+        assert_eq!(repo.quality_tier(TrackId::from_raw(9_999)).unwrap(), None);
+    }
+
+    #[test]
+    fn query_rows_carry_quality_tier() {
+        // 列表数据要自带音质等级，否则 UI 只能逐行回查（N+1）。
+        let repo = repository();
+        repo.upsert_batch(&[
+            metadata("C:/music/hq.mp3", "HQ Track", "Artist"),
+            metadata("C:/music/hi.flac", "Hi Track", "Artist"),
+        ])
+        .unwrap();
+
+        // flac 的元数据：改成 24bit / 96kHz，应判为 Hi-Res。
+        let mut hi = metadata("C:/music/hi.flac", "Hi Track", "Artist");
+        hi.format = AudioFormat::Flac;
+        hi.bit_depth = Some(24);
+        hi.sample_rate_hz = Some(96_000);
+        repo.upsert_batch(&[hi]).unwrap();
+
+        let rows = repo
+            .query(&TrackQuery {
+                filter: TrackFilter::All,
+                sort: TrackSort::TitleAsc,
+                limit: 10,
+                offset: 0,
+            })
+            .unwrap();
+
+        let hq = rows.iter().find(|row| row.title == "HQ Track").unwrap();
+        assert_eq!(hq.quality, QualityTier::High);
+        let hi = rows.iter().find(|row| row.title == "Hi Track").unwrap();
+        assert_eq!(hi.quality, QualityTier::HiRes);
     }
 
     #[test]

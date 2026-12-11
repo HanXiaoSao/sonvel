@@ -81,6 +81,8 @@ pub fn read_track(path: &Path, format: AudioFormat) -> Result<TrackMetadata, Tra
         duration_ms,
         bitrate_kbps: properties.audio_bitrate(),
         sample_rate_hz: properties.sample_rate(),
+        // 有损格式返回 None；u8 → u32 只为与其它数值字段口径一致。
+        bit_depth: properties.bit_depth().map(u32::from),
         channels: properties.channels(),
         file_size: file_meta.len(),
         modified_at,

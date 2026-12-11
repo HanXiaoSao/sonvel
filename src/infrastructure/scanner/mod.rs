@@ -392,6 +392,7 @@ mod tests {
                 duration_ms: 1000,
                 bitrate_kbps: None,
                 sample_rate_hz: None,
+                bit_depth: None,
                 channels: None,
                 file_size: metadata.len(),
                 modified_at: Timestamp::from_millis(

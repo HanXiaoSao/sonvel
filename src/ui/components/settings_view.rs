@@ -239,13 +239,13 @@ fn appearance_view(
         .p_4()
         .child(
             div()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.foreground)
                 .child("外观"),
         )
         .child(
             div()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.muted_foreground)
                 .child("选择界面主题，点击后立即生效并写入配置。"),
         )
@@ -268,13 +268,13 @@ fn lyrics_style_card(tokens: ThemeTokens, colors: LyricColorSettings) -> impl In
         .p_4()
         .child(
             div()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.foreground)
                 .child("歌词样式"),
         )
         .child(
             div()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.muted_foreground)
                 .child("点击色块立即生效并写入配置；「跟随主题」会随深浅主题自动切换。"),
         )
@@ -334,7 +334,7 @@ fn color_row(
         .justify_between()
         .child(
             div()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.foreground)
                 .child(label),
         )
@@ -390,14 +390,14 @@ fn theme_card(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(15.0 * tokens.font_scale))
+                        .text_size(tokens.font_h3())
                         .font_weight(FontWeight::BOLD)
                         .text_color(title_color)
                         .child(choice.label()),
                 )
                 .child(if selected {
                     div()
-                        .text_size(px(11.0 * tokens.font_scale))
+                        .text_size(tokens.font_micro())
                         .text_color(tokens.accent)
                         .child("当前使用")
                 } else {
@@ -407,7 +407,7 @@ fn theme_card(
         .child(
             div()
                 .w_full()
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.muted_foreground)
                 .child(choice.description()),
         )
@@ -429,7 +429,7 @@ fn about_view(tokens: ThemeTokens) -> impl IntoElement {
         .p_4()
         .child(
             div()
-                .text_size(px(15.0 * tokens.font_scale))
+                .text_size(tokens.font_h3())
                 .text_color(tokens.foreground)
                 .child("sonvel"),
         )
@@ -482,7 +482,7 @@ fn section_title(tokens: ThemeTokens, title: &'static str) -> impl IntoElement {
         )
         .child(
             div()
-                .text_size(px(14.0 * tokens.font_scale))
+                .text_size(tokens.font_body())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tokens.foreground)
                 .child(title),
@@ -516,13 +516,13 @@ fn setting_row(
                 .min_w(px(0.0))
                 .child(
                     div()
-                        .text_size(px(13.0 * tokens.font_scale))
+                        .text_size(tokens.font_small())
                         .text_color(tokens.foreground)
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(11.0 * tokens.font_scale))
+                        .text_size(tokens.font_micro())
                         .text_color(tokens.muted_foreground)
                         .child(description),
                 ),

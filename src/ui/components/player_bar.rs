@@ -13,6 +13,8 @@ use gpui_kit::{
 };
 
 use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
+use crate::base::id::TrackId;
+use crate::domain::audio_format::QualityTier;
 use crate::domain::track::TrackSummary;
 use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
 use crate::ui::components::now_playing::cover_art;
@@ -33,6 +35,8 @@ const PLAYER_BAR_HEIGHT: f32 = 92.0;
 
 pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
+    /// 当前曲目的音质等级。异步查库，查到前为 `None`（不显示标签）。
+    quality: Option<QualityTier>,
     snapshot: PlaybackSnapshot,
     progress: Entity<ProgressBarState>,
     /// 音量滑块是否正在拖动；拖动期间用本地预览值，避免等 Actor 回包导致手感发飘。
@@ -51,6 +55,7 @@ impl PlayerBarState {
     pub(crate) fn new(progress: Entity<ProgressBarState>) -> Self {
         Self {
             current_track: None,
+            quality: None,
             snapshot: PlaybackSnapshot::default(),
             progress,
             is_volume_dragging: false,
@@ -64,6 +69,9 @@ impl PlayerBarState {
 
     pub(crate) fn set_current_track(&mut self, track: TrackSummary, cx: &mut Context<Self>) {
         self.current_track = Some(track);
+        // 换歌时先清掉上一条的音质标签，等异步查询回来再显示，
+        // 避免新歌短暂挂着上一首的 HR/SQ 标签。
+        self.quality = None;
         self.snapshot.position = Duration::ZERO;
         let total = self
             .current_track
@@ -72,6 +80,25 @@ impl PlayerBarState {
         self.progress
             .update(cx, |progress, cx| progress.reset_position(total, cx));
         cx.notify();
+    }
+
+    /// 音质查询完成：只在确实变化时重绘。
+    ///
+    /// 带上查询时的曲目 id，与当前曲目比对——慢查询回来时用户可能已经切歌，
+    /// 旧标签绝不能贴到新歌上。
+    pub(crate) fn set_quality(
+        &mut self,
+        track_id: TrackId,
+        quality: Option<QualityTier>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_track.as_ref().map(|track| track.id) != Some(track_id) {
+            return;
+        }
+        if self.quality != quality {
+            self.quality = quality;
+            cx.notify();
+        }
     }
 
     pub(crate) fn on_playback_snapshot(
@@ -297,6 +324,7 @@ impl Render for PlayerBarView {
         let state = self.state.clone();
         let (
             current_track,
+            current_quality,
             snapshot,
             volume,
             volume_dragging,
@@ -308,6 +336,7 @@ impl Render for PlayerBarView {
             let bar = state.read(cx);
             (
                 bar.current_track.clone(),
+                bar.quality,
                 bar.snapshot(),
                 bar.effective_volume(),
                 bar.is_volume_dragging(),
@@ -334,6 +363,7 @@ impl Render for PlayerBarView {
         player_bar(
             state,
             current_track,
+            current_quality,
             snapshot,
             volume,
             volume_dragging,
@@ -365,6 +395,7 @@ impl Render for PlayerBarView {
 pub(crate) fn player_bar(
     state: Entity<PlayerBarState>,
     current_track: Option<TrackSummary>,
+    current_quality: Option<QualityTier>,
     snapshot: PlaybackSnapshot,
     volume: f32,
     volume_dragging: bool,
@@ -424,7 +455,7 @@ pub(crate) fn player_bar(
         .gap_3()
         .px_3()
         .py_2()
-        .rounded(px(8.0))
+        .rounded(px(10.0))
         .flex_none()
         .cursor_pointer()
         .hover(move |style| style.bg(tokens_value.hover))
@@ -444,10 +475,28 @@ pub(crate) fn player_bar(
                 )
                 .child(
                     div()
-                        .text_size(sub_size)
-                        .text_color(tokens.muted_foreground)
-                        .truncate()
-                        .child(artist),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(sub_size)
+                                .text_color(tokens.muted_foreground)
+                                .truncate()
+                                .child(artist),
+                        )
+                        // 音质标签：没有结果（无曲目或查询未完成）时不渲染、不占位。
+                        .children(current_quality.map(|tier| {
+                            div()
+                                .flex_none()
+                                .px(px(4.0))
+                                .rounded(px(3.0))
+                                .border(px(1.0))
+                                .border_color(tokens.accent.opacity(0.35))
+                                .text_size(tokens.font_micro())
+                                .text_color(tokens.accent)
+                                .child(tier.label())
+                        })),
                 ),
         );
 
@@ -504,7 +553,7 @@ pub(crate) fn player_bar(
             div()
                 .flex_none()
                 .text_color(tokens.muted_foreground)
-                .child(Icon::default().data(volume_icon).with_size(px(17.0))),
+                .child(Icon::default().data(volume_icon).with_size(px(16.0))),
         )
         .child(volume_slider(
             tokens,
@@ -732,7 +781,9 @@ fn volume_slider(
                     .rounded(px(6.0))
                     .bg(tokens.foreground)
                     .text_color(tokens.background)
-                    .text_size(px(11.0))
+                    .text_size(tokens.font_micro())
+                    // 百分比数字用等宽，避免数值变化时气泡宽度跳动。
+                    .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
                     .child(format!("音量 {}%", (value * 100.0).round() as i32)),
             )
         })
@@ -821,6 +872,8 @@ fn play_button(
     } else {
         Icon::new(gpui_kit::assets::IconName::Play)
     }
+    // 19px：规范图标档位是 16/20/24/28，这里刻意取 19——38px 圆形主按钮里
+    // 20px 会顶到边缘、16px 又偏小，19px 是实测最均衡的值。
     .with_size(px(19.0));
 
     // 播放三角视觉重心偏左，补 1px 让它在圆里居中。

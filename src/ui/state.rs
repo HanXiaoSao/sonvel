@@ -56,6 +56,7 @@ mod tests {
             album: "Album".to_owned(),
             duration: Duration::from_secs(60),
             favorite: false,
+            quality: crate::domain::audio_format::QualityTier::Standard,
         }
     }
 

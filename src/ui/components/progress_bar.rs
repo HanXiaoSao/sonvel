@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
@@ -362,7 +363,9 @@ fn time_bubble(tokens: &ThemeTokens, fraction: f32, total: Duration) -> impl Int
         .rounded(px(6.0))
         .bg(tokens.foreground)
         .text_color(tokens.background)
-        .text_size(px(11.0))
+        .text_size(tokens.font_micro())
+        // 时间码用等宽字体：数字宽度一致，拖动进度时气泡不会左右抖动。
+        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
         .child(label)
 }
 

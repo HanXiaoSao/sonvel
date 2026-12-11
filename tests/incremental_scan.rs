@@ -87,6 +87,7 @@ fn metadata_at(path: &Path, title: &str) -> TrackMetadata {
         duration_ms: 180_000,
         bitrate_kbps: Some(320),
         sample_rate_hz: Some(44_100),
+        bit_depth: Some(16),
         channels: Some(2),
         file_size: 4_000_000,
         modified_at: Timestamp::from_millis(1_700_000_000_000),

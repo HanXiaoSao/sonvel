@@ -4,8 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, relative,
-    uniform_list,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 
 use crate::base::id::TrackId;
@@ -19,32 +18,66 @@ use crate::ui::icons;
 /// 列表底部为悬浮按钮预留的高度。
 const FAB_CLEARANCE: f32 = 56.0;
 
-/// 列表列宽。**表头与数据行必须共用这一组常量**，否则两边各写一份，
-/// 改一次宽度就对不齐。数据行在 `thumbnail.rs` 的 `TrackRowView::render`。
-pub(crate) const COL_INDEX: f32 = 0.05;
-pub(crate) const COL_TITLE: f32 = 0.35;
-pub(crate) const COL_ARTIST: f32 = 0.25;
-pub(crate) const COL_ALBUM: f32 = 0.25;
-pub(crate) const COL_DURATION: f32 = 0.10;
-/// 行内左右内边距，让列表不贴边。
-pub(crate) const ROW_PADDING_X: f32 = 20.0;
+/// 列表列宽（固定像素）。**表头与数据行必须共用这一组常量**，否则两边各写
+/// 一份，改一次宽度就对不齐。数据行在 `thumbnail.rs` 的 `TrackRowView::render`。
+///
+/// 口径与设计稿完全一致：`34px | minmax(0,1fr) | 190px | 70px | 44px`。
+/// 表格只有四列数据 + 一列操作——**艺人名不是独立列**，而是标题下方的副行，
+/// 这样每行能用两行文字把「歌名 / 艺人」的主次关系表达清楚。
+pub(crate) const COL_INDEX_W: f32 = 34.0;
+/// 专辑列。
+pub(crate) const COL_ALBUM_W: f32 = 190.0;
+/// 时长列。
+pub(crate) const COL_DURATION_W: f32 = 70.0;
+/// 行尾操作列（收藏等按钮）。设计稿里是 44px。
+pub(crate) const COL_ACTIONS_W: f32 = 44.0;
+
+/// 页面左右留白（原型 `.pad { padding: 24px 32px 40px }`）。
+///
+/// 列表是全宽虚拟列表、没有 `.pad` 那层容器，所以把留白直接折算进
+/// 表头与数据行的左右内边距。
+pub(crate) const PAGE_PAD_X: f32 = 32.0;
+
+/// 列表行高（设计稿 `.tr { height:46px }`）。
+///
+/// 运行时行高来自 `AppTheme.row_height`（皮肤可覆盖），这个常量只作为
+/// 设计稿基准值供测试断言，避免「皮肤被改回 64 却没人发现」。
+#[cfg(test)]
+pub(crate) const ROW_HEIGHT: f32 = 46.0;
+/// 行封面的边长。设计稿 `.tr-title .cover { width:34px; height:34px }`。
+pub(crate) const ROW_COVER: f32 = 34.0;
+/// 表头高度。设计稿 `.tr-head { height:30px }`。
+pub(crate) const HEADER_HEIGHT: f32 = 30.0;
+/// 行圆角。设计稿 `.tr { border-radius: 6px }`。
+pub(crate) const ROW_RADIUS: f32 = 6.0;
+/// 列间距。设计稿 `.tr-head, .tr { gap: var(--sp-3) }` = 12px。
+///
+/// 之前每列各自加 `pr`（右内边距）来"制造"间距：最后一列没有 pr、
+/// 标题列里还有封面占位，实际列距变成了 12/12/12/0 这种不均匀的样子。
+/// 现在统一用容器的 `gap`，每列只负责自己的宽度。
+pub(crate) const COL_GAP: f32 = 12.0;
+
+/// 行内左右内边距。原型 `.tr { padding: 0 var(--sp-3) }` = 12px。
+///
+/// 页面级的 32px 留白由 [`PAGE_PAD_X`] 单独叠加，不混进这里——
+/// 两者语义不同：一个是「页面边距」，一个是「行内边距」。
+pub(crate) const ROW_PADDING_X: f32 = 12.0;
 /// 列表右侧给「滚动条 + A-Z 索引条」预留的宽度。
 ///
-/// 表头与数据行都按这个值收窄右内边距，否则索引条会压住时长列。
-pub(crate) const ROW_PADDING_RIGHT: f32 = 40.0;
+/// 表头与数据行都按这个值收窄右内边距，否则索引条会压住时长列或操作列。
+/// 这一步是**叠加在** [`PAGE_PAD_X`] 之上的额外预留。
+pub(crate) const ROW_PADDING_RIGHT: f32 = 28.0;
 /// 行封面的最大尺寸，以及封面到标题的间距（表头用同样的值占位）。
 ///
 /// 实际尺寸由 [`row_cover_size`] 按行高收敛：默认皮肤 64px 行高下用 44px
 /// （上下各留 10px），Compact 皮肤 44px 行高时缩到 30px，避免封面把行撑满。
-pub(crate) const ROW_COVER_MAX: f32 = 44.0;
-pub(crate) const ROW_COVER_GAP: f32 = 10.0;
+/// 行封面到标题的间距（设计稿 `gap: var(--sp-3)` = 12px）。
+pub(crate) const ROW_COVER_GAP: f32 = 12.0;
 
-/// 按行高算封面边长：最多用 [`ROW_COVER_MAX`]，且始终给行高留出上下各约 1/6 的留白。
-///
-/// 0.7 这个系数的取值：64 × 0.7 ≈ 45，被上限压到 44；44 × 0.7 ≈ 31。
-/// 视觉上封面始终比行高「矮一截」，不会顶满。
+/// 按行高算封面边长：设计稿固定 34px；皮肤把行高压到很小时按比例收敛，
+/// 始终给行高留出上下留白，避免封面顶满整行。
 pub(crate) fn row_cover_size(row_height: f32) -> f32 {
-    ROW_COVER_MAX.min(row_height * 0.7)
+    ROW_COVER.min(row_height * 0.74)
 }
 
 /// 竖向滚动条。
@@ -163,44 +196,11 @@ pub(crate) fn track_list(
     let mut list = list.child(header_row(tokens, row_height, sort, on_sort));
 
     if item_count == 0 {
-        let (empty_title, empty_description) = if is_loading {
-            (
-                "正在加载曲库...".to_owned(),
-                "正在读取已索引的音乐。".to_owned(),
-            )
-        } else if current_search_query.trim().is_empty() {
-            (
-                "音乐库为空".to_owned(),
-                "请前往左侧栏的【设置】扫描本地音乐".to_owned(),
-            )
-        } else {
-            (
-                format!("未找到与 ‘{current_search_query}’ 相关的歌曲"),
-                "请尝试其他关键词。".to_owned(),
-            )
-        };
-        list = list.child(
-            div()
-                .flex_1()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(16.0 * tokens.font_scale))
-                        .text_color(tokens.foreground)
-                        .child(empty_title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0 * tokens.font_scale))
-                        .text_color(tokens.muted_foreground)
-                        .child(empty_description),
-                ),
-        );
+        list = list.child(crate::ui::components::empty_state::library_empty_state(
+            &tokens,
+            is_loading,
+            current_search_query,
+        ));
     } else {
         let rows_thumbnails = thumbnails.clone();
         let rows_play = Arc::clone(&on_play_track);
@@ -386,7 +386,7 @@ fn crumb_bar(
                 .px_2()
                 .py_1()
                 .rounded(px(6.0))
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.muted_foreground)
                 .cursor_pointer()
                 .hover(move |style| style.bg(tokens.hover))
@@ -398,14 +398,14 @@ fn crumb_bar(
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.foreground)
                 .child(crumb.title),
         )
         .child(
             div()
                 .flex_none()
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.muted_foreground)
                 .child(format!("{} 首", crumb.count)),
         )
@@ -420,29 +420,31 @@ fn header_row(
     use crate::domain::track::TrackSort;
     let on_sort = std::sync::Arc::new(on_sort);
     let sort_icon = |target: TrackSort| -> &'static str { if sort == target { "↑" } else { "" } };
-    let text_size = px(11.0 * tokens.font_scale);
+    let text_size = tokens.font_micro();
 
     div()
         .w_full()
-        // 表头是固定高度的细条，不跟随行高：设计稿里它是 36px 的列名行，
-        // 行高调整（64 / 44）不该让表头跟着变厚。
-        .h(px(36.0))
+        .h(px(HEADER_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
-        // 与数据行完全一致的内边距，表头与列内容才能严丝合缝地对齐。
-        .pl(px(ROW_PADDING_X))
-        .pr(px(ROW_PADDING_RIGHT))
+        // 与数据行完全一致的内边距与列距，表头与列内容才能严丝合缝地对齐。
+        // 页面留白（32px）+ 行内留白（12px）两层叠加，与原型 `.pad` + `.tr` 一致。
+        .pl(px(PAGE_PAD_X + ROW_PADDING_X))
+        .pr(px(PAGE_PAD_X + ROW_PADDING_RIGHT))
+        .gap(px(COL_GAP))
         .border_b(px(1.0))
         .border_color(tokens.palette.border)
         .bg(tokens.palette.bg)
         .text_size(text_size)
         .text_color(tokens.palette.text_3)
-        .child(div().w(relative(COL_INDEX)).pr_2().text_right().child("#"))
+        // 设计稿：`letter-spacing:.06em`，列名之间拉开一点更好辨认。
+        .child(div().w(px(COL_INDEX_W)).text_center().child("#"))
         .child(
             div()
-                .w(relative(COL_TITLE))
-                .pr_3()
+                // 标题列吃掉剩余宽度：与数据行的 flex_1 对应。
+                .flex_1()
+                .min_w(px(0.0))
                 .flex()
                 .items_center()
                 .gap(px(ROW_COVER_GAP))
@@ -463,22 +465,10 @@ fn header_row(
         )
         .child({
             let on_sort = std::sync::Arc::clone(&on_sort);
-            let mark = sort_icon(TrackSort::ArtistAsc);
-            div()
-                .id("sort-artist")
-                .w(relative(COL_ARTIST))
-                .pr_3()
-                .cursor_pointer()
-                .on_click(move |_, _, app| on_sort(TrackSort::ArtistAsc, app))
-                .child(format!("艺人 {mark}"))
-        })
-        .child({
-            let on_sort = std::sync::Arc::clone(&on_sort);
             let mark = sort_icon(TrackSort::AlbumAsc);
             div()
                 .id("sort-album")
-                .w(relative(COL_ALBUM))
-                .pr_3()
+                .w(px(COL_ALBUM_W))
                 .cursor_pointer()
                 .on_click(move |_, _, app| on_sort(TrackSort::AlbumAsc, app))
                 .child(format!("专辑 {mark}"))
@@ -498,34 +488,36 @@ fn header_row(
                 TrackSort::DurationAsc
             };
             div()
-                // 命中区放在整格上：里面那个 20px 占位块只是对齐用的，没有 id。
                 .id("sort-duration")
-                .w(relative(COL_DURATION))
+                .w(px(COL_DURATION_W))
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap_2()
                 .cursor_pointer()
                 .on_click(move |_, _, app| on_sort(next, app))
-                // 与数据行的心形按钮同宽，表头文字才不会比行内容偏右。
-                .child(div().flex_none().w(px(20.0)))
                 .child(div().text_right().child(format!("时长 {mark}")))
         })
+        // 行尾操作列：表头留空占位，与数据行的收藏列对齐。
+        .child(div().w(px(COL_ACTIONS_W)).flex_none())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use super::{ROW_COVER_MAX, row_cover_size};
+    use super::{ROW_COVER, ROW_HEIGHT, row_cover_size};
+
+    #[test]
+    fn cover_matches_design_at_default_row_height() {
+        // 设计稿：46px 行高配 34px 封面，上下各留 6px。
+        assert_eq!(row_cover_size(ROW_HEIGHT), ROW_COVER);
+    }
 
     #[test]
     fn cover_shrinks_with_row_height_and_never_exceeds_cap() {
-        // 默认皮肤 64px 行高：44px 封面，上下各留 10px。
-        assert_eq!(row_cover_size(64.0), ROW_COVER_MAX);
         // 紧凑皮肤 44px 行高：封面跟着缩，不能顶满整行。
-        let compact = row_cover_size(44.0);
-        assert!(compact < 44.0, "封面必须比行高矮，否则没有上下留白");
+        let compact = row_cover_size(40.0);
+        assert!(compact < 40.0, "封面必须比行高矮，否则没有上下留白");
         assert!(compact > 24.0, "封面太小会看不清，{compact} 过小");
     }
 }

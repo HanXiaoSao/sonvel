@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
+use crate::domain::audio_format::QualityTier;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::track::{
     AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
@@ -91,6 +92,12 @@ pub trait TrackRepository: Send + Sync {
     /// 按 `last_played_at` 倒序取 `last_position_ms > 0` 的第一首；进度为 0
     /// 表示上次已播完或从未记录，不作为续播候选。返回完整曲目以便拿到路径。
     fn resume_candidate(&self) -> Result<Option<(Track, u64)>, RepositoryError>;
+
+    /// 取单曲的音质等级（播放条展示用）。
+    ///
+    /// 只读「格式 + 位深 + 采样率 + 码率」四列，不加载整行；
+    /// 曲目不存在时返回 `None`（调用方不显示标签即可，不算错误）。
+    fn quality_tier(&self, id: TrackId) -> Result<Option<QualityTier>, RepositoryError>;
 
     /// 曲库里出现过的歌手（含曲目数）。
     fn artists(&self) -> Result<Vec<ArtistEntry>, RepositoryError>;

@@ -477,7 +477,7 @@ impl Render for HotkeySettings {
                 .when_some(self.message.as_ref(), |this, (message, is_error)| {
                     this.child(
                         div()
-                            .text_size(px(12.0 * tokens.font_scale))
+                            .text_size(tokens.font_caption())
                             .text_color(if *is_error {
                                 tokens.danger
                             } else {
@@ -508,13 +508,13 @@ fn settings_section(
         .p_3()
         .child(
             div()
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.foreground)
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(11.0 * tokens.font_scale))
+                .text_size(tokens.font_micro())
                 .text_color(tokens.muted_foreground)
                 .child(description),
         )
@@ -554,7 +554,7 @@ fn hotkey_row(
         .child(
             div()
                 .w(px(90.0))
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(tokens.foreground)
                 .child(target.action.label()),
         )
@@ -574,7 +574,7 @@ fn hotkey_row(
                 } else {
                     tokens.input_background
                 })
-                .text_size(px(12.0 * tokens.font_scale))
+                .text_size(tokens.font_caption())
                 .text_color(text_color)
                 .track_focus(focus)
                 .child(shown_binding),

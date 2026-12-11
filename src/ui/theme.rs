@@ -101,21 +101,21 @@ impl SkinPreset {
                 theme.list_background = "#17181B".to_owned();
                 theme.control_style = ControlStyle::Rounded;
                 theme.font_scale = 1.0;
-                // 64px：72px 实机偏疏松，52px 又挤。64px 下封面 + 标题 + 艺人
-                // 各留 10px 上下内边距，信息密度与呼吸感的折中。
-                theme.row_height = 64.0;
+                // 46px：设计稿 `.tr { height:46px }`。34px 封面上下各留 6px，
+                // 一屏能看更多曲目，信息密度更接近专业播放器。
+                theme.row_height = 46.0;
             }
             Self::Compact => {
                 theme.list_background = "#17181B".to_owned();
                 theme.control_style = ControlStyle::Minimal;
                 theme.font_scale = 0.9;
-                theme.row_height = 44.0;
+                theme.row_height = 38.0;
             }
             Self::HighContrast => {
                 theme.list_background = "#0A0A0C".to_owned();
                 theme.control_style = ControlStyle::Square;
                 theme.font_scale = 1.0;
-                theme.row_height = 64.0;
+                theme.row_height = 46.0;
             }
         }
     }
@@ -140,7 +140,7 @@ impl Default for AppTheme {
             font_ui: "Microsoft YaHei UI".to_owned(),
             font_mono: "Cascadia Mono".to_owned(),
             font_scale: 1.0,
-            row_height: 64.0,
+            row_height: 46.0,
         }
     }
 }
@@ -195,13 +195,104 @@ pub fn init_kit_theme(cx: &mut App, choice: ThemeChoice) {
     apply_theme(cx, choice);
 }
 
+/// 设计稿字阶（`13-design-system` 的「02·字体与字阶」）。
+///
+/// 全应用的字号只从这里取，禁止在组件里写裸数字——之前散落的
+/// `px(13.0)`、`px(12.0)`（漏乘 `font_scale`）会造成同一个界面里
+/// 字号忽大忽小、缩放设置对它们无效。
+///
+/// 数值与设计稿一一对应，括号内是「字号/行高/字重」：
+/// Display 28/34/700 · H1 22/28/700 · H2 17/24/700 · H3 15/20/600 ·
+/// Body 14/20/400 · Small 13/18/400 · Caption 12/16/400 · Micro 11/14/600。
+pub mod type_scale {
+    /// 页面主标题。
+    pub const DISPLAY: f32 = 28.0;
+    /// 详情页标题。
+    pub const H1: f32 = 22.0;
+    /// 区块标题。
+    pub const H2: f32 = 17.0;
+    /// 卡片标题。
+    pub const H3: f32 = 15.0;
+    /// 正文（列表主文本、按钮）。
+    pub const BODY: f32 = 14.0;
+    /// 次要文本（列表歌名、导航项）。
+    pub const SMALL: f32 = 13.0;
+    /// 辅助说明（专辑名、徽章）。
+    pub const CAPTION: f32 = 12.0;
+    /// 最小文字（分组标签、序号徽章、音质标签）。
+    pub const MICRO: f32 = 11.0;
+}
+
+/// 按字阶常量算出实际像素尺寸，并乘上用户的字体缩放。
+///
+/// 所有组件都该走这个函数，而不是直接 `px(x * font_scale)`——
+/// 后者一旦漏写缩放，界面上就会出现「有的字跟着设置变、有的不变」。
+pub fn type_size(base: f32, scale: f32) -> gpui_kit::Pixels {
+    gpui_kit::px(base * scale)
+}
+
 /// 切换 gpui-kit 的全局主题并刷新所有窗口。
 ///
 /// `Theme::change` 会加载 `ThemeRegistry` 中注册的对应模式主题，并重建
 /// `ThemeTokens` 所依赖的全局颜色；Root 下一帧即可读到新 Tokens。
+///
+/// **字体也在这里统一设置**：`Theme::change` 会从主题文件重载字体字段，
+/// 所以每次切换主题后都要重新盖一次，否则换主题会把字体顶回 `SystemUIFont`。
 pub fn apply_theme(cx: &mut App, choice: ThemeChoice) {
     Theme::change(choice.mode(), None, cx);
+    install_app_fonts(cx);
     crate::ui::window_style::sync_all(cx);
+}
+
+/// 设计稿指定的字体族，按本机可用性给出回退链。
+///
+/// 设计稿是「西文 Outfit + 中文 Noto Sans SC / PingFang SC + 数字 JetBrains Mono」。
+/// 这三款在 Windows 上默认不存在（Outfit / JetBrains Mono 是 Web 字体，
+/// PingFang 是 macOS 字体），因此按顺序回退到本机确实装了的字体：
+///
+/// - 正文：Noto Sans SC（设计稿指定的中文字体）→ 微软雅黑 → 系统默认
+/// - 等宽：JetBrains Mono → Cascadia Mono → Consolas
+///
+/// GPUI 的 `font_family` 是**单个字体名**而不是 CSS 那样的回退列表，所以这里
+/// 先探测实际安装了哪一个，再用那一个。探测失败时保留 GPUI 默认，
+/// 绝不写一个不存在的字体名（那会让整窗文字退化成方框）。
+const PREFERRED_SANS_FONTS: [&str; 3] = ["Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei"];
+const PREFERRED_MONO_FONTS: [&str; 3] = ["JetBrains Mono", "Cascadia Mono", "Consolas"];
+
+/// 把应用字体写进全局 `Theme`，并返回本次选中的等宽字体名。
+///
+/// 返回值给 `ThemeTokens` 用（它必须 `Copy`，所以只能存 `&'static str`）：
+/// 候选清单本身就是静态字符串，选中哪个就直接返回哪个。
+pub fn install_app_fonts(cx: &mut App) -> Option<&'static str> {
+    let installed = cx.text_system().all_font_names();
+    let pick = |candidates: &[&'static str]| -> Option<&'static str> {
+        candidates
+            .iter()
+            .copied()
+            .find(|candidate| installed.iter().any(|name| name == candidate))
+    };
+
+    if let Some(sans) = pick(&PREFERRED_SANS_FONTS) {
+        Theme::global_mut(cx).font_family = sans.into();
+    }
+    // 等宽字体找不到就保留 GPUI 默认（它会自己解析一个可用等宽字体），
+    // 绝不写死一个不存在的名字。
+    let mono = pick(&PREFERRED_MONO_FONTS);
+    if let Some(name) = mono {
+        Theme::global_mut(cx).mono_font_family = name.into();
+    }
+    // 缓存给 `ThemeTokens::tokens()` 用：那里每帧构造 tokens，
+    // 不能每次都去枚举系统字体。
+    let _ = SELECTED_MONO_FONT.set(mono);
+    mono
+}
+
+/// 启动时探测到的等宽字体名，供每帧构造的 `ThemeTokens` 读取。
+static SELECTED_MONO_FONT: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+
+/// 当前使用的等宽字体名（未探测到则为 `None`，组件退回默认字体）。
+pub fn mono_font_family() -> Option<&'static str> {
+    SELECTED_MONO_FONT.get().copied().flatten()
 }
 
 /// 两种颜色之间做线性插值。

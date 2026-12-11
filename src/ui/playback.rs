@@ -233,6 +233,23 @@ fn start_track_play_from(
         .bar
         .update(app, |state, cx| state.set_current_track(track, cx));
 
+    // 音质标签只在播放条显示：异步查一次，回来时确认仍是这首（generation），
+    // 避免快速切歌把上一首的标签贴到新歌上。
+    {
+        let bar = wiring.bar.clone();
+        let library = wiring.library.clone();
+        let executor = app.background_executor().clone();
+        app.spawn(async move |cx| {
+            let tier = executor
+                .spawn(async move { library.quality_tier(id) })
+                .await
+                .ok()
+                .flatten();
+            bar.update(cx, |state, cx| state.set_quality(id, tier, cx));
+        })
+        .detach();
+    }
+
     let ui = wiring.ui.clone();
     let library = wiring.library.clone();
     let commands = wiring.commands.clone();

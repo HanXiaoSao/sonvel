@@ -13,6 +13,7 @@ use crate::base::id::TrackId;
 use crate::ui::actions::{UiAction, dispatch};
 use crate::ui::components::album_grid::album_grid;
 use crate::ui::components::browse_view::artist_list;
+use crate::ui::components::command_palette::{CommandPalette, PaletteCommand};
 use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
 };
@@ -76,6 +77,11 @@ pub struct Root {
     back_to_top: Entity<BackToTopState>,
     search_box: Entity<SearchBoxState>,
     hotkey_settings: Entity<HotkeySettings>,
+    /// 命令面板（Ctrl+K）。`None` 表示未打开。
+    ///
+    /// 用 `Option<Entity<..>>` 而不是常驻：面板每次唤起都要清空上次的输入与
+    /// 选中项，重建一个干净的 Entity 比手工 reset 更不容易漏。
+    command_palette: Option<Entity<CommandPalette>>,
     window_handle: Option<AnyWindowHandle>,
     window_focused: bool,
     /// 窗口激活观察的订阅句柄。**只为保活**：drop 即取消订阅。
@@ -235,7 +241,20 @@ impl Root {
 
         let search_box = {
             let ui_state = context.ui.clone();
-            cx.new(|cx| SearchBoxState::new(window, cx, ui_state, tokens))
+            // 键帽点击要唤起命令面板：用弱引用回指 Root，避免与 Root 形成环。
+            let palette_root = cx.entity().downgrade();
+            // 内层回调的 `window` 是「点击时」的窗口，与外层创建用的 window 无关，
+            // 参数名必须区分开，否则会把外层 window 移进闭包。
+            let on_open_palette = move |click_window: &mut Window, app: &mut App| {
+                if let Some(root) = palette_root.upgrade() {
+                    root.update(app, |root, cx| {
+                        if root.command_palette.is_none() {
+                            root.open_command_palette(click_window, cx);
+                        }
+                    });
+                }
+            };
+            cx.new(|cx| SearchBoxState::new(window, cx, ui_state, tokens, on_open_palette))
         };
 
         let hotkey_settings = {
@@ -364,6 +383,7 @@ impl Root {
             back_to_top,
             search_box,
             hotkey_settings,
+            command_palette: None,
             window_handle: None,
             window_focused,
             _window_activation: window_activation,
@@ -556,6 +576,167 @@ impl Root {
         }
         let bindings = self.context.config.read(app).app_hotkeys.clone();
         app_action_for_keystroke(&bindings, keystroke)
+    }
+
+    /// 打开命令面板（Ctrl+K）。
+    ///
+    /// 每次打开都重建 Entity：输入框内容、选中项、过滤结果都回到初始状态，
+    /// 不会残留上一次的输入。
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tokens = self.context.tokens(cx);
+        let execute_root = cx.entity().downgrade();
+        let close_root = cx.entity().downgrade();
+
+        let on_execute: crate::ui::components::command_palette::PaletteHandler =
+            std::rc::Rc::new(move |command, app| {
+                if let Some(root) = execute_root.upgrade() {
+                    root.update(app, |root, cx| root.run_palette_command(command, cx));
+                }
+            });
+        let on_close = std::rc::Rc::new(move |app: &mut App| {
+            if let Some(root) = close_root.upgrade() {
+                root.update(app, |root, cx| {
+                    root.command_palette = None;
+                    cx.notify();
+                });
+            }
+        });
+
+        let palette = cx.new(|cx| CommandPalette::new(window, cx, tokens, on_execute, on_close));
+        self.command_palette = Some(palette);
+        cx.notify();
+    }
+
+    /// 执行命令面板选中的动作。
+    ///
+    /// 面板只认命令 id，具体怎么做由这里决定——它才拿得到播放编排、
+    /// 主题配置与侧栏状态。
+    fn run_palette_command(&mut self, command: PaletteCommand, cx: &mut Context<Self>) {
+        match command {
+            PaletteCommand::GoLibrary => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::LocalMusic, cx)
+                });
+            }
+            PaletteCommand::GoAlbums => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Albums, cx)
+                });
+            }
+            PaletteCommand::GoArtists => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Artists, cx)
+                });
+            }
+            PaletteCommand::GoRecent => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Recent, cx)
+                });
+            }
+            PaletteCommand::GoFavorites => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Favorites, cx)
+                });
+            }
+            PaletteCommand::GoStatistics => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Statistics, cx)
+                });
+            }
+            PaletteCommand::GoSettings => {
+                self.context.ui.update(cx, |state, cx| {
+                    state.select_sidebar(SidebarItem::Settings, cx)
+                });
+            }
+            PaletteCommand::PlayAll => {
+                // 播当前列表的第一首：与「点第一行」等价，语义可预期。
+                let first = self
+                    .context
+                    .ui
+                    .read(cx)
+                    .loaded_tracks
+                    .first()
+                    .map(|track| track.id);
+                if let Some(id) = first {
+                    request_track_play(&self.wiring(), id, true, cx);
+                }
+            }
+            PaletteCommand::ShufflePlay => {
+                // 切换到随机模式后再播第一首：循环切换直到落在 Shuffle。
+                self.context.ui.update(cx, |state, cx| {
+                    let mut guard = 0;
+                    while state.play_mode() != crate::ui::state::PlayMode::Shuffle && guard < 3 {
+                        state.cycle_play_mode(cx);
+                        guard += 1;
+                    }
+                });
+                let first = self
+                    .context
+                    .ui
+                    .read(cx)
+                    .loaded_tracks
+                    .first()
+                    .map(|track| track.id);
+                if let Some(id) = first {
+                    request_track_play(&self.wiring(), id, true, cx);
+                }
+            }
+            PaletteCommand::CyclePlayMode => {
+                self.context
+                    .ui
+                    .update(cx, |state, cx| state.cycle_play_mode(cx));
+            }
+            PaletteCommand::TogglePlayback => {
+                apply_transport(
+                    &self.wiring(),
+                    self.window_focused,
+                    TransportAction::TogglePlayback,
+                    cx,
+                );
+            }
+            PaletteCommand::PreviousTrack => {
+                apply_transport(
+                    &self.wiring(),
+                    self.window_focused,
+                    TransportAction::Previous,
+                    cx,
+                );
+            }
+            PaletteCommand::NextTrack => {
+                apply_transport(
+                    &self.wiring(),
+                    self.window_focused,
+                    TransportAction::Next,
+                    cx,
+                );
+            }
+            PaletteCommand::ThemeLight | PaletteCommand::ThemeDark => {
+                let choice = if matches!(command, PaletteCommand::ThemeLight) {
+                    ThemeChoice::Light
+                } else {
+                    ThemeChoice::Dark
+                };
+                let config = self.context.config.clone();
+                config.update(cx, |config, _| {
+                    config.theme = choice.as_str().to_owned();
+                    if let Err(error) = config.save() {
+                        tracing::warn!(error = %error, "failed to save theme choice");
+                    }
+                });
+                apply_theme(cx, choice);
+            }
+            PaletteCommand::ToggleQueue => {
+                self.context
+                    .ui
+                    .update(cx, |state, cx| state.toggle_queue_drawer(cx));
+            }
+            PaletteCommand::ToggleImmersive => {
+                self.context
+                    .ui
+                    .update(cx, |state, cx| state.toggle_immersive(cx));
+            }
+        }
+        cx.notify();
     }
 
     /// 显示统一提示，4 秒后自动消失；新提示会替换旧提示。
@@ -1272,7 +1453,7 @@ impl Root {
                             .border_color(tokens.border)
                             .child(
                                 div()
-                                    .text_size(px(13.0 * tokens.font_scale))
+                                    .text_size(tokens.font_small())
                                     .text_color(tokens.foreground)
                                     .child("播放队列"),
                             )
@@ -1328,7 +1509,7 @@ impl Root {
                     .top(px(menu.y))
                     .w(px(176.0))
                     .py_1()
-                    .rounded(px(8.0))
+                    .rounded(px(10.0))
                     .bg(tokens.surface)
                     .border(px(1.0))
                     .border_color(tokens.border)
@@ -1338,7 +1519,7 @@ impl Root {
                             .id("track-menu-play-next")
                             .px_3()
                             .py_2()
-                            .text_size(px(12.0 * tokens.font_scale))
+                            .text_size(tokens.font_caption())
                             .text_color(tokens.foreground)
                             .cursor_pointer()
                             .hover(move |style| style.bg(tokens.hover))
@@ -1360,7 +1541,7 @@ impl Root {
                             .id("track-menu-favorite")
                             .px_3()
                             .py_2()
-                            .text_size(px(12.0 * tokens.font_scale))
+                            .text_size(tokens.font_caption())
                             .text_color(tokens.foreground)
                             .cursor_pointer()
                             .hover(move |style| style.bg(tokens.hover))
@@ -1391,10 +1572,10 @@ fn render_hotkey_osd(tokens: &ThemeTokens, message: String) -> impl IntoElement 
             div()
                 .px_3()
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(10.0))
                 .bg(tokens.foreground)
                 .text_color(tokens.background)
-                .text_size(px(12.0))
+                .text_size(tokens.font_caption())
                 .child(message),
         )
 }
@@ -1412,11 +1593,11 @@ fn render_toast(tokens: &ThemeTokens, message: String, closing: bool) -> impl In
             div()
                 .px_4()
                 .py_2()
-                .rounded(px(8.0))
+                .rounded(px(10.0))
                 .bg(tokens.surface)
                 .border(px(1.0))
                 .border_color(tokens.danger)
-                .text_size(px(13.0 * tokens.font_scale))
+                .text_size(tokens.font_small())
                 .text_color(tokens.danger)
                 .child(message),
         )
@@ -1468,24 +1649,38 @@ impl Render for Root {
             .flex_col()
             .bg(tokens.background)
             .on_mouse_down(MouseButton::Left, on_root_mouse_down)
-            .on_key_down(cx.listener(move |root, event: &KeyDownEvent, window, app| {
+            .on_key_down(cx.listener(move |root, event: &KeyDownEvent, window, cx| {
                 if event.is_held {
                     return;
                 }
+                // Ctrl+K：唤起命令面板。面板已打开时再按一次收起（开关语义）。
+                if event.keystroke.key.eq_ignore_ascii_case("k")
+                    && event.keystroke.modifiers.control
+                {
+                    cx.stop_propagation();
+                    if root.command_palette.is_some() {
+                        root.command_palette = None;
+                        // 用 `Context::notify` 通知 Root 重绘，保证连续按能反复开关。
+                        cx.notify();
+                    } else {
+                        root.open_command_palette(window, cx);
+                    }
+                    return;
+                }
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && root.context.ui.read(app).is_immersive
+                    && root.context.ui.read(cx).is_immersive
                 {
                     root.context
                         .ui
-                        .update(app, |state, cx| state.set_immersive(false, cx));
-                    app.stop_propagation();
+                        .update(cx, |state, cx| state.set_immersive(false, cx));
+                    cx.stop_propagation();
                     return;
                 }
-                let Some(action) = root.app_hotkey_action(&event.keystroke, window, app) else {
+                let Some(action) = root.app_hotkey_action(&event.keystroke, window, cx) else {
                     return;
                 };
-                app.stop_propagation();
-                root.handle_hotkey_action(action, app);
+                cx.stop_propagation();
+                root.handle_hotkey_action(action, cx);
             }))
             .child(self.render_top_bar(&tokens, window, cx))
             .child(self.render_body(tokens, cx));
@@ -1515,6 +1710,11 @@ impl Render for Root {
                     .is_some_and(|track| track.favorite)
             };
             root = root.child(self.render_track_menu(&tokens, menu, favorite));
+        }
+        // 命令面板放在最后：它要盖住所有其他浮层。
+        if let Some(palette) = self.command_palette.clone() {
+            palette.update(cx, |state, cx| state.update_tokens(tokens, cx));
+            root = root.child(palette);
         }
         root
     }

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::base::id::TrackId;
 use crate::base::time::Timestamp;
-use crate::domain::audio_format::AudioFormat;
+use crate::domain::audio_format::{AudioFormat, QualityTier};
 
 pub const UNKNOWN_ARTIST: &str = "未知艺人";
 pub const UNKNOWN_ALBUM: &str = "未知专辑";
@@ -36,6 +36,9 @@ pub struct TrackMetadata {
     pub duration_ms: u32,
     pub bitrate_kbps: Option<u32>,
     pub sample_rate_hz: Option<u32>,
+    /// 位深（bit）。有损格式没有位深概念，这类文件为 `None`。
+    /// 用于播放条的音质分级（Hi-Res 判定需要它），不参与列表展示。
+    pub bit_depth: Option<u32>,
     pub channels: Option<u8>,
     pub file_size: u64,
     /// 文件 mtime，增量扫描据此判断是否需要重读标签。
@@ -65,6 +68,8 @@ pub struct TrackSummary {
     pub duration: Duration,
     /// 是否已收藏；列表行据此渲染心形按钮。
     pub favorite: bool,
+    /// 音质等级。由 SQL 一次算好随行返回，避免逐行回查造成 N+1。
+    pub quality: QualityTier,
 }
 
 /// 过滤条件。由 UI 构造，仓储翻译成 SQL，**不允许**调用方拼接 SQL 片段。
