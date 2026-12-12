@@ -15,9 +15,6 @@ use crate::ui::components::thumbnail::{
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
-/// 列表底部为悬浮按钮预留的高度。
-const FAB_CLEARANCE: f32 = 56.0;
-
 /// 列表列宽（固定像素）。**表头与数据行必须共用这一组常量**，否则两边各写
 /// 一份，改一次宽度就对不齐。数据行在 `thumbnail.rs` 的 `TrackRowView::render`。
 ///
@@ -228,8 +225,8 @@ pub(crate) fn track_list(
                 .collect()
         })
         .track_scroll(scroll)
-        // 底部留白：最后一首歌能滚到悬浮按钮上方，不会被挡住。
-        .pb(px(FAB_CLEARANCE))
+        // 底部不留空白：回顶按钮是 absolute 悬浮定位，滚到底时会盖在最后一行
+        // 上方，不需要额外的 clearance。留出 56px 会让列表底部出现一条明显空白带。
         .flex_1()
         // 滚动时同步回顶按钮的显隐。`on_scroll` 只在真正滚动时触发，
         // 因此这里不会产生空闲重绘。

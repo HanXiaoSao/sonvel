@@ -17,3 +17,8 @@ dev.log
 
 # 本地 Agent 工作数据
 /.workbuddy/
+
+# UI 设计稿原稿（"回声 Echo" UI 套件，27 MB / 67 文件）。
+# 这是设计参考资产、不是项目源码；规范已摘进 docs/DEVELOPMENT_GUIDE.md 7.4–7.11。
+# 仅保留在本地供比对，不纳入版本控制，避免仓库无谓增大。
+/sonvel-ui/
