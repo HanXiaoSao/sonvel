@@ -190,24 +190,32 @@ pub(crate) fn track_list(
         .bg(tokens.background);
 
     if let Some(crumb) = crumb {
-        // 详情头部只在下钻到具体专辑 / 艺术家时渲染。用 crumb 里的类型与标题，
-        // 避免再给 track_list 增加参数；「播放全部」复用第一首曲目的播放回调。
-        if let Some(detail) = crumb.detail.clone() {
-            let first_id = tracks.first().map(|track| track.id);
-            let on_play = std::sync::Arc::clone(&on_play_track);
-            let title = crumb.title.clone();
-            list = list.child(crate::ui::components::detail_header::detail_header(
-                &tokens,
-                detail,
-                &title,
-                move |app| {
-                    if let Some(id) = first_id {
-                        on_play(id, app);
-                    }
-                },
-            ));
+        match crumb.detail.clone() {
+            // 详情页：渲染 hero（含自己的返回箭头），**不再叠一条面包屑**。
+            // 设计稿的详情页只有 hero，多一条「← 全部歌手」是重复导航。
+            Some(detail) => {
+                let first_id = tracks.first().map(|track| track.id);
+                let on_play = std::sync::Arc::clone(&on_play_track);
+                let title = crumb.title.clone();
+                let on_back = std::sync::Arc::new(on_crumb_back);
+                let back_for_header = std::sync::Arc::clone(&on_back);
+                list = list.child(crate::ui::components::detail_header::detail_header(
+                    &tokens,
+                    detail,
+                    &title,
+                    move |app| {
+                        if let Some(id) = first_id {
+                            on_play(id, app);
+                        }
+                    },
+                    move |app| back_for_header(app),
+                ));
+            }
+            // 普通过滤列表（如搜索结果）：保留面包屑，它承担返回与上下文。
+            None => {
+                list = list.child(crumb_bar(tokens, crumb, on_crumb_back));
+            }
         }
-        list = list.child(crumb_bar(tokens, crumb, on_crumb_back));
     }
 
     let mut list = list.child(header_row(tokens, row_height, sort, on_sort));

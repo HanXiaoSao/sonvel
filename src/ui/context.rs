@@ -203,6 +203,8 @@ pub struct Palette {
     /// 悬停叠加层。
     pub surface_hover: Hsla,
     pub border: Hsla,
+    /// 强调边框（描边按钮、键帽）。设计稿令牌 `border-strong`。
+    pub border_strong: Hsla,
     /// 主文字。
     pub text: Hsla,
     /// 次级文字（艺人、专辑）。
@@ -236,6 +238,8 @@ impl Palette {
                 // rgba(255,255,255,.055)
                 surface_hover: hex(0xFFFFFF0E),
                 border: hex(0x26262AFF),
+                // 设计稿暗色 border-strong #34343A
+                border_strong: hex(0x34343AFF),
                 text: hex(0xF5F5F7FF),
                 text_2: hex(0x9E9EA8FF),
                 text_3: hex(0x6C6C76FF),
@@ -256,6 +260,8 @@ impl Palette {
                 // rgba(16,16,18,.045)
                 surface_hover: hex(0x1010120B),
                 border: hex(0xE7E7EAFF),
+                // 设计稿亮色 border-strong #D3D3D9
+                border_strong: hex(0xD3D3D9FF),
                 text: hex(0x101012FF),
                 text_2: hex(0x5F5F68FF),
                 text_3: hex(0x8B8B95FF),

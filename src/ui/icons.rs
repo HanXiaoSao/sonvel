@@ -126,3 +126,6 @@ pub(crate) const FOLDER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" wid
 /// `fill` 用 `currentColor`：未收藏时整个图标被压到 0 透明度，
 /// 收藏后由容器 `text_color` 决定颜色，不额外维护第二套配色。
 pub(crate) const HEART: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>"#;
+
+/// 左箭头（设计稿 `i-back`）：详情页返回。
+pub(crate) const ARROW_LEFT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m11 19-7-7 7-7"/><path d="M20 12H4"/></svg>"#;
