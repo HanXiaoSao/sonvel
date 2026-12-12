@@ -512,7 +512,7 @@ impl TrackRepository for SqliteTrackRepository {
         // （同一歌手的拼音列在同一批扫描里生成，值一致）。
         let mut statement = connection
             .prepare(
-                "SELECT artist, COUNT(*) FROM tracks \
+                "SELECT artist, COUNT(*), MIN(id) FROM tracks \
                  WHERE artist IS NOT NULL AND artist <> '' \
                  GROUP BY artist \
                  ORDER BY MIN(artist_pinyin) COLLATE NOCASE ASC, artist COLLATE NOCASE ASC",
@@ -523,6 +523,9 @@ impl TrackRepository for SqliteTrackRepository {
                 Ok(ArtistEntry {
                     name: row.get(0)?,
                     track_count: row.get::<_, i64>(1)?.max(0) as u32,
+                    // 组内 ID 最小的曲目作为头像来源；SQLite 的 MIN 忽略 NULL，
+                    // 组内无曲目时这里拿不到值（理论上不会发生）。
+                    cover_track_id: row.get::<_, Option<i64>>(2)?.map(TrackId::from_raw),
                 })
             })
             .map_err(map_sqlite_error)?;
@@ -535,7 +538,7 @@ impl TrackRepository for SqliteTrackRepository {
         // 同 `artists`：按拼音排，否则中文专辑在列表里的顺序与索引条字母对不上。
         let mut statement = connection
             .prepare(
-                "SELECT album, COALESCE(MIN(artist), ''), COUNT(*) FROM tracks \
+                "SELECT album, COALESCE(MIN(artist), ''), COUNT(*), MIN(id) FROM tracks \
                  WHERE album IS NOT NULL AND album <> '' \
                  GROUP BY album \
                  ORDER BY MIN(album_pinyin) COLLATE NOCASE ASC, album COLLATE NOCASE ASC",
@@ -547,6 +550,7 @@ impl TrackRepository for SqliteTrackRepository {
                     name: row.get(0)?,
                     artist: row.get(1)?,
                     track_count: row.get::<_, i64>(2)?.max(0) as u32,
+                    cover_track_id: row.get::<_, Option<i64>>(3)?.map(TrackId::from_raw),
                 })
             })
             .map_err(map_sqlite_error)?;

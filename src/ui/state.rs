@@ -493,8 +493,6 @@ pub enum SidebarItem {
     Albums,
     Favorites,
     Recent,
-    /// 媒体库页：曲库统计、扫描目录、触发扫描（设计稿 `10-library`）。
-    Library,
     Statistics,
     Settings,
 }
@@ -504,13 +502,12 @@ impl SidebarItem {
     /// 音乐库 → 专辑 → 艺术家 → 最近添加，随后是本项目的收藏与统计。
     /// 设计稿另有「歌单 / 下载」，前者由侧栏的静态「我的歌单」分组承载，
     /// 后者暂无真实数据源，不放入口以免做成点不动的空壳。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::LocalMusic,
         Self::Albums,
         Self::Artists,
         Self::Recent,
         Self::Favorites,
-        Self::Library,
         Self::Statistics,
     ];
 
@@ -521,7 +518,6 @@ impl SidebarItem {
             Self::Albums => "专辑",
             Self::Favorites => "我的收藏",
             Self::Recent => "最近添加",
-            Self::Library => "媒体库",
             Self::Statistics => "统计",
             Self::Settings => "设置",
         }
@@ -544,8 +540,6 @@ impl SidebarItem {
             Self::Favorites => icons::HEART_OUTLINE,
             // 最近播放：时钟
             Self::Recent => icons::CLOCK,
-            // 媒体库：文件夹
-            Self::Library => icons::FOLDER,
             // 统计：柱状图
             Self::Statistics => icons::CHART,
             Self::Settings => icons::SETTINGS,
@@ -1307,7 +1301,7 @@ impl UiState {
         let target = self.sidebar_selection;
         let needs_artists = target == SidebarItem::Artists;
         let needs_albums = target == SidebarItem::Albums;
-        let needs_stats = matches!(target, SidebarItem::Statistics | SidebarItem::Library);
+        let needs_stats = target == SidebarItem::Statistics;
         if !needs_artists && !needs_albums && !needs_stats {
             return;
         }

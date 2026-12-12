@@ -1,12 +1,10 @@
 pub(crate) mod album_grid;
-pub(crate) mod browse_view;
 pub(crate) mod command_palette;
 pub mod common;
 pub(crate) mod detail_header;
 pub(crate) mod empty_state;
 pub mod hotkey_settings;
 pub mod immersive_view;
-pub(crate) mod library_view;
 pub(crate) mod list_chrome;
 pub(crate) mod lyrics_view;
 pub mod now_playing;

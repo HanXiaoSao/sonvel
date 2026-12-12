@@ -1,117 +1,100 @@
-//! 专辑网格。
+//! 专辑 / 艺术家网格。
 //!
-//! 对齐设计稿 `02-albums`：固定 5 列封面卡片，卡片间 16px 间距。
-//! 每张卡片是「方形封面 + 专辑名 + 艺人名」三行结构，悬停时封面轻微提亮。
+//! 严格对齐设计稿 `02-albums`：
 //!
-//! # 为什么用 `flex_wrap` 而不是固定列数的表格
+//! ```css
+//! .grid--5     { grid-template-columns:repeat(5,minmax(0,1fr)); }
+//! .album-card  { display:flex; flex-direction:column; gap:12px;
+//!                padding:8px; border-radius:14px; }
+//! .album-card .t { font-size:14px; font-weight:600; }
+//! .album-card .a { font-size:13px; color:text-2; margin-top:1px; }
+//! ```
 //!
-//! GPUI 没有 CSS Grid。用 `flex_wrap` + 百分比宽度能得到等价效果：
-//! 每张卡片占 `calc(20% - 间距)`，容器自动换行。这样窗口变窄时仍然是
-//! 5 列（每列更窄），而不是掉到 4 列——与设计稿的「固定 5 列」一致。
+//! # 封面来源
+//!
+//! 专辑与歌手本身都没有图片，封面存在各自曲目的内嵌图里。组合根先用
+//! `ThumbnailStore::cover_for` 按组内 `MIN(id)` 取好封面实体，再按顺序传进来
+//! （`covers[i]` 对应 `albums[i]`）。这样网格函数是纯渲染，不碰解码管线。
 
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
-use crate::domain::track::{AlbumEntry, UNKNOWN_ALBUM, UNKNOWN_ARTIST};
+use crate::domain::track::{AlbumEntry, ArtistEntry, UNKNOWN_ALBUM, UNKNOWN_ARTIST};
+use crate::ui::components::thumbnail::Thumbnail;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
-/// 下钻回调：把专辑名交回状态层。
+/// 每行卡片数（设计稿 `.grid--5`）。
+const COLUMNS: f32 = 5.0;
+/// 卡片间距。设计稿 `.grid` gap 是 24。
+const GAP: f32 = 24.0;
+/// 卡片内边距（`.album-card { padding:8px }`）。
+const CARD_PADDING: f32 = 8.0;
+/// 卡片圆角（`.album-card { border-radius:14px }`）。
+const CARD_RADIUS: f32 = 14.0;
+/// 封面高度。GPUI 没有 aspect-ratio，固定高度在 5 列下比例接近正方形。
+const COVER_HEIGHT: f32 = 170.0;
+/// 页面左右留白（设计稿 `.pad` 32px）。
+const PAGE_PAD: f32 = 32.0;
+
+/// 下钻回调。
 type OpenCallback = Arc<dyn Fn(String, &mut App) + 'static>;
 
-/// 每行卡片数（设计稿固定 5 列）。
-const COLUMNS: f32 = 5.0;
-/// 卡片间距。
-const GAP: f32 = 16.0;
-/// 卡片内边距。
-const CARD_PADDING: f32 = 10.0;
+/// 卡片类型：决定封面形状。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridKind {
+    Album,
+    Artist,
+}
 
 /// 专辑网格。
-///
-/// 专辑页**只用网格视图**（设计稿 `02-albums`）：5 列封面卡片，
-/// 浏览体验以封面为主，不提供列表切换。
 pub(crate) fn album_grid(
     tokens: &ThemeTokens,
     albums: Arc<Vec<AlbumEntry>>,
+    covers: Vec<Option<Entity<Thumbnail>>>,
     on_open: impl Fn(String, &mut App) + 'static,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let on_open: OpenCallback = Arc::new(on_open);
     let count = albums.len();
-
-    let header = div()
-        .w_full()
-        .h(px(52.0))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_between()
-        .px(px(24.0))
-        .child(
-            div()
-                .text_size(tokens.font_h1())
-                .text_color(tokens.palette.text)
-                .child("专辑"),
-        )
-        .child(
-            div()
-                .text_size(tokens.font_caption())
-                .text_color(tokens.palette.text_3)
-                .child(format!("共 {count} 张")),
-        );
+    let header = page_header(tokens, "专辑", format!("共 {count} 张"));
 
     if albums.is_empty() {
-        return div()
-            .w_full()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(tokens.palette.bg)
-            .child(header)
-            .child(crate::ui::components::empty_state::empty_state(
-                &tokens,
-                Some(icons::DISC),
-                "暂无专辑",
-                "曲库里还没有识别到专辑信息。",
-            ));
+        return empty_page(
+            tokens,
+            header,
+            "暂无专辑",
+            "曲库里还没有识别到专辑信息。",
+            icons::DISC,
+        );
     }
 
-    let mut grid = div()
-        .id("album-grid-scroll")
-        .w_full()
-        .flex_1()
-        .min_h(px(0.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_wrap()
-        .gap(px(GAP))
-        .px(px(24.0))
-        .pb(px(24.0));
-
-    for entry in albums.iter() {
+    let mut grid = grid_container("album-grid-scroll");
+    for (index, entry) in albums.iter().enumerate() {
         let title = if entry.name.trim().is_empty() {
             UNKNOWN_ALBUM.to_owned()
         } else {
             entry.name.clone()
         };
-        let artist = if entry.artist.trim().is_empty() {
+        let subtitle = if entry.artist.trim().is_empty() {
             UNKNOWN_ARTIST.to_owned()
         } else {
-            entry.artist.clone()
+            format!("{} · {} 首", entry.artist, entry.track_count)
         };
-        let name = entry.name.clone();
-        let click_name = name.clone();
+        let cover = covers.get(index).cloned().flatten();
+        let click_name = entry.name.clone();
         let handler = Arc::clone(&on_open);
-        grid = grid.child(album_card(
+        grid = grid.child(grid_card(
             tokens,
-            name,
+            entry.name.clone(),
             title,
-            artist,
-            entry.track_count,
+            subtitle,
+            cover,
+            GridKind::Album,
             move |app| handler(click_name.clone(), app),
         ));
     }
@@ -126,28 +109,139 @@ pub(crate) fn album_grid(
         .child(grid)
 }
 
-/// 一张专辑卡片。
-fn album_card(
+/// 艺术家网格（卡片形式与专辑一致，封面为圆形）。
+pub(crate) fn artist_grid(
+    tokens: &ThemeTokens,
+    artists: Arc<Vec<ArtistEntry>>,
+    covers: Vec<Option<Entity<Thumbnail>>>,
+    on_open: impl Fn(String, &mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let on_open: OpenCallback = Arc::new(on_open);
+    let count = artists.len();
+    let header = page_header(tokens, "艺术家", format!("共 {count} 位"));
+
+    if artists.is_empty() {
+        return empty_page(
+            tokens,
+            header,
+            "暂无艺术家",
+            "曲库里还没有识别到艺术家信息。",
+            icons::USER,
+        );
+    }
+
+    let mut grid = grid_container("artist-grid-scroll");
+    for (index, entry) in artists.iter().enumerate() {
+        let cover = covers.get(index).cloned().flatten();
+        let click_name = entry.name.clone();
+        let handler = Arc::clone(&on_open);
+        grid = grid.child(grid_card(
+            tokens,
+            entry.name.clone(),
+            entry.name.clone(),
+            format!("{} 首曲目", entry.track_count),
+            cover,
+            GridKind::Artist,
+            move |app| handler(click_name.clone(), app),
+        ));
+    }
+
+    div()
+        .w_full()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(tokens.palette.bg)
+        .child(header)
+        .child(grid)
+}
+
+/// 5 列卡片网格容器。
+fn grid_container(id: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_wrap()
+        .gap(px(GAP))
+        .px(px(PAGE_PAD))
+        .pb(px(PAGE_PAD))
+}
+
+/// 空状态页：保留页头，下面接统一空状态。
+fn empty_page(
     tokens: ThemeTokens,
-    name: String,
+    header: impl IntoElement,
+    title: &'static str,
+    description: &'static str,
+    icon: &'static [u8],
+) -> gpui_kit::Div {
+    div()
+        .w_full()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(tokens.palette.bg)
+        .child(header)
+        .child(crate::ui::components::empty_state::empty_state(
+            &tokens,
+            Some(icon),
+            title,
+            description,
+        ))
+}
+
+/// 设计稿 `.page-head`：标题 28px/700，右侧副标题 13px。
+fn page_header(tokens: ThemeTokens, title: &'static str, sub: String) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_end()
+        .justify_between()
+        .px(px(PAGE_PAD))
+        .pt(px(24.0))
+        .pb(px(20.0))
+        .child(
+            div()
+                .text_size(tokens.font_display())
+                .font_weight(FontWeight::BOLD)
+                .text_color(tokens.palette.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(tokens.font_small())
+                .text_color(tokens.palette.text_2)
+                .child(sub),
+        )
+}
+
+/// 一张网格卡片（专辑 / 歌手共用）。
+fn grid_card(
+    tokens: ThemeTokens,
+    id: String,
     title: String,
-    artist: String,
-    track_count: u32,
+    subtitle: String,
+    cover: Option<Entity<Thumbnail>>,
+    kind: GridKind,
     on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
-    // 每列占 1/5 宽度，扣掉间距与卡片内边距。
-    //
-    // 这里用 `relative(1.0 / COLUMNS)` 而不是固定像素：窗口变宽时卡片跟着变宽，
-    // 始终保持 5 列，符合设计稿「固定 5 列」的约定。
+    let is_artist = kind == GridKind::Artist;
+    let initial: SharedString = title.chars().next().unwrap_or('?').to_string().into();
+    let cover_radius = if is_artist { 999.0 } else { 10.0 };
+
     div()
-        .id(SharedString::from(format!("album-card-{name}")))
-        // 宽度 = 1/5 减去「间距在每张卡片上分摊的份额」。
+        .id(SharedString::from(format!("grid-card-{id}")))
+        // 每列 1/5 宽：窗口变宽卡片跟着变宽，始终保持 5 列（设计稿 `.grid--5`）。
         .w(gpui_kit::relative(1.0 / COLUMNS))
         .flex_none()
-        // 用负外边距抵消首尾与列间距：`gap` 已经统一处理间距，
-        // 这里只需让内层宽度扣掉一格 gap。
+        // 左右各让出半格间距，抵消 `gap` 在行首尾留下的空档。
         .px(px(GAP / 2.0))
-        .pb(px(GAP))
         .cursor_pointer()
         .on_click(move |_, _, app| on_click(app))
         .child(
@@ -155,39 +249,41 @@ fn album_card(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(12.0))
                 .p(px(CARD_PADDING))
-                .rounded(px(10.0))
+                .rounded(px(CARD_RADIUS))
                 .hover(move |style| style.bg(tokens.palette.surface_hover))
-                // 封面：正方形占位，真实封面由缩略图缓存异步填充。
+                // 封面：专辑方形、歌手圆形。
                 .child(
                     div()
                         .w_full()
-                        // GPUI 没有 aspect-ratio，用 padding 撑出正方形：
-                        // 宽度由父级决定，高度用同样的百分比不可行，
-                        // 这里退回固定 160px——5 列布局下这个尺寸在
-                        // 1440 / 1920 两种常见窗口宽度下都合适。
-                        .h(px(160.0))
+                        .h(px(COVER_HEIGHT))
                         .flex_none()
-                        .rounded(px(10.0))
+                        .rounded(px(cover_radius))
                         .overflow_hidden()
                         .bg(tokens.palette.surface_2)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            div()
+                        .child(match cover {
+                            // 有封面来源：直接渲染解码后的图片。
+                            Some(entity) => entity.into_any_element(),
+                            // 该曲目没有内嵌封面：用首字色块，比空白更有信息量。
+                            None => div()
                                 .text_size(tokens.font_display())
-                                .text_color(tokens.palette.text_4)
-                                .child("♪"),
-                        ),
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tokens.accent)
+                                .child(initial)
+                                .into_any_element(),
+                        }),
                 )
                 .child(
                     div()
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(tokens.font_small())
+                        .text_size(tokens.font_body())
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tokens.palette.text)
                         .child(title),
                 )
@@ -196,9 +292,9 @@ fn album_card(
                         .w_full()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(tokens.font_micro())
-                        .text_color(tokens.palette.text_3)
-                        .child(format!("{artist} · {} 首", track_count)),
+                        .text_size(tokens.font_small())
+                        .text_color(tokens.palette.text_2)
+                        .child(subtitle),
                 ),
         )
 }

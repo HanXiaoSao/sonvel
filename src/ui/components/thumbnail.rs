@@ -62,7 +62,7 @@ struct Entry {
     thumbnail: Entity<Thumbnail>,
 }
 
-struct Thumbnail {
+pub(crate) struct Thumbnail {
     image: Option<Arc<RenderImage>>,
     loading: bool,
     /// 每次派发加载递增；任务返回时用它判断结果是否已经过期。
@@ -93,12 +93,31 @@ impl Thumbnail {
     }
 }
 
+impl Render for Thumbnail {
+    /// 独立渲染封面。
+    ///
+    /// 列表行是自己在 `TrackRowView` 里读 `image` 画的；但专辑 / 歌手卡片
+    /// 直接把 `Thumbnail` 当元素塞进容器，所以这里必须有 `Render`。
+    /// 没有图时渲染透明占位——占位样式由外层容器决定（首字色块 / 底色）。
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        match self.image.clone() {
+            Some(image) => gpui_kit::img(image).into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+}
+
 pub(crate) struct ThumbnailStore {
     library: Arc<LibraryService>,
     executor: BackgroundExecutor,
     renderer: SvgRenderer,
     entries: HashMap<TrackId, Entry>,
     order: VecDeque<TrackId>,
+    /// 专辑 / 艺术家卡片用的封面（键同样是曲目 id）。
+    ///
+    /// 与 `entries` 分开：`entries` 里的每条都挂着行视图 Entity，卡片不需要，
+    /// 混用会让卡片封面意外保留一个永远不会被渲染的行。
+    card_covers: HashMap<TrackId, Entity<Thumbnail>>,
     /// 当前正在解码的任务数，用于限制并发。
     active: Arc<AtomicUsize>,
 }
@@ -115,6 +134,7 @@ impl ThumbnailStore {
             renderer,
             entries: HashMap::new(),
             order: VecDeque::new(),
+            card_covers: HashMap::new(),
             active: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -147,6 +167,28 @@ impl ThumbnailStore {
         self.schedule_load(track_id, thumbnail, cx);
         self.touch(track_id, cx);
         row
+    }
+
+    /// 给专辑 / 艺术家卡片取封面。
+    ///
+    /// 与列表行**共用同一套 Thumbnail 解码管线**（`schedule_load`），但缓存
+    /// 独立存在 `card_covers` 里：列表行的 `entries` 还挂着行视图 Entity，
+    /// 卡片不需要那一层，混在一起会让「卡片封面」意外保留一个行视图。
+    ///
+    /// 返回 `None` 表示这首曲目没有内嵌封面（或没有曲目），调用方显示首字占位。
+    pub(crate) fn cover_for(
+        &mut self,
+        id: Option<TrackId>,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Thumbnail>> {
+        let id = id?;
+        let thumbnail = self
+            .card_covers
+            .entry(id)
+            .or_insert_with(|| cx.new(|_| Thumbnail::new()))
+            .clone();
+        self.schedule_load(id, thumbnail.clone(), cx);
+        Some(thumbnail)
     }
 
     fn touch(&mut self, id: TrackId, cx: &mut Context<Self>) {

@@ -415,9 +415,24 @@ impl Render for BackToTopState {
     }
 }
 
+/// 把仓储给出的分组标签转成 &'static str。
+///
+/// 分组标签是固定的 26 个字母 + # / …，转成静态串可以避免每帧渲染
+/// 都分配一次 String。
+pub(crate) fn static_group(label: &str) -> &'static str {
+    const ALL: [&str; 28] = [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z", "#", "…",
+    ];
+    ALL.iter()
+        .copied()
+        .find(|item| *item == label)
+        .unwrap_or("…")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::BACK_TO_TOP_THRESHOLD;
+    use super::{BACK_TO_TOP_THRESHOLD, static_group};
 
     #[test]
     fn back_to_top_threshold_is_meaningful_but_not_lazy() {
@@ -427,5 +442,16 @@ mod tests {
             (100.0..=800.0).contains(&BACK_TO_TOP_THRESHOLD),
             "回顶阈值应在一个屏高的量级内"
         );
+    }
+
+    #[test]
+    fn runtime_labels_map_back_to_static_ones() {
+        // 仓储返回 String，渲染层要 &'static str 避免每帧分配。
+        // 合法值必须全部命中，任何漏配都会让索引条显示成「…」。
+        for label in ["A", "M", "Z", "#", "…"] {
+            assert_eq!(static_group(label), label);
+        }
+        // 非法输入退回「…」，不 panic。
+        assert_eq!(static_group("XX"), "…");
     }
 }

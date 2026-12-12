@@ -86,6 +86,25 @@ pub(crate) fn detail_header(
         format!("{artist} · {track_count} 首曲目")
     };
 
+    // 返回键放在页面左上角（用户要求），独立于 hero 的内容排列。
+    let back_button = {
+        let on_back = std::rc::Rc::clone(&on_back);
+        div()
+            .id("detail-back")
+            .flex_none()
+            .w(px(30.0))
+            .h(px(30.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .text_color(tokens.palette.text_2)
+            .cursor_pointer()
+            .hover(move |style| style.bg(tokens.palette.surface_hover))
+            .on_click(move |_, _, app| on_back(app))
+            .child(Icon::default().data(icons::ARROW_LEFT).with_size(px(18.0)))
+    };
+
     let hero = div()
         .id("detail-hero")
         .w_full()
@@ -98,25 +117,6 @@ pub(crate) fn detail_header(
         // 设计稿 `align-items:flex-end`：封面与右侧信息底部对齐。
         .items_end()
         .gap(px(24.0))
-        // 返回箭头：设计稿在 hero 左侧，是详情页唯一的返回入口。
-        .child({
-            let on_back = std::rc::Rc::clone(&on_back);
-            div()
-                .id("detail-back")
-                .flex_none()
-                .w(px(30.0))
-                .h(px(30.0))
-                .mb(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .text_color(tokens.palette.text_2)
-                .cursor_pointer()
-                .hover(move |style| style.bg(tokens.palette.surface_hover))
-                .on_click(move |_, _, app| on_back(app))
-                .child(Icon::default().data(icons::ARROW_LEFT).with_size(px(18.0)))
-        })
         // 封面占位：圆形（艺术家）或方形（专辑）。设计稿是抽象渐变封面，
         // 本项目用 accent-soft 底 + 首字，不假装有真实封面图。
         .child(
@@ -175,7 +175,7 @@ pub(crate) fn detail_header(
                         .text_color(tokens.palette.text_2)
                         .child(subtitle),
                 )
-                // 操作行：播放 + 随机播放。
+                // 操作行：只有播放（用户要求去掉随机播放）。
                 .child({
                     let on_play = std::rc::Rc::clone(&on_play);
                     div()
@@ -204,27 +204,6 @@ pub(crate) fn detail_header(
                                 .child(Icon::default().data(PLAY_FILLED).with_size(px(16.0)))
                                 .child("播放"),
                         )
-                        // 次级按钮：描边，内容宽度。
-                        .child(
-                            div()
-                                .id("detail-shuffle")
-                                .h(px(BTN_LG_HEIGHT))
-                                .px(px(20.0))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .rounded(px(6.0))
-                                .border(px(1.0))
-                                .border_color(tokens.palette.border_strong)
-                                .text_size(tokens.font_h3())
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tokens.palette.text)
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(tokens.palette.surface_hover))
-                                .child(Icon::default().data(icons::SHUFFLE).with_size(px(16.0)))
-                                .child("随机播放"),
-                        )
                 }),
         );
 
@@ -251,11 +230,20 @@ pub(crate) fn detail_header(
                 .child(format!("曲目 {track_count}")),
         );
 
+    // 返回键独占页面左上角一行（用户要求），不与 hero 内容混排。
     div()
         .w_full()
         .flex_none()
         .flex()
         .flex_col()
+        .child(
+            div()
+                .w_full()
+                .flex_none()
+                .px(px(32.0))
+                .pt(px(16.0))
+                .child(back_button),
+        )
         .child(hero)
         .child(tabs)
 }

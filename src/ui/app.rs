@@ -12,7 +12,6 @@ use crate::base::config::{Config, HotkeyAction};
 use crate::base::id::TrackId;
 use crate::ui::actions::{UiAction, dispatch};
 use crate::ui::components::album_grid::album_grid;
-use crate::ui::components::browse_view::artist_list;
 use crate::ui::components::command_palette::{CommandPalette, PaletteCommand};
 use crate::ui::components::hotkey_settings::{
     HotkeySettings, app_action_for_keystroke, app_global_binding_conflicts,
@@ -1102,47 +1101,45 @@ impl Root {
         match selected {
             SidebarItem::Settings => self.render_settings(tokens, cx),
             SidebarItem::Artists => {
-                let ui = self.context.ui.clone();
-                artist_list(&tokens, artists, move |name, app| {
-                    ui.update(app, |state, cx| state.open_artist(name, cx));
-                })
-                .into_any_element()
-            }
-            SidebarItem::Albums => {
-                // 专辑页只有网格视图（设计稿 `02-albums`）：5 列封面卡片。
-                let ui = self.context.ui.clone();
-                album_grid(&tokens, albums, move |name, app| {
-                    ui.update(app, |state, cx| state.open_album(name, cx));
-                })
-                .into_any_element()
-            }
-            SidebarItem::Library => {
-                let ui = self.context.ui.clone();
-                let (lib_path, scanning) = {
-                    let state = ui.read(cx);
-                    (state.library_path.clone(), state.is_scanning)
+                // 艺术家页与专辑页同构：5 列卡片网格，封面为圆形。
+                let artist_ui = self.context.ui.clone();
+                let covers = {
+                    let store = self.thumbnail_store.clone();
+                    let ids: Vec<_> = artists.iter().map(|entry| entry.cover_track_id).collect();
+                    store.update(cx, |store, cx| {
+                        ids.into_iter()
+                            .map(|id| store.cover_for(id, cx))
+                            .collect::<Vec<_>>()
+                    })
                 };
-                let scan_ui = self.context.ui.clone();
-                let settings_ui = self.context.ui.clone();
-                crate::ui::components::library_view::library_view(
+                crate::ui::components::album_grid::artist_grid(
                     &tokens,
-                    stats,
-                    lib_path.as_deref(),
-                    scanning,
-                    move |app| {
-                        scan_ui.update(app, |state, cx| state.scan_library(cx));
-                    },
-                    move |app| {
-                        settings_ui.update(app, |state, cx| {
-                            // 落到「曲库」分组：用户点的是「更改目录」，
-                            // 停在别的设置页还得自己找回来。
-                            state.settings_tab = crate::ui::state::SettingsTab::Library;
-                            state.select_sidebar(SidebarItem::Settings, cx)
-                        });
+                    artists,
+                    covers,
+                    move |name, app| {
+                        artist_ui.update(app, |state, cx| state.open_artist(name, cx));
                     },
                 )
                 .into_any_element()
             }
+            SidebarItem::Albums => {
+                // 专辑页只有网格视图（设计稿 `02-albums`）：5 列封面卡片。
+                let album_ui = self.context.ui.clone();
+                let covers = {
+                    let store = self.thumbnail_store.clone();
+                    let ids: Vec<_> = albums.iter().map(|entry| entry.cover_track_id).collect();
+                    store.update(cx, |store, cx| {
+                        ids.into_iter()
+                            .map(|id| store.cover_for(id, cx))
+                            .collect::<Vec<_>>()
+                    })
+                };
+                album_grid(&tokens, albums, covers, move |name, app| {
+                    album_ui.update(app, |state, cx| state.open_album(name, cx));
+                })
+                .into_any_element()
+            }
+
             SidebarItem::Statistics => statistics_view(&tokens, stats).into_any_element(),
             _ => self.render_track_list(tokens, cx),
         }
@@ -1365,7 +1362,7 @@ impl Root {
                 .map(|(label, _)| {
                     // 分组标签来自仓储的静态字母集合，这里转成 `&'static str`
                     // 以免每次渲染都分配字符串。
-                    crate::ui::components::browse_view::static_group(label)
+                    crate::ui::components::list_chrome::static_group(label)
                 })
                 .collect()
         } else {

@@ -111,6 +111,10 @@ pub enum TrackSort {
 pub struct ArtistEntry {
     pub name: String,
     pub track_count: u32,
+    /// 该歌手头像的来源曲目（组内 `MIN(id)`）。
+    ///
+    /// 歌手没有独立头像，用其曲目的内嵌封面充当，与专辑卡片保持一致的取图方式。
+    pub cover_track_id: Option<TrackId>,
 }
 
 /// 专辑聚合项（浏览页用）。
@@ -119,6 +123,12 @@ pub struct AlbumEntry {
     pub name: String,
     pub artist: String,
     pub track_count: u32,
+    /// 该专辑的封面来源曲目（组内 `MIN(id)`）。
+    ///
+    /// 专辑本身没有封面，封面存在每首曲目的内嵌图里。取组内 ID 最小的那首
+    /// 作为代表，让专辑卡片能加载真实封面而不是占位音符。
+    /// 组内无曲目时为 `None`（理论上不会出现）。
+    pub cover_track_id: Option<TrackId>,
 }
 
 /// 曲库总览，供「统计」页展示。
