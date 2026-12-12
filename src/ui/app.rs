@@ -1116,6 +1116,33 @@ impl Root {
                 })
                 .into_any_element()
             }
+            SidebarItem::Library => {
+                let ui = self.context.ui.clone();
+                let (lib_path, scanning) = {
+                    let state = ui.read(cx);
+                    (state.library_path.clone(), state.is_scanning)
+                };
+                let scan_ui = self.context.ui.clone();
+                let settings_ui = self.context.ui.clone();
+                crate::ui::components::library_view::library_view(
+                    &tokens,
+                    stats,
+                    lib_path.as_deref(),
+                    scanning,
+                    move |app| {
+                        scan_ui.update(app, |state, cx| state.scan_library(cx));
+                    },
+                    move |app| {
+                        settings_ui.update(app, |state, cx| {
+                            // 落到「曲库」分组：用户点的是「更改目录」，
+                            // 停在别的设置页还得自己找回来。
+                            state.settings_tab = crate::ui::state::SettingsTab::Library;
+                            state.select_sidebar(SidebarItem::Settings, cx)
+                        });
+                    },
+                )
+                .into_any_element()
+            }
             SidebarItem::Statistics => statistics_view(&tokens, stats).into_any_element(),
             _ => self.render_track_list(tokens, cx),
         }
@@ -1255,7 +1282,7 @@ impl Root {
 
     /// 曲目列表（虚拟列表 + 分页加载）。
     fn render_track_list(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (tracks, current_track_id, is_loading, search_query, browse_focus) = {
+        let (tracks, current_track_id, is_loading, search_query, browse_focus, artists, albums) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.loaded_tracks.clone(),
@@ -1263,6 +1290,8 @@ impl Root {
                 ui.is_loading_more,
                 ui.current_search_query.clone(),
                 ui.browse_focus.clone(),
+                ui.artists.clone(),
+                ui.albums.clone(),
             )
         };
         // 定位按钮要知道当前曲目在窗口里的位置；不在窗口内就不显示。
@@ -1281,17 +1310,37 @@ impl Root {
             });
 
         // 下钻层（某个歌手 / 专辑）在列表顶部显示一条上下文，返回键不必去顶栏找。
+        // 同时带上详情页类型，让 track_list 渲染封面 + 元信息 + 播放头部。
         let crumb = browse_focus.as_ref().map(|focus| match focus {
-            BrowseFocus::Artist(name) => ListCrumb {
-                back_label: "← 全部歌手",
-                title: name.clone(),
-                count: tracks.len(),
-            },
-            BrowseFocus::Album(name) => ListCrumb {
-                back_label: "← 全部专辑",
-                title: name.clone(),
-                count: tracks.len(),
-            },
+            BrowseFocus::Artist(name) => {
+                use crate::ui::components::detail_header::DetailKind;
+                let track_count = artists
+                    .iter()
+                    .find(|entry| entry.name == *name)
+                    .map_or(tracks.len() as u32, |entry| entry.track_count);
+                ListCrumb {
+                    back_label: "← 全部歌手",
+                    title: name.clone(),
+                    count: tracks.len(),
+                    detail: Some(DetailKind::Artist { track_count }),
+                }
+            }
+            BrowseFocus::Album(name) => {
+                use crate::ui::components::detail_header::DetailKind;
+                let entry = albums.iter().find(|entry| entry.name == *name);
+                let track_count = entry.map_or(tracks.len() as u32, |entry| entry.track_count);
+                let artist =
+                    entry.map_or_else(|| "未知艺人".to_owned(), |entry| entry.artist.clone());
+                ListCrumb {
+                    back_label: "← 全部专辑",
+                    title: name.clone(),
+                    count: tracks.len(),
+                    detail: Some(DetailKind::Album {
+                        artist,
+                        track_count,
+                    }),
+                }
+            }
         });
         let crumb_ui = self.context.ui.clone();
         let on_crumb_back = move |app: &mut App| {
@@ -1348,7 +1397,7 @@ impl Root {
             );
         });
 
-        track_list(
+        let list = track_list(
             &tokens,
             tracks,
             &search_query,
@@ -1383,8 +1432,36 @@ impl Root {
                 index_bar: Some(self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
             },
-        )
-        .into_any_element()
+        );
+
+        // 搜索时先展示「专辑 / 艺术家」分类结果，再展示曲目列表。
+        // 两者共用同一个搜索词，点击分类项复用已有的下钻导航。
+        if search_query.trim().is_empty() {
+            return list.into_any_element();
+        }
+
+        let album_ui = self.context.ui.clone();
+        let artist_ui = self.context.ui.clone();
+        div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .flex_col()
+            .child(crate::ui::components::search_groups::search_groups(
+                &tokens,
+                &search_query,
+                &albums,
+                &artists,
+                move |name, app| {
+                    album_ui.update(app, |state, cx| state.open_album(name, cx));
+                },
+                move |name, app| {
+                    artist_ui.update(app, |state, cx| state.open_artist(name, cx));
+                },
+            ))
+            .child(list)
+            .into_any_element()
     }
 }
 

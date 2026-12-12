@@ -139,6 +139,9 @@ pub(crate) struct ListCrumb {
     pub back_label: &'static str,
     pub title: String,
     pub count: usize,
+    /// 详情页类型。`Some` 时在面包屑与表头之间渲染大头部（封面 + 元信息 + 播放）。
+    /// `None` 表示只是普通的过滤列表（例如搜索结果）。
+    pub detail: Option<crate::ui::components::detail_header::DetailKind>,
 }
 
 /// 列表外壳（A-Z 索引条）需要的句柄与回调。
@@ -187,6 +190,23 @@ pub(crate) fn track_list(
         .bg(tokens.background);
 
     if let Some(crumb) = crumb {
+        // 详情头部只在下钻到具体专辑 / 艺术家时渲染。用 crumb 里的类型与标题，
+        // 避免再给 track_list 增加参数；「播放全部」复用第一首曲目的播放回调。
+        if let Some(detail) = crumb.detail.clone() {
+            let first_id = tracks.first().map(|track| track.id);
+            let on_play = std::sync::Arc::clone(&on_play_track);
+            let title = crumb.title.clone();
+            list = list.child(crate::ui::components::detail_header::detail_header(
+                &tokens,
+                detail,
+                &title,
+                move |app| {
+                    if let Some(id) = first_id {
+                        on_play(id, app);
+                    }
+                },
+            ));
+        }
         list = list.child(crumb_bar(tokens, crumb, on_crumb_back));
     }
 
