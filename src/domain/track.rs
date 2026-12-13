@@ -135,6 +135,12 @@ pub struct AlbumEntry {
     pub lossless: bool,
     /// 组内是否有曲目被播放过。用于「未播放」筛选。
     pub played: bool,
+    /// 专辑年份（组内取任一非空年份；多数专辑内各曲目年份一致）。
+    /// 卡片副行显示为「艺人 · 年份」。
+    pub year: Option<u16>,
+    /// 组内出现过的音频格式（去重、按字母序），如 `["FLAC","MP3"]`。
+    /// 用于页头副标题的「本地 FLAC / WAV / MP3」。
+    pub formats: Vec<String>,
 }
 
 /// 曲库总览，供「统计」页展示。

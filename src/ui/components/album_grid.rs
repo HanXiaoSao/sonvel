@@ -121,15 +121,50 @@ pub(crate) enum AlbumViewMode {
 pub(crate) type FilterHandler = Arc<dyn Fn(AlbumFilter, &mut App) + 'static>;
 /// 工具栏的视图切换回调。
 pub(crate) type ViewHandler = Arc<dyn Fn(AlbumViewMode, &mut App) + 'static>;
+/// 专辑内搜索词变化回调。
+pub(crate) type QueryHandler = Arc<dyn Fn(String, &mut App) + 'static>;
+/// 排序方式变化回调。
+pub(crate) type SortHandler = Arc<dyn Fn(AlbumSort, &mut App) + 'static>;
+/// 「导入文件夹」按钮回调。
+pub(crate) type ImportHandler = Arc<dyn Fn(&mut App) + 'static>;
+
+/// 专辑库排序方式（设计稿 `.select` 下拉）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AlbumSort {
+    /// 按专辑名（拼音）——仓储的默认顺序。
+    #[default]
+    Name,
+    /// 按入库时间，新的在前。
+    RecentlyAdded,
+    /// 按曲目数，多的在前。
+    TrackCount,
+}
+
+impl AlbumSort {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "按名称",
+            Self::RecentlyAdded => "按添加时间",
+            Self::TrackCount => "按曲目数",
+        }
+    }
+}
 
 /// 工具栏状态与回调。
 pub(crate) struct AlbumToolbar {
     pub filter: AlbumFilter,
     pub view: AlbumViewMode,
+    pub sort: AlbumSort,
     /// `now_ms`：判断「最近添加」用。由调用方传入，避免渲染时读系统时间。
     pub now_ms: i64,
+    /// 工具栏的筛选回调。
     pub on_filter: FilterHandler,
     pub on_view: ViewHandler,
+    pub on_sort: SortHandler,
+    /// 「导入文件夹」按钮回调。
+    pub on_import: Arc<dyn Fn(&mut App) + 'static>,
+    /// 页内筛选输入框 Entity（由 Root 持有，保证输入焦点稳定）。
+    pub search: gpui_kit::Entity<crate::ui::components::album_search::AlbumSearch>,
 }
 
 /// 卡片类型：决定封面形状。
@@ -153,8 +188,12 @@ pub(crate) fn album_grid(
 ) -> impl IntoElement {
     let tokens = *tokens;
     let on_open: OpenCallback = Arc::new(on_open);
-    let count = albums.len();
-    let header = page_header(tokens, "专辑", format!("共 {count} 张"));
+    let header = page_header(
+        tokens,
+        "专辑",
+        albums_subtitle(&albums),
+        Some(Arc::clone(&toolbar.on_import)),
+    );
 
     // 工具栏即使列表为空也要渲染：用户需要靠筛选项排除「筛出 0 条」的情况。
     let bar = album_toolbar(tokens, &albums, &toolbar);
@@ -181,10 +220,13 @@ pub(crate) fn album_grid(
         } else {
             entry.name.clone()
         };
-        let subtitle = if entry.artist.trim().is_empty() {
-            UNKNOWN_ARTIST.to_owned()
-        } else {
-            format!("{} · {} 首", entry.artist, entry.track_count)
+        // 副行按设计稿是「艺人 · 年份」；年份缺失时退回曲目数，
+        // 不为了让格式统一而留一个空的后半段。
+        let subtitle = match (entry.artist.trim().is_empty(), entry.year) {
+            (true, Some(year)) => format!("未知艺人 · {year}"),
+            (true, None) => UNKNOWN_ARTIST.to_owned(),
+            (false, Some(year)) => format!("{} · {year}", entry.artist),
+            (false, None) => format!("{} · {} 首", entry.artist, entry.track_count),
         };
         let cover = covers.get(*index).cloned().flatten();
         let click_name = entry.name.clone();
@@ -240,7 +282,7 @@ pub(crate) fn artist_grid(
     let tokens = *tokens;
     let on_open: OpenCallback = Arc::new(on_open);
     let count = artists.len();
-    let header = page_header(tokens, "艺术家", format!("共 {count} 位"));
+    let header = page_header(tokens, "艺术家", format!("共 {count} 位"), None);
 
     if artists.is_empty() {
         return empty_page(
@@ -427,16 +469,8 @@ fn empty_state_text(
         .into_any_element()
 }
 
-/// 专辑库工具栏（设计稿 02 屏）：筛选 chip + 视图切换 segmented。
-///
-/// ```css
-/// .chip      { height:28px; padding:0 12px; border-radius:999px;
-///              background:surface-2; }
-/// .chip.on   { background:text; color:bg; }
-/// .segmented { padding:3px; gap:2px; background:surface-2; border-radius:6px; }
-/// .segmented button { height:26px; border-radius:5px; }
-/// .segmented button.on { background:surface; color:text; }
-/// ```
+/// 专辑库工具栏（设计稿 02 屏）：
+/// `[在专辑中筛选] [chip…] ....... [按添加时间 ▾] [网格|列表]`
 fn album_toolbar(
     tokens: ThemeTokens,
     albums: &[AlbumEntry],
@@ -450,6 +484,9 @@ fn album_toolbar(
         .gap(px(8.0))
         .px(px(PAGE_PAD))
         .pb(px(16.0));
+
+    // 专辑内搜索框：由 Root 持有的 Entity，260px 宽（设计稿 `.field`）。
+    row = row.child(div().flex_none().child(toolbar.search.clone()));
 
     // 筛选 chip：每个都带真实计数。
     for filter in AlbumFilter::ALL {
@@ -469,10 +506,53 @@ fn album_toolbar(
 
     row = row.child(div().flex_1());
 
+    // 排序下拉（设计稿 `.select`）。
+    row = row.child(sort_select(tokens, toolbar));
+
     // 视图切换：网格 / 列表。
     row = row.child(segmented(tokens, toolbar));
 
     row
+}
+
+/// 排序下拉。点击循环切换（GPUI 没有原生 Popover 下拉，用三段循环代替）。
+fn sort_select(tokens: ThemeTokens, toolbar: &AlbumToolbar) -> impl IntoElement {
+    let on_sort = Arc::clone(&toolbar.on_sort);
+    let current = toolbar.sort;
+    div()
+        .id("album-sort-select")
+        .flex_none()
+        .h(px(34.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(6.0))
+        .bg(tokens.palette.surface_2)
+        .text_size(tokens.font_small())
+        .text_color(tokens.palette.text)
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.palette.surface_3))
+        .on_click(move |_, _, app| {
+            // 三段循环：名称 → 添加时间 → 曲目数 → 名称。
+            let next = match current {
+                AlbumSort::Name => AlbumSort::RecentlyAdded,
+                AlbumSort::RecentlyAdded => AlbumSort::TrackCount,
+                AlbumSort::TrackCount => AlbumSort::Name,
+            };
+            on_sort(next, app);
+        })
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icons::SORT)
+                .with_size(px(16.0)),
+        )
+        .child(current.label())
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icons::CHEVRON_DOWN)
+                .with_size(px(14.0)),
+        )
 }
 
 /// 一个筛选 chip。
@@ -564,7 +644,12 @@ fn segmented(tokens: ThemeTokens, toolbar: &AlbumToolbar) -> impl IntoElement {
 }
 
 /// 设计稿 `.page-head`：标题 28px/700，右侧副标题 13px。
-fn page_header(tokens: ThemeTokens, title: &'static str, sub: String) -> impl IntoElement {
+fn page_header(
+    tokens: ThemeTokens,
+    title: &'static str,
+    sub: String,
+    on_import: Option<ImportHandler>,
+) -> impl IntoElement {
     div()
         .w_full()
         .flex_none()
@@ -574,19 +659,75 @@ fn page_header(tokens: ThemeTokens, title: &'static str, sub: String) -> impl In
         .px(px(PAGE_PAD))
         .pt(px(24.0))
         .pb(px(20.0))
+        // 左：标题 + 副标题上下两行（设计稿 `.page-title` + `.page-sub`）。
         .child(
             div()
-                .text_size(tokens.font_display())
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.palette.text)
-                .child(title),
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_display())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_small())
+                        .text_color(tokens.palette.text_2)
+                        .child(sub),
+                ),
         )
-        .child(
+        // 右：「导入文件夹」描边按钮（设计稿 `.btn--outline`）。
+        .child({
+            let on_import = on_import.clone();
             div()
+                .id("album-import-folder")
+                .flex_none()
+                .h(px(34.0))
+                .px(px(16.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(6.0))
+                .border(px(1.0))
+                .border_color(tokens.palette.border_strong)
                 .text_size(tokens.font_small())
-                .text_color(tokens.palette.text_2)
-                .child(sub),
-        )
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.palette.text)
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.palette.surface_hover))
+                .on_click(move |_, _, app| {
+                    if let Some(handler) = &on_import {
+                        handler(app);
+                    }
+                })
+                .child(
+                    gpui_kit::component::Icon::default()
+                        .data(icons::FOLDER)
+                        .with_size(px(16.0)),
+                )
+                .child("导入文件夹")
+        })
+}
+
+/// 专辑页副标题：「218 张专辑 · 本地 FLAC / WAV / MP3」。
+///
+/// 格式列表取自本库实际出现过的格式（去重、排序）；没有任何格式时省略该段。
+fn albums_subtitle(albums: &[AlbumEntry]) -> String {
+    let mut formats: Vec<&str> = albums
+        .iter()
+        .flat_map(|entry| entry.formats.iter().map(String::as_str))
+        .collect();
+    formats.sort_unstable();
+    formats.dedup();
+
+    if formats.is_empty() {
+        format!("{} 张专辑 · 本地文件", albums.len())
+    } else {
+        format!("{} 张专辑 · 本地 {}", albums.len(), formats.join(" / "))
+    }
 }
 
 /// 一张网格卡片（专辑 / 歌手共用）。

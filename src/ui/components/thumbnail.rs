@@ -52,6 +52,13 @@ const MAX_THUMBNAILS: usize = 500;
 const MAX_CONCURRENT_LOADS: usize = 8;
 /// 缩略图解码上限：64x64 RGBA 约 16KB，500 张也仅约 8MB。
 const MAX_THUMB_PIXELS: u32 = 64;
+/// 卡片封面解码上限。
+///
+/// 列表行用 64px 足够（行内封面只有 34px）；但专辑 / 歌手卡片的封面要
+/// 铺满 170px 以上，用 64px 放大就是一团模糊。这里单独给 256px 一档：
+/// 单张 256×256 RGBA 约 256KB，几百张专辑也只在可见时才解码，
+/// 配合 LRU 上限不会失控。
+const MAX_COVER_PIXELS: u32 = 256;
 
 struct Entry {
     row: Entity<TrackRowView>,
@@ -61,6 +68,8 @@ struct Entry {
 pub(crate) struct Thumbnail {
     image: Option<Arc<RenderImage>>,
     loading: bool,
+    /// 解码边长上限。列表行 64px、卡片封面 256px。
+    max_pixels: u32,
     /// 每次派发加载递增；任务返回时用它判断结果是否已经过期。
     generation: u64,
     /// LRU 淘汰或行被复用时置位，任务返回后丢弃结果。
@@ -69,9 +78,14 @@ pub(crate) struct Thumbnail {
 
 impl Thumbnail {
     fn new() -> Self {
+        Self::with_size(MAX_THUMB_PIXELS)
+    }
+
+    fn with_size(max_pixels: u32) -> Self {
         Self {
             image: None,
             loading: false,
+            max_pixels,
             generation: 0,
             cancelled: false,
         }
@@ -181,7 +195,7 @@ impl ThumbnailStore {
         let thumbnail = self
             .card_covers
             .entry(id)
-            .or_insert_with(|| cx.new(|_| Thumbnail::new()))
+            .or_insert_with(|| cx.new(|_| Thumbnail::with_size(MAX_COVER_PIXELS)))
             .clone();
         self.schedule_load(id, thumbnail.clone(), cx);
         Some(thumbnail)
@@ -208,7 +222,8 @@ impl ThumbnailStore {
 
     fn schedule_load(&self, id: TrackId, thumbnail: Entity<Thumbnail>, cx: &mut Context<Self>) {
         let active = self.active.clone();
-        let generation = thumbnail.update(cx, |thumbnail, cx| {
+        // 把解码尺寸一起带出来：`update` 之后拿不到 `thumbnail` 内部字段。
+        let plan = thumbnail.update(cx, |thumbnail, cx| {
             if thumbnail.loading || thumbnail.image.is_some() {
                 return None;
             }
@@ -221,9 +236,9 @@ impl ThumbnailStore {
             thumbnail.cancelled = false;
             thumbnail.generation = thumbnail.generation.wrapping_add(1);
             cx.notify();
-            Some(thumbnail.generation)
+            Some((thumbnail.generation, thumbnail.max_pixels))
         });
-        let Some(generation) = generation else {
+        let Some((generation, max_pixels)) = plan else {
             return;
         };
 
@@ -237,7 +252,7 @@ impl ThumbnailStore {
                 .spawn(async move {
                     let details = library.get_track_details(id).ok()?;
                     let cover = match image_loader::load_cover_art(&details.path) {
-                        Ok(Some(art)) => decode_cover(art, renderer, MAX_THUMB_PIXELS),
+                        Ok(Some(art)) => decode_cover(art, renderer, max_pixels),
                         Ok(None) => None,
                         Err(error) => {
                             tracing::debug!(

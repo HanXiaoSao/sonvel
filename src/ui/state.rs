@@ -597,6 +597,10 @@ pub struct UiState {
     pub(crate) album_filter: crate::ui::components::album_grid::AlbumFilter,
     /// 专辑库的视图模式（网格 / 列表）。
     pub(crate) album_view: crate::ui::components::album_grid::AlbumViewMode,
+    /// 专辑库排序方式。
+    pub(crate) album_sort: crate::ui::components::album_grid::AlbumSort,
+    /// 专辑库的页内搜索词（不参与全局搜索）。
+    pub(crate) album_query: String,
     pub(crate) play_history: Vec<TrackId>,
     /// 真实播放队列：用户主动选歌时按当前模式生成，此后「下一首/上一首」只认它。
     pub(crate) play_queue: Vec<TrackSummary>,
@@ -693,6 +697,8 @@ impl Default for UiState {
             // 两个默认值都取「不过滤 + 网格」，即设计稿的初始状态。
             album_filter: crate::ui::components::album_grid::AlbumFilter::All,
             album_view: crate::ui::components::album_grid::AlbumViewMode::Grid,
+            album_sort: crate::ui::components::album_grid::AlbumSort::Name,
+            album_query: String::new(),
             play_history: Vec::new(),
             play_queue: Vec::new(),
             queue_index: None,

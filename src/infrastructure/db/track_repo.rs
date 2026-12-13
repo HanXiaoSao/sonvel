@@ -550,7 +550,9 @@ impl TrackRepository for SqliteTrackRepository {
                 "SELECT album, COALESCE(MIN(artist), ''), COUNT(*), MIN(id), \
                         COALESCE(MAX(added_at), 0), \
                         SUM(CASE WHEN format IN ('flac','wav','aiff','m4a') THEN 0 ELSE 1 END), \
-                        MAX(last_played_at) \
+                        MAX(last_played_at), \
+                        MAX(year), \
+                        GROUP_CONCAT(DISTINCT UPPER(format)) \
                  FROM tracks \
                  WHERE album IS NOT NULL AND album <> '' \
                  GROUP BY album \
@@ -563,6 +565,13 @@ impl TrackRepository for SqliteTrackRepository {
                 // 注意 m4a 同时涵盖 AAC（有损）与 ALAC（无损），
                 // 这里把 m4a 归到「可能无损」一侧，避免把 ALAC 专辑误判成有损。
                 let lossy_count = row.get::<_, Option<i64>>(5)?.unwrap_or(0);
+                // `GROUP_CONCAT(DISTINCT ...)` 的排序不保证，这里自己排一次。
+                let mut formats: Vec<String> = row
+                    .get::<_, Option<String>>(8)?
+                    .map(|raw| raw.split(',').map(str::to_owned).collect())
+                    .unwrap_or_default();
+                formats.sort();
+                formats.dedup();
                 Ok(AlbumEntry {
                     name: row.get(0)?,
                     artist: row.get(1)?,
@@ -571,6 +580,8 @@ impl TrackRepository for SqliteTrackRepository {
                     added_at_ms: row.get(4)?,
                     lossless: lossy_count == 0,
                     played: row.get::<_, Option<i64>>(6)?.is_some(),
+                    year: as_option_u16(row.get(7)?),
+                    formats,
                 })
             })
             .map_err(map_sqlite_error)?;

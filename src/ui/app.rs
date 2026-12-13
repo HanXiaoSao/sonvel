@@ -75,6 +75,8 @@ pub struct Root {
     /// 回顶按钮：独立 Entity，只在滚动超过阈值时出现。
     back_to_top: Entity<BackToTopState>,
     search_box: Entity<SearchBoxState>,
+    /// 专辑页的页内筛选输入框。
+    album_search: Entity<crate::ui::components::album_search::AlbumSearch>,
     hotkey_settings: Entity<HotkeySettings>,
     /// 命令面板（Ctrl+K）。`None` 表示未打开。
     ///
@@ -256,6 +258,20 @@ impl Root {
             cx.new(|cx| SearchBoxState::new(window, cx, ui_state, tokens, on_open_palette))
         };
 
+        let album_search = {
+            let ui_state = context.ui.clone();
+            let on_query: crate::ui::components::album_grid::QueryHandler =
+                std::sync::Arc::new(move |value: String, app: &mut App| {
+                    ui_state.update(app, |state, cx| {
+                        state.album_query = value;
+                        cx.notify();
+                    });
+                });
+            cx.new(|cx| {
+                crate::ui::components::album_search::AlbumSearch::new(window, cx, tokens, on_query)
+            })
+        };
+
         let hotkey_settings = {
             let app_bindings = context.config.read(cx).app_hotkeys.clone();
             let global_bindings = context.config.read(cx).global_hotkeys.clone();
@@ -381,6 +397,7 @@ impl Root {
             index_bar,
             back_to_top,
             search_box,
+            album_search,
             hotkey_settings,
             command_palette: None,
             window_handle: None,
@@ -1129,20 +1146,48 @@ impl Root {
                     })
                 };
 
-                // 筛选在渲染前算好可见下标：渲染函数只按序摆放，不做过滤。
-                let (filter, view) = {
+                // 筛选 / 搜索 / 排序都在渲染前算好可见下标：
+                // 渲染函数只按序摆放，不做过滤。
+                let (filter, view, sort, query) = {
                     let ui = self.context.ui.read(cx);
-                    (ui.album_filter, ui.album_view)
+                    (
+                        ui.album_filter,
+                        ui.album_view,
+                        ui.album_sort,
+                        ui.album_query.clone(),
+                    )
                 };
                 let now_ms = crate::base::time::Timestamp::now().as_millis();
-                let visible: Vec<usize> = albums
+                let needle = query.trim().to_lowercase();
+                let mut visible: Vec<usize> = albums
                     .iter()
                     .enumerate()
                     .filter(|(_, entry)| {
                         crate::ui::components::album_grid::filter_matches(filter, entry, now_ms)
                     })
+                    // 专辑内搜索：匹配专辑名或艺人名（都转小写比较）。
+                    .filter(|(_, entry)| {
+                        needle.is_empty()
+                            || entry.name.to_lowercase().contains(&needle)
+                            || entry.artist.to_lowercase().contains(&needle)
+                    })
                     .map(|(index, _)| index)
                     .collect();
+
+                // 排序。仓储默认按拼音，这里只处理另外两种。
+                match sort {
+                    crate::ui::components::album_grid::AlbumSort::Name => {}
+                    crate::ui::components::album_grid::AlbumSort::RecentlyAdded => {
+                        visible.sort_by_key(|index| {
+                            std::cmp::Reverse(albums.get(*index).map_or(0, |e| e.added_at_ms))
+                        });
+                    }
+                    crate::ui::components::album_grid::AlbumSort::TrackCount => {
+                        visible.sort_by_key(|index| {
+                            std::cmp::Reverse(albums.get(*index).map_or(0, |e| e.track_count))
+                        });
+                    }
+                }
 
                 let filter_ui = self.context.ui.clone();
                 let on_filter: crate::ui::components::album_grid::FilterHandler =
@@ -1160,6 +1205,21 @@ impl Root {
                             cx.notify();
                         });
                     });
+                let sort_ui = self.context.ui.clone();
+                let on_sort: crate::ui::components::album_grid::SortHandler =
+                    std::sync::Arc::new(move |next, app| {
+                        sort_ui.update(app, |state, cx| {
+                            state.album_sort = next;
+                            cx.notify();
+                        });
+                    });
+                // 「导入文件夹」与设置页的「更改目录」复用同一个目录选择流程。
+                let import_config = self.context.config.clone();
+                let import_ui = self.context.ui.clone();
+                let on_import: std::sync::Arc<dyn Fn(&mut App) + 'static> =
+                    std::sync::Arc::new(move |app| {
+                        prompt_for_library_path(import_config.clone(), import_ui.clone(), app);
+                    });
 
                 album_grid(
                     &tokens,
@@ -1169,9 +1229,13 @@ impl Root {
                     crate::ui::components::album_grid::AlbumToolbar {
                         filter,
                         view,
+                        sort,
                         now_ms,
                         on_filter,
                         on_view,
+                        on_sort,
+                        on_import,
+                        search: self.album_search.clone(),
                     },
                     move |name, app| {
                         album_ui.update(app, |state, cx| state.open_album(name, cx));
