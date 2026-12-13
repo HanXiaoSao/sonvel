@@ -593,6 +593,10 @@ pub struct UiState {
     pub(crate) play_mode: PlayMode,
     /// 当前列表排序；列头点击会改它。
     pub(crate) active_sort: TrackSort,
+    /// 专辑库的筛选条件（设计稿 02 屏的 chip）。
+    pub(crate) album_filter: crate::ui::components::album_grid::AlbumFilter,
+    /// 专辑库的视图模式（网格 / 列表）。
+    pub(crate) album_view: crate::ui::components::album_grid::AlbumViewMode,
     pub(crate) play_history: Vec<TrackId>,
     /// 真实播放队列：用户主动选歌时按当前模式生成，此后「下一首/上一首」只认它。
     pub(crate) play_queue: Vec<TrackSummary>,
@@ -686,6 +690,9 @@ impl Default for UiState {
             current_track_id: None,
             play_mode: PlayMode::LoopAll,
             active_sort: TrackSort::TitleAsc,
+            // 两个默认值都取「不过滤 + 网格」，即设计稿的初始状态。
+            album_filter: crate::ui::components::album_grid::AlbumFilter::All,
+            album_view: crate::ui::components::album_grid::AlbumViewMode::Grid,
             play_history: Vec::new(),
             play_queue: Vec::new(),
             queue_index: None,

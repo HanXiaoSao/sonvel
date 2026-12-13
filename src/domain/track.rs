@@ -129,6 +129,12 @@ pub struct AlbumEntry {
     /// 作为代表，让专辑卡片能加载真实封面而不是占位音符。
     /// 组内无曲目时为 `None`（理论上不会出现）。
     pub cover_track_id: Option<TrackId>,
+    /// 组内最新一首的入库时间（毫秒），供「最近添加」筛选排序用。
+    pub added_at_ms: i64,
+    /// 组内是否全部为无损格式。用于「有损 / 无损」筛选。
+    pub lossless: bool,
+    /// 组内是否有曲目被播放过。用于「未播放」筛选。
+    pub played: bool,
 }
 
 /// 曲库总览，供「统计」页展示。

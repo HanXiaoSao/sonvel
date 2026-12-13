@@ -1117,7 +1117,7 @@ impl Root {
                 .into_any_element()
             }
             SidebarItem::Albums => {
-                // 专辑页只有网格视图（设计稿 `02-albums`）：5 列封面卡片。
+                // 专辑页：5 列封面卡片 + 顶部筛选工具栏（设计稿 `02-albums`）。
                 let album_ui = self.context.ui.clone();
                 let covers = {
                     let store = self.thumbnail_store.clone();
@@ -1128,9 +1128,55 @@ impl Root {
                             .collect::<Vec<_>>()
                     })
                 };
-                album_grid(&tokens, albums, covers, move |name, app| {
-                    album_ui.update(app, |state, cx| state.open_album(name, cx));
-                })
+
+                // 筛选在渲染前算好可见下标：渲染函数只按序摆放，不做过滤。
+                let (filter, view) = {
+                    let ui = self.context.ui.read(cx);
+                    (ui.album_filter, ui.album_view)
+                };
+                let now_ms = crate::base::time::Timestamp::now().as_millis();
+                let visible: Vec<usize> = albums
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        crate::ui::components::album_grid::filter_matches(filter, entry, now_ms)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+
+                let filter_ui = self.context.ui.clone();
+                let on_filter: crate::ui::components::album_grid::FilterHandler =
+                    std::sync::Arc::new(move |next, app| {
+                        filter_ui.update(app, |state, cx| {
+                            state.album_filter = next;
+                            cx.notify();
+                        });
+                    });
+                let view_ui = self.context.ui.clone();
+                let on_view: crate::ui::components::album_grid::ViewHandler =
+                    std::sync::Arc::new(move |next, app| {
+                        view_ui.update(app, |state, cx| {
+                            state.album_view = next;
+                            cx.notify();
+                        });
+                    });
+
+                album_grid(
+                    &tokens,
+                    albums,
+                    covers,
+                    visible,
+                    crate::ui::components::album_grid::AlbumToolbar {
+                        filter,
+                        view,
+                        now_ms,
+                        on_filter,
+                        on_view,
+                    },
+                    move |name, app| {
+                        album_ui.update(app, |state, cx| state.open_album(name, cx));
+                    },
+                )
                 .into_any_element()
             }
 

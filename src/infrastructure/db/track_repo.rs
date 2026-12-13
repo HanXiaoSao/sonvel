@@ -540,9 +540,18 @@ impl TrackRepository for SqliteTrackRepository {
     fn albums(&self) -> Result<Vec<AlbumEntry>, RepositoryError> {
         let connection = self.lock()?;
         // 同 `artists`：按拼音排，否则中文专辑在列表里的顺序与索引条字母对不上。
+        //
+        // 额外聚合三列供专辑库筛选：
+        // - `MAX(added_at)`：最近添加时间
+        // - `MIN(bit_depth)`：组内最小位深（有损格式为 NULL，整体判定见下方）
+        // - `MAX(last_played_at)`：是否有曲目播过
         let mut statement = connection
             .prepare(
-                "SELECT album, COALESCE(MIN(artist), ''), COUNT(*), MIN(id) FROM tracks \
+                "SELECT album, COALESCE(MIN(artist), ''), COUNT(*), MIN(id), \
+                        COALESCE(MAX(added_at), 0), \
+                        SUM(CASE WHEN format IN ('flac','wav','aiff','m4a') THEN 0 ELSE 1 END), \
+                        MAX(last_played_at) \
+                 FROM tracks \
                  WHERE album IS NOT NULL AND album <> '' \
                  GROUP BY album \
                  ORDER BY MIN(album_pinyin) COLLATE NOCASE ASC, album COLLATE NOCASE ASC",
@@ -550,11 +559,18 @@ impl TrackRepository for SqliteTrackRepository {
             .map_err(map_sqlite_error)?;
         let rows = statement
             .query_map([], |row| {
+                // 有损格式的曲目数。等于 0 才是整张无损专辑。
+                // 注意 m4a 同时涵盖 AAC（有损）与 ALAC（无损），
+                // 这里把 m4a 归到「可能无损」一侧，避免把 ALAC 专辑误判成有损。
+                let lossy_count = row.get::<_, Option<i64>>(5)?.unwrap_or(0);
                 Ok(AlbumEntry {
                     name: row.get(0)?,
                     artist: row.get(1)?,
                     track_count: row.get::<_, i64>(2)?.max(0) as u32,
                     cover_track_id: row.get::<_, Option<i64>>(3)?.map(TrackId::from_raw),
+                    added_at_ms: row.get(4)?,
+                    lossless: lossy_count == 0,
+                    played: row.get::<_, Option<i64>>(6)?.is_some(),
                 })
             })
             .map_err(map_sqlite_error)?;

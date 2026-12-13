@@ -107,3 +107,9 @@ pub(crate) const MOON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width
 /// 设计稿的路径本身就是 5 段等距竖线，不额外加 viewBox 变换。
 /// 只做静态标记、不做动画——项目没有常驻的逐帧驱动，动画会导致空闲重绘。
 pub(crate) const WAVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M8 6v12M13 3v18M18 8v8M21 12h-2"/></svg>"#;
+
+/// 网格视图（设计稿 `i-grid`）：专辑库的视图切换。
+pub(crate) const GRID: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>"#;
+
+/// 列表视图（设计稿 `i-list`）：专辑库的视图切换。
+pub(crate) const LIST: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>"#;
