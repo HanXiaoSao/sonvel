@@ -542,6 +542,22 @@ impl SidebarItem {
     }
 }
 
+/// 排序下拉的锚点：按下按钮时记录按钮在窗口中的左下角位置。
+///
+/// 与右键菜单用同一套「窗口绝对坐标 + 打开时夹取」的做法，避免浮层跑出窗口。
+#[derive(Debug, Clone, Copy)]
+pub struct SortMenuAnchor {
+    /// 下拉左边缘 = 按钮左边缘。
+    pub x: f32,
+    /// 下拉上边缘 = 按钮下边缘 + 4px 间距。
+    pub y: f32,
+}
+
+/// 排序下拉的尺寸。
+pub(crate) const SORT_MENU_WIDTH: f32 = 132.0;
+/// 每项高度。
+pub(crate) const SORT_MENU_ITEM_HEIGHT: f32 = 32.0;
+
 /// 曲目行的右键菜单：位置是窗口坐标（像素），已在打开时夹到可见范围内。
 #[derive(Debug, Clone, Copy)]
 pub struct TrackContextMenu {
@@ -599,6 +615,8 @@ pub struct UiState {
     pub(crate) album_view: crate::ui::components::album_grid::AlbumViewMode,
     /// 专辑库排序方式。
     pub(crate) album_sort: crate::ui::components::album_grid::AlbumSort,
+    /// 排序下拉是否展开。展开时浮层由 Root 顶层渲染（与右键菜单同一层）。
+    pub(crate) album_sort_menu: Option<crate::ui::state::SortMenuAnchor>,
     /// 专辑库的页内搜索词（不参与全局搜索）。
     pub(crate) album_query: String,
     pub(crate) play_history: Vec<TrackId>,
@@ -698,6 +716,7 @@ impl Default for UiState {
             album_filter: crate::ui::components::album_grid::AlbumFilter::All,
             album_view: crate::ui::components::album_grid::AlbumViewMode::Grid,
             album_sort: crate::ui::components::album_grid::AlbumSort::Name,
+            album_sort_menu: None,
             album_query: String::new(),
             play_history: Vec::new(),
             play_queue: Vec::new(),

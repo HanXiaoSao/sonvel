@@ -1,5 +1,4 @@
 pub(crate) mod album_grid;
-pub(crate) mod album_search;
 pub(crate) mod command_palette;
 pub mod common;
 pub(crate) mod detail_header;

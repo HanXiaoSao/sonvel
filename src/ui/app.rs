@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use gpui_kit::component::Sizable as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Context, Entity,
     FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -75,8 +77,6 @@ pub struct Root {
     /// 回顶按钮：独立 Entity，只在滚动超过阈值时出现。
     back_to_top: Entity<BackToTopState>,
     search_box: Entity<SearchBoxState>,
-    /// 专辑页的页内筛选输入框。
-    album_search: Entity<crate::ui::components::album_search::AlbumSearch>,
     hotkey_settings: Entity<HotkeySettings>,
     /// 命令面板（Ctrl+K）。`None` 表示未打开。
     ///
@@ -258,20 +258,6 @@ impl Root {
             cx.new(|cx| SearchBoxState::new(window, cx, ui_state, tokens, on_open_palette))
         };
 
-        let album_search = {
-            let ui_state = context.ui.clone();
-            let on_query: crate::ui::components::album_grid::QueryHandler =
-                std::sync::Arc::new(move |value: String, app: &mut App| {
-                    ui_state.update(app, |state, cx| {
-                        state.album_query = value;
-                        cx.notify();
-                    });
-                });
-            cx.new(|cx| {
-                crate::ui::components::album_search::AlbumSearch::new(window, cx, tokens, on_query)
-            })
-        };
-
         let hotkey_settings = {
             let app_bindings = context.config.read(cx).app_hotkeys.clone();
             let global_bindings = context.config.read(cx).global_hotkeys.clone();
@@ -397,7 +383,6 @@ impl Root {
             index_bar,
             back_to_top,
             search_box,
-            album_search,
             hotkey_settings,
             command_palette: None,
             window_handle: None,
@@ -1206,10 +1191,10 @@ impl Root {
                         });
                     });
                 let sort_ui = self.context.ui.clone();
-                let on_sort: crate::ui::components::album_grid::SortHandler =
-                    std::sync::Arc::new(move |next, app| {
+                let on_sort: crate::ui::components::album_grid::SortMenuHandler =
+                    std::sync::Arc::new(move |x, y, app| {
                         sort_ui.update(app, |state, cx| {
-                            state.album_sort = next;
+                            state.album_sort_menu = Some(crate::ui::state::SortMenuAnchor { x, y });
                             cx.notify();
                         });
                     });
@@ -1235,7 +1220,6 @@ impl Root {
                         on_view,
                         on_sort,
                         on_import,
-                        search: self.album_search.clone(),
                     },
                     move |name, app| {
                         album_ui.update(app, |state, cx| state.open_album(name, cx));
@@ -1644,6 +1628,87 @@ impl Root {
             )
     }
 
+    /// 专辑排序下拉菜单。
+    ///
+    /// 结构与右键菜单一致：全屏透明遮罩接收外部点击，菜单本体绝对定位在
+    /// 按钮左下方。三个选项里当前生效的那项打勾。
+    fn render_sort_menu(&self, tokens: &ThemeTokens, cx: &App) -> gpui_kit::AnyElement {
+        use crate::ui::components::album_grid::AlbumSort;
+        let tokens = *tokens;
+        let Some(anchor) = self.context.ui.read(cx).album_sort_menu else {
+            return div().into_any_element();
+        };
+        let current = self.context.ui.read(cx).album_sort;
+
+        let close_ui = self.context.ui.clone();
+        let mut items = div()
+            .absolute()
+            .left(px(anchor.x))
+            .top(px(anchor.y))
+            .w(px(crate::ui::state::SORT_MENU_WIDTH))
+            .py(px(4.0))
+            .rounded(px(10.0))
+            .bg(tokens.surface)
+            .border(px(1.0))
+            .border_color(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for sort in [
+            AlbumSort::Name,
+            AlbumSort::RecentlyAdded,
+            AlbumSort::TrackCount,
+        ] {
+            let pick_ui = self.context.ui.clone();
+            let selected = sort == current;
+            items = items.child(
+                div()
+                    .id(gpui_kit::SharedString::from(format!(
+                        "sort-menu-{}",
+                        sort.text()
+                    )))
+                    .h(px(crate::ui::state::SORT_MENU_ITEM_HEIGHT))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.foreground)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(tokens.hover))
+                    .on_click(move |_, _, app| {
+                        pick_ui.update(app, |state, cx| {
+                            state.album_sort = sort;
+                            state.album_sort_menu = None;
+                            cx.notify();
+                        });
+                    })
+                    .child(sort.text())
+                    // 当前项打勾，让用户知道现在按什么排。
+                    .when(selected, |this| {
+                        this.child(
+                            gpui_kit::component::Icon::default()
+                                .data(crate::ui::icons::CHECK)
+                                .with_size(px(14.0)),
+                        )
+                    }),
+            );
+        }
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                close_ui.update(app, |state, cx| {
+                    state.album_sort_menu = None;
+                    cx.notify();
+                });
+            })
+            .child(items)
+            .into_any_element()
+    }
+
     /// 曲目右键菜单：目前只有「下一首播放」一项。
     ///
     /// 菜单贴着鼠标位置渲染，外层铺一层透明遮罩，点空白处即关闭。
@@ -1778,6 +1843,7 @@ impl Render for Root {
         let track_focus = self.focus_handle.clone();
 
         let context_menu = self.context.ui.read(cx).context_menu;
+        let sort_menu_open = self.context.ui.read(cx).album_sort_menu.is_some();
         let queue_open = self.context.ui.read(cx).show_right_panel;
 
         let mut root = div()
@@ -1848,6 +1914,10 @@ impl Render for Root {
         }
         if let Some(menu) = context_menu {
             root = root.child(self.render_track_menu(&tokens, menu));
+        }
+        // 专辑排序下拉：与右键菜单同一层，点遮罩关闭。
+        if sort_menu_open {
+            root = root.child(self.render_sort_menu(&tokens, cx));
         }
         // 命令面板放在最后：它要盖住所有其他浮层。
         if let Some(palette) = self.command_palette.clone() {

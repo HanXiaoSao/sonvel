@@ -121,10 +121,8 @@ pub(crate) enum AlbumViewMode {
 pub(crate) type FilterHandler = Arc<dyn Fn(AlbumFilter, &mut App) + 'static>;
 /// 工具栏的视图切换回调。
 pub(crate) type ViewHandler = Arc<dyn Fn(AlbumViewMode, &mut App) + 'static>;
-/// 专辑内搜索词变化回调。
-pub(crate) type QueryHandler = Arc<dyn Fn(String, &mut App) + 'static>;
-/// 排序方式变化回调。
-pub(crate) type SortHandler = Arc<dyn Fn(AlbumSort, &mut App) + 'static>;
+/// 展开排序下拉的回调：参数是按钮左下角的窗口坐标。
+pub(crate) type SortMenuHandler = Arc<dyn Fn(f32, f32, &mut App) + 'static>;
 /// 「导入文件夹」按钮回调。
 pub(crate) type ImportHandler = Arc<dyn Fn(&mut App) + 'static>;
 
@@ -142,6 +140,11 @@ pub(crate) enum AlbumSort {
 
 impl AlbumSort {
     fn label(self) -> &'static str {
+        self.text()
+    }
+
+    /// 公开给 `Root` 渲染下拉菜单用。
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Self::Name => "按名称",
             Self::RecentlyAdded => "按添加时间",
@@ -160,11 +163,9 @@ pub(crate) struct AlbumToolbar {
     /// 工具栏的筛选回调。
     pub on_filter: FilterHandler,
     pub on_view: ViewHandler,
-    pub on_sort: SortHandler,
+    pub on_sort: SortMenuHandler,
     /// 「导入文件夹」按钮回调。
     pub on_import: Arc<dyn Fn(&mut App) + 'static>,
-    /// 页内筛选输入框 Entity（由 Root 持有，保证输入焦点稳定）。
-    pub search: gpui_kit::Entity<crate::ui::components::album_search::AlbumSearch>,
 }
 
 /// 卡片类型：决定封面形状。
@@ -470,7 +471,9 @@ fn empty_state_text(
 }
 
 /// 专辑库工具栏（设计稿 02 屏）：
-/// `[在专辑中筛选] [chip…] ....... [按添加时间 ▾] [网格|列表]`
+/// `[chip…] ....... [按添加时间 ▾] [网格|列表]`
+///
+/// 设计稿在这里还有一个「在专辑中筛选」输入框，按用户要求已移除。
 fn album_toolbar(
     tokens: ThemeTokens,
     albums: &[AlbumEntry],
@@ -484,9 +487,6 @@ fn album_toolbar(
         .gap(px(8.0))
         .px(px(PAGE_PAD))
         .pb(px(16.0));
-
-    // 专辑内搜索框：由 Root 持有的 Entity，260px 宽（设计稿 `.field`）。
-    row = row.child(div().flex_none().child(toolbar.search.clone()));
 
     // 筛选 chip：每个都带真实计数。
     for filter in AlbumFilter::ALL {
@@ -515,9 +515,12 @@ fn album_toolbar(
     row
 }
 
-/// 排序下拉。点击循环切换（GPUI 没有原生 Popover 下拉，用三段循环代替）。
+/// 排序下拉按钮。点击**展开菜单**（不是直接切换排序）。
+///
+/// 按下的位置决定浮层落点：记录按钮左下角的窗口坐标，由 `Root` 在顶层渲染
+/// 真正的菜单——与右键菜单同一套机制，避免浮层被网格容器裁掉。
 fn sort_select(tokens: ThemeTokens, toolbar: &AlbumToolbar) -> impl IntoElement {
-    let on_sort = Arc::clone(&toolbar.on_sort);
+    let on_open = Arc::clone(&toolbar.on_sort);
     let current = toolbar.sort;
     div()
         .id("album-sort-select")
@@ -533,14 +536,11 @@ fn sort_select(tokens: ThemeTokens, toolbar: &AlbumToolbar) -> impl IntoElement 
         .text_color(tokens.palette.text)
         .cursor_pointer()
         .hover(move |style| style.bg(tokens.palette.surface_3))
-        .on_click(move |_, _, app| {
-            // 三段循环：名称 → 添加时间 → 曲目数 → 名称。
-            let next = match current {
-                AlbumSort::Name => AlbumSort::RecentlyAdded,
-                AlbumSort::RecentlyAdded => AlbumSort::TrackCount,
-                AlbumSort::TrackCount => AlbumSort::Name,
-            };
-            on_sort(next, app);
+        // 用 `on_mouse_down` 而不是 `on_click`：这里需要指针的**窗口坐标**来
+        // 定位浮层，而 `ClickEvent` 只给元素内相对位置。
+        .on_mouse_down(gpui_kit::MouseButton::Left, move |event, _, app| {
+            let position = event.position;
+            on_open(f32::from(position.x), f32::from(position.y) + 4.0, app);
         })
         .child(
             gpui_kit::component::Icon::default()
@@ -743,6 +743,7 @@ fn grid_card(
     let is_artist = kind == GridKind::Artist;
     let initial: SharedString = title.chars().next().unwrap_or('?').to_string().into();
     let cover_radius = if is_artist { 999.0 } else { 10.0 };
+    let hover = tokens.palette.surface_hover;
 
     div()
         .id(SharedString::from(format!("grid-card-{id}")))
@@ -761,7 +762,11 @@ fn grid_card(
                 .gap(px(12.0))
                 .p(px(CARD_PADDING))
                 .rounded(px(CARD_RADIUS))
-                .hover(move |style| style.bg(tokens.palette.surface_hover))
+                // 悬停底色：设计稿 `.album-card:hover { background:surface-hover }`，
+                // 4.5% 极淡。关键是要先把自身裁进圆角——GPUI 不会自动按
+                // `rounded` 裁背景，不裁的话会画出一个直角灰块，非常难看。
+                .overflow_hidden()
+                .hover(move |style| style.bg(hover))
                 // 封面：专辑方形、歌手圆形。
                 .child(
                     div()
