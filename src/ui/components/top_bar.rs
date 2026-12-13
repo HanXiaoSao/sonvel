@@ -41,6 +41,12 @@ const TOP_BAR_HEIGHT: f32 = 44.0;
 /// Windows 窗口按钮的固定宽度。
 const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 const WINDOW_BUTTON_ICON_SIZE: f32 = 14.0;
+/// 页面名的固定宽度。
+///
+/// 固定而不是自适应：页面名长短不一时，右侧搜索框与窗口按钮的位置会跟着
+/// 左右抖动。给一个够放下「音乐库 / 艺术家 / 最近添加」的固定宽度，
+/// 超长名字截断即可——顶栏布局的稳定性比完整显示页面名更重要。
+const PAGE_LABEL_WIDTH: f32 = 88.0;
 
 /// 「还原」图标：默认图标清单里没有 restore，内联 Lucide 的 copy 路径。
 const RESTORE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
@@ -115,12 +121,16 @@ pub(crate) fn top_bar(
         .bg(tokens.palette.bg)
         .border_b(px(1.0))
         .border_color(tokens.palette.border)
-        // ---- 左段：返回 · 品牌 ----
+        // ---- 左段：返回 · 页面名 · 品牌 ----
+        //
+        // **返回键永远是第一个元素**：不管进到哪个页面，它的位置都不变。
+        // 这是用户明确要求的交互——借鉴成熟播放器把「返回 + 当前页」固定在
+        // 搜索框左侧的做法，避免用户每换一页都要重新找返回键。
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .pl(px(8.0))
                 .child(icon_button(
                     tokens,
@@ -137,40 +147,35 @@ pub(crate) fn top_bar(
                     },
                     move |window, app| on_back(window, app),
                 ))
-                // 品牌 mark：朱橙圆角方块 + 声波，对应设计稿 `.brand-mark`。
+                // 当前页面名：紧跟返回键，位置固定。
                 .child(
                     div()
-                        .ml(px(2.0))
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(px(7.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(tokens.palette.accent)
-                        .text_color(tokens.palette.accent_fg)
-                        .child(Icon::default().data(icons::LOGO).with_size(px(16.0))),
-                )
-                .child(
-                    div()
+                        .w(px(PAGE_LABEL_WIDTH))
+                        .truncate()
                         .text_size(tokens.font_h3())
                         .font_weight(gpui_kit::FontWeight::BOLD)
                         .text_color(tokens.palette.text)
-                        .child("回声"),
+                        .child(page_label),
                 )
-                // 竖线 + 当前页面名，对应设计稿 `.tb-sep` / `.tb-page`。
+                // 品牌 mark：弱化到页面名右侧，只作身份标识，不再抢占导航位置。
                 .child(
                     div()
-                        .mx(px(4.0))
                         .w(px(1.0))
                         .h(px(16.0))
+                        .mx(px(2.0))
                         .bg(tokens.palette.border),
                 )
                 .child(
                     div()
-                        .text_size(tokens.font_small())
-                        .text_color(tokens.palette.text_2)
-                        .child(page_label),
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(tokens.palette.accent)
+                        .text_color(tokens.palette.accent_fg)
+                        .child(Icon::default().data(icons::LOGO).with_size(px(13.0))),
                 ),
         )
         // ---- 中段：搜索框窗口级居中 ----

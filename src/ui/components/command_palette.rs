@@ -41,7 +41,6 @@ pub enum PaletteCommand {
     GoAlbums,
     GoArtists,
     GoRecent,
-    GoFavorites,
     GoStatistics,
     GoSettings,
     // 播放
@@ -69,7 +68,7 @@ struct CommandSpec {
 }
 
 /// 命令表。顺序即展示顺序：分组内按书写顺序排列。
-const COMMANDS: [CommandSpec; 17] = [
+const COMMANDS: [CommandSpec; 16] = [
     CommandSpec {
         command: PaletteCommand::GoLibrary,
         group: "导航",
@@ -97,13 +96,6 @@ const COMMANDS: [CommandSpec; 17] = [
         label: "前往 最近添加",
         icon: icons::CLOCK,
         keywords: "zuijin zj zjtj recent",
-    },
-    CommandSpec {
-        command: PaletteCommand::GoFavorites,
-        group: "导航",
-        label: "前往 我的收藏",
-        icon: icons::HEART_OUTLINE,
-        keywords: "shoucang sc scfl favorite",
     },
     CommandSpec {
         command: PaletteCommand::GoStatistics,

@@ -491,7 +491,6 @@ pub enum SidebarItem {
     LocalMusic,
     Artists,
     Albums,
-    Favorites,
     Recent,
     Statistics,
     Settings,
@@ -502,12 +501,11 @@ impl SidebarItem {
     /// 音乐库 → 专辑 → 艺术家 → 最近添加，随后是本项目的收藏与统计。
     /// 设计稿另有「歌单 / 下载」，前者由侧栏的静态「我的歌单」分组承载，
     /// 后者暂无真实数据源，不放入口以免做成点不动的空壳。
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::LocalMusic,
         Self::Albums,
         Self::Artists,
         Self::Recent,
-        Self::Favorites,
         Self::Statistics,
     ];
 
@@ -516,7 +514,6 @@ impl SidebarItem {
             Self::LocalMusic => "音乐库",
             Self::Artists => "艺术家",
             Self::Albums => "专辑",
-            Self::Favorites => "我的收藏",
             Self::Recent => "最近添加",
             Self::Statistics => "统计",
             Self::Settings => "设置",
@@ -536,8 +533,6 @@ impl SidebarItem {
             Self::Artists => icons::USER,
             // 专辑：唱片
             Self::Albums => icons::DISC,
-            // 收藏：心形
-            Self::Favorites => icons::HEART_OUTLINE,
             // 最近播放：时钟
             Self::Recent => icons::CLOCK,
             // 统计：柱状图
@@ -827,82 +822,8 @@ impl UiState {
             None => {}
         }
         match self.sidebar_selection {
-            SidebarItem::Favorites => TrackFilter::FavoriteOnly,
             SidebarItem::Recent => TrackFilter::PlayedOnly,
             _ => TrackFilter::All,
-        }
-    }
-
-    /// 切换排序；变了才重载列表。
-    pub(crate) fn set_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {
-        if self.active_sort == sort {
-            return;
-        }
-        self.active_sort = sort;
-        self.clear_page_state();
-        cx.notify();
-        self.load_next_page(cx);
-    }
-
-    pub(crate) fn sort(&self) -> TrackSort {
-        self.active_sort
-    }
-
-    /// 切换收藏状态（乐观更新，失败回滚）。
-    ///
-    /// 在「我的收藏」里取消收藏后，这一行必须立刻从列表消失：否则它会带着
-    /// 空白心形继续留在收藏页，而下次刷新又突然不见，看起来像丢数据。
-    /// 这里整页重拉而不是本地删除：重拉能同时把分页游标和总数修正回来。
-    pub(crate) fn toggle_favorite(&mut self, id: TrackId, cx: &mut Context<Self>) {
-        let Some(library_service) = self.library_service.clone() else {
-            return;
-        };
-        let Some(current) = self
-            .loaded_tracks
-            .iter()
-            .find(|track| track.id == id)
-            .map(|track| track.favorite)
-        else {
-            return;
-        };
-        let next = !current;
-        let leaves_filter = self.sidebar_selection == SidebarItem::Favorites
-            && self.current_search_query.trim().is_empty()
-            && !next;
-        self.apply_favorite(id, next);
-        cx.notify();
-        if leaves_filter {
-            self.reload_library(cx);
-        }
-
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .spawn(async move { library_service.set_favorite(id, next) })
-                .await;
-            if let Err(error) = result {
-                tracing::warn!(error = %error, "failed to update favorite flag");
-                let _ = this.update(cx, |state, cx| {
-                    state.apply_favorite(id, current);
-                    // 回滚时同样要重拉：刚才那次刷新已经把这一行移出去了。
-                    if leaves_filter {
-                        state.reload_library(cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn apply_favorite(&mut self, id: TrackId, favorite: bool) {
-        let mut tracks = (*self.loaded_tracks).clone();
-        if let Some(track) = tracks.iter_mut().find(|track| track.id == id) {
-            track.favorite = favorite;
-            self.loaded_tracks = Arc::new(tracks);
-        }
-        if let Some(track) = self.play_queue.iter_mut().find(|track| track.id == id) {
-            track.favorite = favorite;
         }
     }
 

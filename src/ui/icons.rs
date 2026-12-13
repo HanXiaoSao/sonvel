@@ -87,12 +87,6 @@ pub(crate) const USER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width
 /// 专辑（Lucide disc）：模拟唱片。
 pub(crate) const DISC: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/></svg>"#;
 
-/// 收藏（Lucide heart，描边版）。
-///
-/// 侧栏用描边、列表行用实心（`HEART`）：侧栏是导航入口，行内是状态标记，
-/// 两者视觉权重不同。
-pub(crate) const HEART_OUTLINE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>"#;
-
 /// 最近播放（Lucide clock）。
 pub(crate) const CLOCK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>"#;
 
@@ -108,20 +102,8 @@ pub(crate) const SUN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width=
 /// 月亮（Lucide moon）：命令面板「切换到深色主题」。
 pub(crate) const MOON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
 
-/// 波形（设计稿 `i-wave`）：列表里「正在播放」那一行的序号位置用它替代数字。///
+/// 波形（设计稿 `i-wave`）：列表里「正在播放」那一行的序号位置用它替代数字。
+///
 /// 设计稿的路径本身就是 5 段等距竖线，不额外加 viewBox 变换。
 /// 只做静态标记、不做动画——项目没有常驻的逐帧驱动，动画会导致空闲重绘。
 pub(crate) const WAVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M8 6v12M13 3v18M18 8v8M21 12h-2"/></svg>"#;
-
-/// 行内收藏（Lucide heart）。填充实心，让「已收藏」在列表里一眼可辨。
-///
-/// `fill` 用 `currentColor`：未收藏时整个图标被压到 0 透明度，
-/// 收藏后由容器 `text_color` 决定颜色，不额外维护第二套配色。
-pub(crate) const HEART: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>"#;
-
-/// 排序升序箭头（chevron-up）。表头用图标而不是文本 `↑`：
-/// 文本字符的字形随字体变化、基线也对不齐，图标才能和列名垂直居中。
-pub(crate) const SORT_ASC: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>"#;
-
-/// 排序降序箭头（chevron-down）。
-pub(crate) const SORT_DESC: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;

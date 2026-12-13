@@ -9,9 +9,7 @@ use gpui_kit::{
 
 use crate::base::id::TrackId;
 use crate::domain::track::TrackSummary;
-use crate::ui::components::thumbnail::{
-    ContextCallback, FavoriteCallback, RowCallbacks, ThumbnailStore,
-};
+use crate::ui::components::thumbnail::{ContextCallback, RowCallbacks, ThumbnailStore};
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
@@ -166,10 +164,7 @@ pub(crate) fn track_list(
     thumbnails: Entity<ThumbnailStore>,
     scroll: &UniformListScrollHandle,
     on_play_track: impl Fn(TrackId, &mut App) + 'static,
-    on_favorite: FavoriteCallback,
     on_context: Option<ContextCallback>,
-    sort: crate::domain::track::TrackSort,
-    on_sort: impl Fn(crate::domain::track::TrackSort, &mut App) + 'static,
     crumb: Option<ListCrumb>,
     on_crumb_back: impl Fn(&mut App) + 'static,
     chrome: ChromeWiring,
@@ -218,7 +213,7 @@ pub(crate) fn track_list(
         }
     }
 
-    let mut list = list.child(header_row(tokens, row_height, sort, on_sort));
+    let mut list = list.child(header_row(tokens, row_height));
 
     if item_count == 0 {
         list = list.child(crate::ui::components::empty_state::library_empty_state(
@@ -229,7 +224,6 @@ pub(crate) fn track_list(
     } else {
         let rows_thumbnails = thumbnails.clone();
         let rows_play = Arc::clone(&on_play_track);
-        let rows_favorite = Arc::clone(&on_favorite);
         let rows_context = on_context.clone();
         let rows = uniform_list("library-track-list", item_count, move |range, _, app| {
             range
@@ -244,7 +238,6 @@ pub(crate) fn track_list(
                             RowCallbacks {
                                 on_play: Arc::clone(&rows_play),
                                 on_context: rows_context.clone(),
-                                on_favorite: Arc::clone(&rows_favorite),
                             },
                             cx,
                         )
@@ -436,43 +429,12 @@ fn crumb_bar(
         )
 }
 
-/// 表头某一列的排序方向。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SortMark {
-    /// 当前未按此列排序。
-    None,
-    Asc,
-    Desc,
-}
-
-fn header_row(
-    tokens: ThemeTokens,
-    row_height: gpui_kit::Pixels,
-    sort: crate::domain::track::TrackSort,
-    on_sort: impl Fn(crate::domain::track::TrackSort, &mut App) + 'static,
-) -> impl IntoElement {
-    use crate::domain::track::TrackSort;
-    let on_sort = std::sync::Arc::new(on_sort);
-
-    // 每个可排序列的方向。设计稿的表头本身没有箭头；这里只在**当前生效**
-    // 的那一列后面加一个 12px 的小箭头，既告诉用户"按什么排"，
-    // 又不会每列都挂个符号把表头弄得脏乱。
-    let title_mark = if sort == TrackSort::TitleAsc {
-        SortMark::Asc
-    } else {
-        SortMark::None
-    };
-    let album_mark = if sort == TrackSort::AlbumAsc {
-        SortMark::Asc
-    } else {
-        SortMark::None
-    };
-    let (duration_mark, duration_next) = match sort {
-        TrackSort::DurationAsc => (SortMark::Asc, TrackSort::DurationDesc),
-        TrackSort::DurationDesc => (SortMark::Desc, TrackSort::DurationAsc),
-        _ => (SortMark::None, TrackSort::DurationAsc),
-    };
-
+/// 表头。
+///
+/// 纯文字列名，**不可点击、没有排序箭头**——排序功能已按用户要求移除，
+/// 列表固定按标题升序（与设计稿 `.tr-head` 一致：Micro 字号、text-3、
+/// 字距 .06em、30px 高、底部 1px 分隔线）。
+fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoElement {
     div()
         .w_full()
         .h(px(HEADER_HEIGHT))
@@ -504,69 +466,12 @@ fn header_row(
                         .w(px(row_cover_size(f32::from(row_height))))
                         .flex_none(),
                 )
-                .child({
-                    let on_sort = std::sync::Arc::clone(&on_sort);
-                    div()
-                        .id("sort-title")
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(tokens.palette.text))
-                        .on_click(move |_, _, app| on_sort(TrackSort::TitleAsc, app))
-                        .child("标题")
-                        .children(sort_mark_icon(tokens, title_mark))
-                }),
+                .child("标题"),
         )
-        .child({
-            let on_sort = std::sync::Arc::clone(&on_sort);
-            div()
-                .id("sort-album")
-                .w(px(COL_ALBUM_W))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .hover(move |style| style.text_color(tokens.palette.text))
-                .on_click(move |_, _, app| on_sort(TrackSort::AlbumAsc, app))
-                .child("专辑")
-                .children(sort_mark_icon(tokens, album_mark))
-        })
-        .child({
-            let on_sort = std::sync::Arc::clone(&on_sort);
-            div()
-                .id("sort-duration")
-                .w(px(COL_DURATION_W))
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .hover(move |style| style.text_color(tokens.palette.text))
-                .on_click(move |_, _, app| on_sort(duration_next, app))
-                .child("时长")
-                .children(sort_mark_icon(tokens, duration_mark))
-        })
-        // 行尾操作列：表头留空占位，与数据行的收藏列对齐。
+        .child(div().w(px(COL_ALBUM_W)).child("专辑"))
+        .child(div().w(px(COL_DURATION_W)).text_right().child("时长"))
+        // 行尾操作列：表头留空占位，与数据行对齐。
         .child(div().w(px(COL_ACTIONS_W)).flex_none())
-}
-
-/// 排序方向图标：只在当前排序列出现，12px，主文字色。
-///
-/// 用 SVG 而不是 `↑` / `↓` 文本字符：文本字形随字体变化、基线与列名对不齐，
-/// 而且中文字体里的箭头通常偏粗偏大，表头会显得很脏。
-fn sort_mark_icon(tokens: ThemeTokens, mark: SortMark) -> Option<impl IntoElement> {
-    let data = match mark {
-        SortMark::None => return None,
-        SortMark::Asc => crate::ui::icons::SORT_ASC,
-        SortMark::Desc => crate::ui::icons::SORT_DESC,
-    };
-    Some(
-        gpui_kit::component::Icon::default()
-            .data(data)
-            .with_size(px(12.0))
-            .text_color(tokens.palette.text),
-    )
 }
 
 #[cfg(test)]

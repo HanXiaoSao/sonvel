@@ -26,7 +26,7 @@ use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::components::settings_view::{BehaviorSettings, LyricColorSettings, settings_view};
 use crate::ui::components::sidebar::{settings_sidebar, sidebar};
 use crate::ui::components::statistics_view::statistics_view;
-use crate::ui::components::thumbnail::{ContextCallback, FavoriteCallback, ThumbnailStore};
+use crate::ui::components::thumbnail::{ContextCallback, ThumbnailStore};
 use crate::ui::components::top_bar::{TopBarActions, TopBarState, top_bar};
 use crate::ui::components::track_list::{self as track_list, ListCrumb, track_list};
 use crate::ui::context::{ThemeTokens, UiContext};
@@ -632,11 +632,6 @@ impl Root {
                     state.select_sidebar(SidebarItem::Recent, cx)
                 });
             }
-            PaletteCommand::GoFavorites => {
-                self.context.ui.update(cx, |state, cx| {
-                    state.select_sidebar(SidebarItem::Favorites, cx)
-                });
-            }
             PaletteCommand::GoStatistics => {
                 self.context.ui.update(cx, |state, cx| {
                     state.select_sidebar(SidebarItem::Statistics, cx)
@@ -1055,13 +1050,12 @@ impl Root {
             )
             .into_any_element()
         } else {
-            // 数量徽章只显示能真实算出的项：曲库总数、收藏数、播过的曲目数。
+            // 数量徽章只显示能真实算出的项：曲库总数、播过的曲目数。
             // 歌手 / 专辑要等聚合查询回来，没有数据时宁可留空也不编数字。
             let counts = {
                 let ui = self.context.ui.read(cx);
                 let mut counts = vec![(SidebarItem::LocalMusic, ui.total_tracks)];
                 if let Some(stats) = ui.stats {
-                    counts.push((SidebarItem::Favorites, stats.favorites as usize));
                     counts.push((SidebarItem::Recent, stats.played as usize));
                 }
                 counts
@@ -1300,12 +1294,6 @@ impl Root {
             request_track_play(&wiring, id, true, app);
         };
 
-        let favorite_ui = self.context.ui.clone();
-        let on_favorite: FavoriteCallback =
-            std::sync::Arc::new(move |id: TrackId, app: &mut App| {
-                favorite_ui.update(app, |state, cx| state.toggle_favorite(id, cx));
-            });
-
         // 下钻层（某个歌手 / 专辑）在列表顶部显示一条上下文，返回键不必去顶栏找。
         // 同时带上详情页类型，让 track_list 渲染封面 + 元信息 + 播放头部。
         let crumb = browse_focus.as_ref().map(|focus| match focus {
@@ -1346,16 +1334,13 @@ impl Root {
             });
         };
 
-        let sort = self.context.ui.read(cx).sort();
-        let sort_ui = self.context.ui.clone();
         let menu_ui = self.context.ui.clone();
 
         // 索引条用**全库**分组数据，而不是当前已加载的窗口。
         // 分页一次只取 50 首，按窗口算会导致「滚到底之前只看到 A/B/C」。
         let title_index = self.context.ui.read(cx).title_index.clone();
-        let show_index = search_query.trim().is_empty()
-            && browse_focus.is_none()
-            && matches!(sort, crate::domain::track::TrackSort::TitleAsc);
+        // 排序功能已移除，列表固定按标题升序，因此不再需要判断当前排序。
+        let show_index = search_query.trim().is_empty() && browse_focus.is_none();
         let labels: Vec<&'static str> = if show_index {
             title_index
                 .iter()
@@ -1404,7 +1389,6 @@ impl Root {
             self.thumbnail_store.clone(),
             &self.track_scroll,
             on_play_track,
-            on_favorite,
             {
                 // 菜单尺寸在打开时就按窗口夹好：点列表最底下那首歌也不会弹到窗口外。
                 let on_context: ContextCallback = std::sync::Arc::new(
@@ -1418,10 +1402,6 @@ impl Root {
                     },
                 );
                 Some(on_context)
-            },
-            sort,
-            move |next, app| {
-                sort_ui.update(app, |state, cx| state.set_sort(next, cx));
             },
             crumb,
             on_crumb_back,
@@ -1561,12 +1541,10 @@ impl Root {
         &self,
         tokens: &ThemeTokens,
         menu: crate::ui::state::TrackContextMenu,
-        favorite: bool,
     ) -> impl IntoElement {
         let tokens = *tokens;
         let close_ui = self.context.ui.clone();
         let play_ui = self.context.ui.clone();
-        let favorite_ui = self.context.ui.clone();
 
         div()
             .absolute()
@@ -1609,23 +1587,6 @@ impl Root {
                                 });
                             })
                             .child("下一首播放"),
-                    )
-                    .child(
-                        div()
-                            .id("track-menu-favorite")
-                            .px_3()
-                            .py_2()
-                            .text_size(tokens.font_caption())
-                            .text_color(tokens.foreground)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(tokens.hover))
-                            .on_click(move |_, _, app| {
-                                favorite_ui.update(app, |state, cx| {
-                                    state.toggle_favorite(menu.track_id, cx);
-                                    state.close_track_menu(cx);
-                                });
-                            })
-                            .child(if favorite { "取消收藏" } else { "收藏" }),
                     ),
             )
     }
@@ -1776,14 +1737,7 @@ impl Render for Root {
             root = root.child(self.render_queue_drawer(&tokens, cx));
         }
         if let Some(menu) = context_menu {
-            let favorite = {
-                let ui = self.context.ui.read(cx);
-                ui.loaded_tracks
-                    .iter()
-                    .find(|track| track.id == menu.track_id)
-                    .is_some_and(|track| track.favorite)
-            };
-            root = root.child(self.render_track_menu(&tokens, menu, favorite));
+            root = root.child(self.render_track_menu(&tokens, menu));
         }
         // 命令面板放在最后：它要盖住所有其他浮层。
         if let Some(palette) = self.command_palette.clone() {

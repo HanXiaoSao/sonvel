@@ -101,11 +101,15 @@ WHERE substr(path, 1, length(?1)) = ?1
 ";
 
 /// 取快照用：整行读出来，供增量扫描判断「是否未变化」并直接复用元数据。
+///
+/// 末尾两列（`last_position_ms` / `bit_depth`）是 v4 / v5 追加的，
+/// 必须和 `FIND_SQL` 保持一致——`map_track_row` 按列名读 `bit_depth`，
+/// 少一列就会报 "Invalid column name"。
 const FIND_UNDER_ROOT_SQL: &str = "
 SELECT id, path, title, artist, album, album_artist, genre, year, track_no, disc_no,
        duration_ms, bitrate_kbps, sample_rate_hz, channels, file_size, format,
        modified_at, added_at, last_played_at, play_count, favorite, rating,
-       title_pinyin, artist_pinyin, album_pinyin
+       title_pinyin, artist_pinyin, album_pinyin, last_position_ms, bit_depth
 FROM tracks
 WHERE substr(path, 1, length(?1)) = ?1
 ";

@@ -23,7 +23,7 @@ use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::components::track_list::{
-    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, PAGE_PAD_X, ROW_COVER_GAP,
+    COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, PAGE_PAD_X, ROW_COVER_GAP,
     ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS, row_cover_size,
 };
 use crate::ui::context::ThemeTokens;
@@ -40,15 +40,11 @@ pub(crate) type ContextCallback = Arc<
         + 'static,
 >;
 
-/// 收藏切换回调：曲目 id。
-pub(crate) type FavoriteCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
-
 /// 一行的交互回调。打包传参，避免 `row_for` 参数继续膨胀。
 #[derive(Clone)]
 pub(crate) struct RowCallbacks {
     pub on_play: PlayCallback,
     pub on_context: Option<ContextCallback>,
-    pub on_favorite: FavoriteCallback,
 }
 
 const MAX_THUMBNAILS: usize = 500;
@@ -276,7 +272,6 @@ pub(crate) struct TrackRowView {
     is_current: bool,
     on_play: PlayCallback,
     on_context: Option<ContextCallback>,
-    on_favorite: FavoriteCallback,
     /// 鼠标是否悬停在本行。行背景直接按它切色，不走动画。
     hovered: bool,
     thumbnail: Entity<Thumbnail>,
@@ -293,6 +288,7 @@ impl TrackRowView {
                 artist: String::new(),
                 album: String::new(),
                 duration: std::time::Duration::ZERO,
+                // 收藏功能已从 UI 移除，但数据层仍保留该字段（不删库列）。
                 favorite: false,
                 quality: crate::domain::audio_format::QualityTier::Standard,
             },
@@ -301,7 +297,6 @@ impl TrackRowView {
             tokens,
             on_play: Arc::new(|_, _| {}),
             on_context: None,
-            on_favorite: Arc::new(|_, _| {}),
             hovered: false,
             thumbnail,
             _thumbnail_subscription: subscription,
@@ -327,7 +322,6 @@ impl TrackRowView {
         self.is_current = is_current;
         self.on_play = callbacks.on_play;
         self.on_context = callbacks.on_context;
-        self.on_favorite = callbacks.on_favorite;
         if changed {
             cx.notify();
         }
@@ -346,8 +340,6 @@ impl Render for TrackRowView {
         let track_id = self.track.id;
         let on_play = Arc::clone(&self.on_play);
         let on_context = self.on_context.clone();
-        let on_favorite = Arc::clone(&self.on_favorite);
-        let is_favorite = self.track.favorite;
         let hovered = self.hovered;
         let hover_entity = cx.entity().clone();
 
@@ -405,39 +397,6 @@ impl Render for TrackRowView {
                 ),
             }
         };
-
-        // 行内心形按钮：收藏过的歌常亮，没收藏的只在悬停时浮现。
-        // 不做 layout 占位变化（宽度恒定），否则悬停时整行会抖一下。
-        let show_favorite = hovered || is_favorite;
-        let favorite_color = if is_favorite {
-            tokens.accent
-        } else {
-            tokens.muted_foreground
-        };
-        let favorite_button = div()
-            .id(gpui_kit::SharedString::from(format!(
-                "row-favorite-{}",
-                track_id.raw()
-            )))
-            .flex_none()
-            .w(px(20.0))
-            .h(px(20.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .text_color(favorite_color)
-            .opacity(if show_favorite { 1.0 } else { 0.0 })
-            .when(show_favorite, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(tokens.foreground.opacity(0.12)))
-                    .on_click(move |_, _, app| {
-                        // 拦在这里：否则同一行的播放回调会跟着触发，点收藏变成切歌。
-                        app.stop_propagation();
-                        on_favorite(track_id, app);
-                    })
-            })
-            .child(Icon::default().data(icons::HEART).with_size(px(16.0)));
 
         let row = div()
             .id(track_id.raw().to_string())
@@ -553,17 +512,6 @@ impl Render for TrackRowView {
                     .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
                     .text_right()
                     .child(duration),
-            )
-            // 行尾操作列：收藏心形。设计稿 `.tr-actions` 默认透明、悬停行才显示。
-            .child(
-                div()
-                    .w(px(COL_ACTIONS_W))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .opacity(if hovered { 1.0 } else { 0.0 })
-                    .child(favorite_button),
             )
             .on_click(move |_, _, app| on_play(track_id, app))
             .on_mouse_down(MouseButton::Right, move |event, window, app| {
