@@ -436,6 +436,15 @@ fn crumb_bar(
         )
 }
 
+/// 表头某一列的排序方向。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortMark {
+    /// 当前未按此列排序。
+    None,
+    Asc,
+    Desc,
+}
+
 fn header_row(
     tokens: ThemeTokens,
     row_height: gpui_kit::Pixels,
@@ -444,8 +453,25 @@ fn header_row(
 ) -> impl IntoElement {
     use crate::domain::track::TrackSort;
     let on_sort = std::sync::Arc::new(on_sort);
-    let sort_icon = |target: TrackSort| -> &'static str { if sort == target { "↑" } else { "" } };
-    let text_size = tokens.font_micro();
+
+    // 每个可排序列的方向。设计稿的表头本身没有箭头；这里只在**当前生效**
+    // 的那一列后面加一个 12px 的小箭头，既告诉用户"按什么排"，
+    // 又不会每列都挂个符号把表头弄得脏乱。
+    let title_mark = if sort == TrackSort::TitleAsc {
+        SortMark::Asc
+    } else {
+        SortMark::None
+    };
+    let album_mark = if sort == TrackSort::AlbumAsc {
+        SortMark::Asc
+    } else {
+        SortMark::None
+    };
+    let (duration_mark, duration_next) = match sort {
+        TrackSort::DurationAsc => (SortMark::Asc, TrackSort::DurationDesc),
+        TrackSort::DurationDesc => (SortMark::Desc, TrackSort::DurationAsc),
+        _ => (SortMark::None, TrackSort::DurationAsc),
+    };
 
     div()
         .w_full()
@@ -461,9 +487,9 @@ fn header_row(
         .border_b(px(1.0))
         .border_color(tokens.palette.border)
         .bg(tokens.palette.bg)
-        .text_size(text_size)
+        .text_size(tokens.font_micro())
         .text_color(tokens.palette.text_3)
-        // 设计稿：`letter-spacing:.06em`，列名之间拉开一点更好辨认。
+        // 序号列：设计稿是居中的 `#`。
         .child(div().w(px(COL_INDEX_W)).text_center().child("#"))
         .child(
             div()
@@ -480,50 +506,67 @@ fn header_row(
                 )
                 .child({
                     let on_sort = std::sync::Arc::clone(&on_sort);
-                    let mark = sort_icon(TrackSort::TitleAsc);
                     div()
                         .id("sort-title")
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
                         .cursor_pointer()
+                        .hover(move |style| style.text_color(tokens.palette.text))
                         .on_click(move |_, _, app| on_sort(TrackSort::TitleAsc, app))
-                        .child(format!("标题 {mark}"))
+                        .child("标题")
+                        .children(sort_mark_icon(tokens, title_mark))
                 }),
         )
         .child({
             let on_sort = std::sync::Arc::clone(&on_sort);
-            let mark = sort_icon(TrackSort::AlbumAsc);
             div()
                 .id("sort-album")
                 .w(px(COL_ALBUM_W))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
                 .cursor_pointer()
+                .hover(move |style| style.text_color(tokens.palette.text))
                 .on_click(move |_, _, app| on_sort(TrackSort::AlbumAsc, app))
-                .child(format!("专辑 {mark}"))
+                .child("专辑")
+                .children(sort_mark_icon(tokens, album_mark))
         })
         .child({
             let on_sort = std::sync::Arc::clone(&on_sort);
-            let mark = if sort == TrackSort::DurationAsc {
-                "↑"
-            } else if sort == TrackSort::DurationDesc {
-                "↓"
-            } else {
-                ""
-            };
-            let next = if sort == TrackSort::DurationAsc {
-                TrackSort::DurationDesc
-            } else {
-                TrackSort::DurationAsc
-            };
             div()
                 .id("sort-duration")
                 .w(px(COL_DURATION_W))
                 .flex()
                 .items_center()
                 .justify_end()
+                .gap(px(4.0))
                 .cursor_pointer()
-                .on_click(move |_, _, app| on_sort(next, app))
-                .child(div().text_right().child(format!("时长 {mark}")))
+                .hover(move |style| style.text_color(tokens.palette.text))
+                .on_click(move |_, _, app| on_sort(duration_next, app))
+                .child("时长")
+                .children(sort_mark_icon(tokens, duration_mark))
         })
         // 行尾操作列：表头留空占位，与数据行的收藏列对齐。
         .child(div().w(px(COL_ACTIONS_W)).flex_none())
+}
+
+/// 排序方向图标：只在当前排序列出现，12px，主文字色。
+///
+/// 用 SVG 而不是 `↑` / `↓` 文本字符：文本字形随字体变化、基线与列名对不齐，
+/// 而且中文字体里的箭头通常偏粗偏大，表头会显得很脏。
+fn sort_mark_icon(tokens: ThemeTokens, mark: SortMark) -> Option<impl IntoElement> {
+    let data = match mark {
+        SortMark::None => return None,
+        SortMark::Asc => crate::ui::icons::SORT_ASC,
+        SortMark::Desc => crate::ui::icons::SORT_DESC,
+    };
+    Some(
+        gpui_kit::component::Icon::default()
+            .data(data)
+            .with_size(px(12.0))
+            .text_color(tokens.palette.text),
+    )
 }
 
 #[cfg(test)]

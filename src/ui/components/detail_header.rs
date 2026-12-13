@@ -27,7 +27,6 @@ use gpui_kit::{
 };
 
 use crate::ui::context::ThemeTokens;
-use crate::ui::icons;
 
 /// 封面边长（设计稿 `.artist-hero .cover--artist { width:132px }`）。
 const COVER_SIZE: f32 = 132.0;
@@ -86,24 +85,9 @@ pub(crate) fn detail_header(
         format!("{artist} · {track_count} 首曲目")
     };
 
-    // 返回键放在页面左上角（用户要求），独立于 hero 的内容排列。
-    let back_button = {
-        let on_back = std::rc::Rc::clone(&on_back);
-        div()
-            .id("detail-back")
-            .flex_none()
-            .w(px(30.0))
-            .h(px(30.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .text_color(tokens.palette.text_2)
-            .cursor_pointer()
-            .hover(move |style| style.bg(tokens.palette.surface_hover))
-            .on_click(move |_, _, app| on_back(app))
-            .child(Icon::default().data(icons::ARROW_LEFT).with_size(px(18.0)))
-    };
+    // 返回键统一由顶栏左侧提供（所有页面都有，位置固定）。
+    // 详情页不再自带一个，否则窗口左上角会出现两个并排的返回箭头。
+    let _ = &on_back;
 
     let hero = div()
         .id("detail-hero")
@@ -230,20 +214,11 @@ pub(crate) fn detail_header(
                 .child(format!("曲目 {track_count}")),
         );
 
-    // 返回键独占页面左上角一行（用户要求），不与 hero 内容混排。
     div()
         .w_full()
         .flex_none()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .w_full()
-                .flex_none()
-                .px(px(32.0))
-                .pt(px(16.0))
-                .child(back_button),
-        )
         .child(hero)
         .child(tabs)
 }
