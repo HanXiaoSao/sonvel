@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::base::id::TrackId;
+use crate::base::id::{PlaylistId, TrackId};
 use crate::base::time::Timestamp;
 use crate::domain::audio_format::QualityTier;
 use crate::domain::error::{RepositoryError, ScannerError};
+use crate::domain::playlist::{AddTrackOutcome, Playlist};
 use crate::domain::track::{
     AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
     TrackSummary,
@@ -116,6 +117,46 @@ pub trait TrackRepository: Send + Sync {
     /// 返回 `(分组字母, 该组第一条的 offset)`，按 offset 升序。分组字母由
     /// 实现方按与排序一致的规则计算（拼音首字母），保证单调递增。
     fn title_index(&self) -> Result<Vec<(String, u64)>, RepositoryError>;
+}
+
+/// 歌单仓储。
+///
+/// 数据形态对齐原型 `songPlaylists`：歌单按创建顺序返回，内部曲目按加入顺序；
+/// 名称唯一性与业务校验由应用层负责，存储层保证外键与顺序。
+pub trait PlaylistRepository: Send + Sync {
+    /// 全部歌单（按创建时间、ID 升序），每个歌单带上有序的曲目 ID。
+    fn playlists(&self) -> Result<Vec<Playlist>, RepositoryError>;
+
+    /// 某个歌单的曲目读模型（按歌单内顺序，已跳过失效曲目）。
+    fn playlist_tracks(&self, id: PlaylistId) -> Result<Vec<TrackSummary>, RepositoryError>;
+
+    /// 新建歌单，`tone` 由应用层按主题色轮换选定。
+    fn create_playlist(
+        &self,
+        name: &str,
+        tone: &str,
+        created_at: Timestamp,
+    ) -> Result<Playlist, RepositoryError>;
+
+    /// 重命名；歌单不存在时返回 `false`。
+    fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<bool, RepositoryError>;
+
+    /// 删除歌单及其成员关系（曲目本身保留）；歌单不存在时返回 `false`。
+    fn delete_playlist(&self, id: PlaylistId) -> Result<bool, RepositoryError>;
+
+    /// 把曲目追加到歌单末尾；重复加入幂等。
+    fn add_track(
+        &self,
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+    ) -> Result<AddTrackOutcome, RepositoryError>;
+
+    /// 从歌单移除曲目；成员关系不存在时返回 `false`。
+    fn remove_track(
+        &self,
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+    ) -> Result<bool, RepositoryError>;
 }
 
 /// 一次扫描的统计。

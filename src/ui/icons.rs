@@ -73,9 +73,6 @@ pub(crate) const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" wid
 /// 品牌声波 mark：设计稿 `i-logo` 的五条竖线，中间最高。
 pub(crate) const LOGO: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>"#;
 
-/// 加号（新建歌单）。
-pub(crate) const PLUS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
-
 // ---- 侧栏导航图标 ----
 
 /// 音乐库（Lucide music）：两个音符。
@@ -119,3 +116,24 @@ pub(crate) const SORT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width
 
 /// 文件夹（设计稿 `i-folder`）：专辑页「导入文件夹」按钮。
 pub(crate) const FOLDER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7.4a2 2 0 0 1-1.7-.9L9.6 4.4A2 2 0 0 0 8 3.5H4a2 2 0 0 0-2 2V17a2 2 0 0 0 2 2Z"/></svg>"#;
+
+/// 更多操作（设计稿 `i-more`）：三颗横排实心圆点。
+pub(crate) const MORE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>"#;
+
+/// 立即播放（设计稿 `i-play`）：实心三角形。
+pub(crate) const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 19.5 12 7 19.5Z" fill="currentColor" stroke="none"/></svg>"#;
+
+/// 新建（设计稿 `i-plus`）。
+pub(crate) const PLUS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>"#;
+
+/// 重命名（设计稿 `i-edit`）。
+pub(crate) const EDIT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>"#;
+
+/// 删除（设计稿 `i-trash`）。
+pub(crate) const TRASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>"#;
+
+/// 关闭 / 移除（设计稿 `i-x`）。
+pub(crate) const X: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>"#;
+
+/// 提示（设计稿 `i-info`）。
+pub(crate) const INFO: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/></svg>"#;

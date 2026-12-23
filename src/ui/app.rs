@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Context, Entity,
@@ -9,9 +10,10 @@ use gpui_kit::{
     UniformListScrollHandle, Window, div, px,
 };
 
-use crate::base::bus::{AppEvent, HotkeyCommand, PlayerCommand, TrayCommand};
+use crate::application::PlaylistService;
+use crate::base::bus::{AppEvent, HotkeyCommand, PlaybackStatus, TrayCommand};
 use crate::base::config::{Config, HotkeyAction};
-use crate::base::id::TrackId;
+use crate::base::id::{PlaylistId, TrackId};
 use crate::ui::actions::{UiAction, dispatch};
 use crate::ui::components::album_grid::album_grid;
 use crate::ui::components::command_palette::{CommandPalette, PaletteCommand};
@@ -22,6 +24,7 @@ use crate::ui::components::immersive_view::ImmersiveView;
 use crate::ui::components::list_chrome::{BackToTopState, IndexBarState};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
+use crate::ui::components::playlist_view::{playlist_hero, playlist_meta_line};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::queue_panel::{QueueData, queue_panel};
 use crate::ui::components::search_box::SearchBoxState;
@@ -32,18 +35,24 @@ use crate::ui::components::thumbnail::{ContextCallback, ThumbnailStore};
 use crate::ui::components::top_bar::{TopBarActions, TopBarState, top_bar};
 use crate::ui::components::track_list::{self as track_list, ListCrumb, track_list};
 use crate::ui::context::{ThemeTokens, UiContext};
-use crate::ui::state::{BrowseFocus, NowPlayingState, SidebarItem, UiState};
+use crate::ui::icons;
+use crate::ui::state::{
+    BrowseFocus, NowPlayingState, PlaylistDialogKind, PlaylistDialogState, SidebarItem, UiState,
+};
 use crate::ui::theme::{ThemeChoice, apply_theme, cubic_bezier};
 
 use crate::ui::playback::{
-    PLAYER_COMMAND_TIMEOUT, PlaybackWiring, TransportAction, apply_transport, next_track,
-    previous_track, request_track_play, send_seek_command, send_seek_from_control, toggle_playback,
+    PlaybackWiring, TransportAction, apply_transport, next_track, previous_track,
+    request_track_play, send_seek_command, send_seek_from_control, set_volume, toggle_playback,
     transport_action,
 };
 
 // Bound UI-thread work so event bursts cannot starve frame rendering.
 const MAX_EVENTS_PER_FRAME: usize = 64;
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// 主内容区最大宽度：宽屏下居中留白，窄窗口下自然铺满。
+const MAIN_CONTENT_MAX_WIDTH: f32 = 1240.0;
 
 /// toast 自动消失时间。
 const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
@@ -72,6 +81,15 @@ pub struct Root {
     thumbnail_store: Entity<ThumbnailStore>,
     /// 曲目列表的滚动句柄：右下角「定位到正在播放」要靠它跳转。
     track_scroll: UniformListScrollHandle,
+    /// 歌单详情页曲目列表的独立滚动句柄。
+    playlist_scroll: UniformListScrollHandle,
+    /// 歌单新建/重命名对话框的名称输入框。
+    playlist_name_input: Entity<InputState>,
+    /// 歌单详情页的页内筛选输入框。
+    playlist_filter_input: Entity<InputState>,
+    /// 两个输入框的变更订阅（只为保活）。
+    _playlist_name_subscription: Subscription,
+    _playlist_filter_subscription: Subscription,
     /// A-Z 索引条：独立 Entity，滚动/悬停只重绘这一小块。
     index_bar: Entity<IndexBarState>,
     /// 回顶按钮：独立 Entity，只在滚动超过阈值时出现。
@@ -169,18 +187,7 @@ impl Root {
                         mode_ui.update(_app, |state, cx| state.cycle_play_mode(cx));
                     },
                     move |value: f32, _app| {
-                        if volume_wiring.ui.read(_app).playback_unavailable().is_some() {
-                            return;
-                        }
-                        if let Err(error) = volume_wiring.commands.send_timeout(
-                            PlayerCommand::SetVolume(value.clamp(0.0, 1.0)),
-                            PLAYER_COMMAND_TIMEOUT,
-                        ) {
-                            tracing::error!(
-                                error = %error,
-                                "failed to send playback volume command"
-                            );
-                        }
+                        set_volume(&volume_wiring, value, _app);
                     },
                     move |_app| {
                         immersive_ui.update(_app, |state, cx| state.toggle_immersive(cx));
@@ -357,6 +364,39 @@ impl Root {
         });
 
         let track_scroll = UniformListScrollHandle::new();
+        let playlist_scroll = UniformListScrollHandle::new();
+        let playlist_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("例如 · 夜晚回家的路"));
+        let playlist_name_subscription = cx.subscribe(
+            &playlist_name_input,
+            |root: &mut Root, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let value = root.playlist_name_input.read(cx).value().to_string();
+                    root.context
+                        .ui
+                        .update(cx, |state, cx| state.set_playlist_dialog_value(value, cx));
+                }
+                InputEvent::PressEnter { .. } => {
+                    root.context
+                        .ui
+                        .update(cx, |state, cx| state.submit_playlist_dialog(cx));
+                }
+                _ => {}
+            },
+        );
+        let playlist_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("筛选这个歌单"));
+        let playlist_filter_subscription = cx.subscribe(
+            &playlist_filter_input,
+            |root: &mut Root, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = root.playlist_filter_input.read(cx).value().to_string();
+                    root.context
+                        .ui
+                        .update(cx, |state, cx| state.set_playlist_filter(value, cx));
+                }
+            },
+        );
         // 索引条与回顶按钮的初始数据是空的：真正的分组字母由
         // `sync_list_chrome` 在每次渲染列表时按当前视图重算。
         let index_bar = cx.new(|_| {
@@ -380,6 +420,11 @@ impl Root {
             lyrics_view,
             thumbnail_store,
             track_scroll,
+            playlist_scroll,
+            playlist_name_input,
+            playlist_filter_input,
+            _playlist_name_subscription: playlist_name_subscription,
+            _playlist_filter_subscription: playlist_filter_subscription,
             index_bar,
             back_to_top,
             search_box,
@@ -404,32 +449,57 @@ impl Root {
         let ui_state = self.context.ui.clone();
         match event {
             AppEvent::PlaybackProgress(snapshot) => {
-                self.player_bar_state
-                    .update(cx, |state, cx| state.on_playback_snapshot(snapshot, cx));
-                let lyrics = self.lyrics_view.clone();
-                let position = snapshot.position;
-                lyrics.update(cx, |view, cx| view.set_position(position, cx));
-                // 断点续播：播放中记录当前曲目进度，只写内存、后台节流落盘。
-                // 暂停/停止不写，避免把暂停位置误当续播点。
-                if snapshot.status == crate::base::bus::PlaybackStatus::Playing
-                    && let Some(id) = self.context.ui.read(cx).current_track_id
-                {
-                    let library = self.context.services.library.clone();
-                    library.save_position(id, position.as_millis().min(u64::MAX as u128) as u64);
+                let current = ui_state
+                    .read(cx)
+                    .is_current_playback_session(snapshot.session)
+                    && ui_state.read(cx).is_active_playback_request();
+                if current {
+                    let accepted = self
+                        .player_bar_state
+                        .update(cx, |state, cx| state.on_playback_snapshot(snapshot, cx));
+                    if accepted {
+                        // 当前会话收到并通过修订检查的 Playing Progress 才计数；
+                        // play_counted_session 保证同一 Session 最多一次。
+                        ui_state.update(cx, |state, _| {
+                            state.record_playback_if_needed(snapshot.session, snapshot.status);
+                        });
+                    }
+                    self.lyrics_view.update(cx, |view, cx| {
+                        view.set_position(snapshot.position, cx);
+                    });
+                    // 断点续播只记录当前会话正在播放的位置。旧会话不能写入新曲目。
+                    if snapshot.status == PlaybackStatus::Playing
+                        && let Some(id) = self.context.ui.read(cx).current_track_id
+                    {
+                        let library = self.context.services.library.clone();
+                        library.save_position(
+                            id,
+                            snapshot.position.as_millis().min(u64::MAX as u128) as u64,
+                        );
+                    }
                 }
                 None
             }
-            AppEvent::PlaybackStatusChanged(status) => {
-                self.player_bar_state
-                    .update(cx, |state, cx| state.on_playback_status_changed(status, cx));
+            AppEvent::PlaybackStatusChanged {
+                session,
+                revision,
+                status,
+            } => {
+                if ui_state.read(cx).is_current_playback_session(session) {
+                    self.player_bar_state.update(cx, |state, cx| {
+                        state.on_playback_status_changed(session, revision, status, cx)
+                    });
+                    ui_state.update(cx, |state, _| {
+                        state.on_playback_status_changed(session, status)
+                    });
+                }
                 None
             }
-            AppEvent::PlaybackEnded => {
+            AppEvent::PlaybackEnded { session } => {
                 let next_track = ui_state.update(cx, |state, cx| {
-                    if !state.is_active_playback_request() {
+                    if !state.on_playback_ended(session) {
                         return None;
                     }
-                    state.clear_active_playback();
                     state.request_next_track(true, cx)
                 });
                 if let Some(id) = next_track {
@@ -437,9 +507,15 @@ impl Root {
                 }
                 None
             }
-            AppEvent::PlaybackFailed { path, reason } => {
-                tracing::warn!(path = %path.display(), %reason, "playback failed");
-                self.show_toast(format!("无法播放：{reason}"), cx);
+            AppEvent::PlaybackFailed {
+                session,
+                path,
+                reason,
+            } => {
+                if ui_state.update(cx, |state, _| state.on_playback_failed(session)) {
+                    tracing::warn!(path = %path.display(), %reason, "playback failed");
+                    self.show_toast(format!("无法播放：{reason}"), cx);
+                }
                 None
             }
             AppEvent::ScanFailed { reason } => {
@@ -460,16 +536,22 @@ impl Root {
                 None
             }
             AppEvent::PlaybackSeekCompleted {
+                session,
+                revision,
                 request_id,
                 position,
                 succeeded,
             } => {
-                ui_state.update(cx, |state, _| {
-                    state.complete_manual_seek(request_id, succeeded)
-                });
-                self.player_bar_state.update(cx, |state, cx| {
-                    state.on_seek_completed(request_id, position, succeeded, cx)
-                });
+                if ui_state.read(cx).is_current_playback_session(session) {
+                    self.player_bar_state.update(cx, |state, cx| {
+                        state.on_seek_completed(
+                            session, revision, request_id, position, succeeded, cx,
+                        )
+                    });
+                    ui_state.update(cx, |state, _| {
+                        state.complete_manual_seek(request_id, succeeded)
+                    });
+                }
                 None
             }
             AppEvent::TrayCommand(command) => {
@@ -572,6 +654,16 @@ impl Root {
     ) -> Option<HotkeyAction> {
         if self.hotkey_settings.read(app).is_capturing()
             || self.search_box.read(app).is_focused(window, app)
+            || self
+                .playlist_filter_input
+                .read(app)
+                .focus_handle(app)
+                .is_focused(window)
+            || self
+                .playlist_name_input
+                .read(app)
+                .focus_handle(app)
+                .is_focused(window)
         {
             return None;
         }
@@ -785,10 +877,13 @@ impl Root {
         // 首屏加载：放在这里而不是 `render` 里，保证首帧渲染前列表已开始加载，
         // 同时让 `render` 不再承担「第一次运行要做什么」这种副作用。
         let library_service = self.context.services.library.clone();
+        let playlist_service = self.context.services.playlists.clone();
         let library_path = self.context.config.read(cx).library_paths.first().cloned();
         self.context.ui.update(cx, |state, cx| {
             state.set_library_service(library_service);
+            state.set_playlist_service(playlist_service);
             state.set_library_path(library_path, cx);
+            state.load_playlists(cx);
             state.load_next_page(cx);
             // 索引条与首屏分页并行加载：它查的是一份轻量聚合，
             // 不等 300 多首全部翻完，进来就能看到完整的 A-Z。
@@ -924,22 +1019,28 @@ impl Root {
             .update(cx, |state, cx| state.update_tokens(tokens, cx));
     }
 
-    /// 窗口顶栏（单行 44px）：返回 · 品牌 | 搜索 | 主题 · 设置 · 窗口按钮。
+    /// 窗口顶栏（单行 68px）：返回 · 页面名 · 品牌 | 搜索 | 主题 · 设置 · 窗口按钮。
     ///
     /// 侧栏固定常显、扫描入口放在设置页，顶栏不再有折叠与刷新按钮。
     fn render_top_bar(&self, tokens: &ThemeTokens, window: &Window, cx: &App) -> impl IntoElement {
-        let (settings_active, can_back, hovered_icon, previous_icon, page_label) = {
+        let (settings_active, can_back, hover_tracker, page_label) = {
             let ui = self.context.ui.read(cx);
-            // 下钻到歌手 / 专辑时顶栏显示具体名字，与「返回」按钮呼应。
-            let page_label = match &ui.browse_focus {
-                Some(BrowseFocus::Artist(name)) | Some(BrowseFocus::Album(name)) => name.clone(),
-                None => ui.sidebar_selection.label().to_owned(),
+            // 下钻到歌手 / 专辑时顶栏显示具体名字，与「返回」按钮呼应；
+            // 歌单详情页显示页面类型名「歌单」。
+            let page_label = if ui.active_playlist.is_some() {
+                "歌单".to_owned()
+            } else {
+                match &ui.browse_focus {
+                    Some(BrowseFocus::Artist(name)) | Some(BrowseFocus::Album(name)) => {
+                        name.clone()
+                    }
+                    None => ui.sidebar_selection.label().to_owned(),
+                }
             };
             (
                 ui.sidebar_selection == SidebarItem::Settings,
                 ui.can_go_back(),
-                ui.hovered_icon,
-                ui.previous_icon,
+                ui.hover_tracker,
                 page_label,
             )
         };
@@ -998,8 +1099,7 @@ impl Root {
                 is_dark: tokens.is_dark,
                 settings_active,
                 page_label,
-                hovered_icon,
-                previous_icon,
+                hover_tracker,
             },
             TopBarActions {
                 on_back: Box::new(on_back),
@@ -1011,11 +1111,16 @@ impl Root {
         )
     }
 
-    /// 主体：侧栏 + 主内容 + 右侧面板。
+    /// 主体：侧栏 + 主内容（队列抽屉是 Root 顶层浮层，不占这一行布局）。
     fn render_body(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let (sidebar_selection, settings_tab) = {
+        let (sidebar_selection, settings_tab, active_playlist, playlists) = {
             let ui = self.context.ui.read(cx);
-            (ui.sidebar_selection, ui.settings_tab)
+            (
+                ui.sidebar_selection,
+                ui.settings_tab,
+                ui.active_playlist,
+                ui.playlists.clone(),
+            )
         };
 
         let main_content = self.render_main_content(tokens, cx);
@@ -1062,7 +1167,38 @@ impl Root {
                 }
                 counts
             };
-            sidebar(cx, &tokens, sidebar_selection, &counts, on_select_sidebar).into_any_element()
+            let open_playlist_ui = self.context.ui.clone();
+            let on_open_playlist = move |id: PlaylistId, app: &mut App| {
+                open_playlist_ui.update(app, |state, cx| state.open_playlist(id, cx));
+            };
+            let more_playlist_ui = self.context.ui.clone();
+            let on_playlist_more = move |id: PlaylistId,
+                                         position: gpui_kit::Point<gpui_kit::Pixels>,
+                                         viewport: gpui_kit::Size<gpui_kit::Pixels>,
+                                         app: &mut App| {
+                more_playlist_ui.update(app, |state, cx| {
+                    state.open_playlist_menu(id, position, viewport, cx);
+                });
+            };
+            let new_playlist_ui = self.context.ui.clone();
+            let on_new_playlist = move |app: &mut App| {
+                new_playlist_ui.update(app, |state, cx| {
+                    state.open_playlist_dialog(PlaylistDialogKind::Create, cx);
+                });
+            };
+            sidebar(
+                cx,
+                &tokens,
+                sidebar_selection,
+                active_playlist,
+                &counts,
+                &playlists,
+                on_select_sidebar,
+                on_open_playlist,
+                on_playlist_more,
+                on_new_playlist,
+            )
+            .into_any_element()
         };
 
         div()
@@ -1070,23 +1206,40 @@ impl Root {
             .flex_1()
             .min_h(px(0.0))
             .child(side)
-            // 右侧面板已下线：主内容直接吃掉剩余宽度（flex_1 + min_w(0) 在 track_list 内部）。
-            .child(main_content)
+            // 宽屏下主内容区居中限宽，留出暖色外壳的呼吸感；窄窗口自动铺满。
+            .child(
+                div().flex().flex_1().min_w(px(0.0)).justify_center().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_w(px(MAIN_CONTENT_MAX_WIDTH))
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .child(main_content),
+                ),
+            )
     }
 
     /// 主内容区：设置页、歌手 / 专辑 / 统计页，或曲目列表。
     fn render_main_content(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         // 先把选择读出来：`read` 的守卫不能在 match 分支里存活，否则下面借不到 `cx`。
-        let (selected, browse_focus, artists, albums, stats) = {
+        let (selected, browse_focus, active_playlist, artists, albums, stats) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.sidebar_selection,
                 ui.browse_focus.clone(),
+                ui.active_playlist,
                 ui.artists.clone(),
                 ui.albums.clone(),
                 ui.stats,
             )
         };
+
+        // 歌单详情页是独立视图（头部 + 信息行 + 复用 track_list）。
+        if let Some(playlist_id) = active_playlist {
+            return self.render_playlist_page(tokens, playlist_id, cx);
+        }
 
         // 下钻层就是普通曲目列表：过滤条件已由 `active_filter` 按名字接管，
         // 因此这里不需要单独的「歌手详情」视图。
@@ -1367,7 +1520,16 @@ impl Root {
 
     /// 曲目列表（虚拟列表 + 分页加载）。
     fn render_track_list(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (tracks, current_track_id, is_loading, search_query, browse_focus, artists, albums) = {
+        let (
+            tracks,
+            current_track_id,
+            is_loading,
+            search_query,
+            browse_focus,
+            artists,
+            albums,
+            sidebar_selection,
+        ) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.loaded_tracks.clone(),
@@ -1377,6 +1539,7 @@ impl Root {
                 ui.browse_focus.clone(),
                 ui.artists.clone(),
                 ui.albums.clone(),
+                ui.sidebar_selection,
             )
         };
         // 定位按钮要知道当前曲目在窗口里的位置；不在窗口内就不显示。
@@ -1426,6 +1589,18 @@ impl Root {
             crumb_ui.update(app, |state, cx| {
                 state.go_back(cx);
             });
+        };
+
+        // 顶层层级页头：原型「中文主标题 + 英文衬线副标题」。
+        // 只在下钻 / 搜索之外显示，避免搜索结果上方出现与内容不符的标题。
+        let page_title = if search_query.trim().is_empty() && browse_focus.is_none() {
+            match sidebar_selection {
+                SidebarItem::LocalMusic => Some(("全部歌曲", "all songs")),
+                SidebarItem::Recent => Some(("最近添加", "recently added")),
+                _ => None,
+            }
+        } else {
+            None
         };
 
         let menu_ui = self.context.ui.clone();
@@ -1499,6 +1674,7 @@ impl Root {
             },
             crumb,
             on_crumb_back,
+            page_title,
             track_list::ChromeWiring {
                 index_bar: Some(self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
@@ -1532,6 +1708,260 @@ impl Root {
                 },
             ))
             .child(list)
+            .into_any_element()
+    }
+
+    /// 歌单详情页：头部 + 信息行 + 曲目列表（复用 track_list）。
+    fn render_playlist_page(
+        &self,
+        tokens: ThemeTokens,
+        playlist_id: PlaylistId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (playlist, all_tracks, filter, current_track_id) = {
+            let ui = self.context.ui.read(cx);
+            (
+                ui.playlists
+                    .iter()
+                    .find(|playlist| playlist.id == playlist_id)
+                    .cloned(),
+                ui.playlist_tracks.clone(),
+                ui.playlist_filter.clone(),
+                ui.current_track_id,
+            )
+        };
+        let Some(playlist) = playlist else {
+            let back_ui = self.context.ui.clone();
+            return div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.0))
+                .bg(tokens.palette.bg)
+                .child(crate::ui::components::empty_state::empty_state(
+                    &tokens,
+                    Some(icons::MUSIC),
+                    "这个歌单已经不在了",
+                    "它可能刚刚被删除，回到音乐库继续浏览。",
+                ))
+                .child(
+                    div()
+                        .id("playlist-missing-back")
+                        .h(px(32.0))
+                        .px(px(14.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.0))
+                        .border(px(1.0))
+                        .border_color(tokens.palette.border_strong)
+                        .text_size(tokens.font_micro())
+                        .text_color(tokens.palette.text)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(tokens.palette.surface_hover))
+                        .on_click(move |_, _, app| {
+                            back_ui.update(app, |state, cx| {
+                                state.select_sidebar(SidebarItem::LocalMusic, cx);
+                            });
+                        })
+                        .child("回到音乐库"),
+                )
+                .into_any_element();
+        };
+
+        let minutes = (all_tracks
+            .iter()
+            .map(|track| track.duration.as_secs())
+            .sum::<u64>() as f64
+            / 60.0)
+            .round() as u64;
+        let total_count = all_tracks.len();
+        let needle = filter.trim().to_lowercase();
+        let visible: std::sync::Arc<Vec<_>> = if needle.is_empty() {
+            all_tracks.clone()
+        } else {
+            std::sync::Arc::new(
+                all_tracks
+                    .iter()
+                    .filter(|track| {
+                        track.title.to_lowercase().contains(&needle)
+                            || track.artist.to_lowercase().contains(&needle)
+                            || track.album.to_lowercase().contains(&needle)
+                    })
+                    .cloned()
+                    .collect(),
+            )
+        };
+
+        // 头部四个操作：播放 / 随机播放 / 重命名 / 删除。
+        let play_wiring = self.wiring();
+        let play_service = self.context.services.playlists.clone();
+        let play_ui = self.context.ui.clone();
+        let on_play = move |app: &mut App| {
+            play_playlist(
+                play_wiring.clone(),
+                play_service.clone(),
+                play_ui.clone(),
+                playlist_id,
+                false,
+                app,
+            );
+        };
+        let shuffle_wiring = self.wiring();
+        let shuffle_service = self.context.services.playlists.clone();
+        let shuffle_ui = self.context.ui.clone();
+        let on_shuffle = move |app: &mut App| {
+            play_playlist(
+                shuffle_wiring.clone(),
+                shuffle_service.clone(),
+                shuffle_ui.clone(),
+                playlist_id,
+                true,
+                app,
+            );
+        };
+        let rename_ui = self.context.ui.clone();
+        let on_rename = move |app: &mut App| {
+            rename_ui.update(app, |state, cx| {
+                state.open_playlist_dialog(PlaylistDialogKind::Rename(playlist_id), cx);
+            });
+        };
+        let delete_ui = self.context.ui.clone();
+        let on_delete = move |app: &mut App| {
+            delete_ui.update(app, |state, cx| {
+                state.open_playlist_dialog(PlaylistDialogKind::Delete(playlist_id), cx);
+            });
+        };
+
+        let clear_filter_ui = self.context.ui.clone();
+        let meta_line = playlist_meta_line(
+            &tokens,
+            total_count,
+            minutes,
+            &filter,
+            self.playlist_filter_input.clone(),
+            move |_window, app| {
+                clear_filter_ui.update(app, |state, cx| state.clear_playlist_filter(cx));
+            },
+        );
+
+        let body: AnyElement = if visible.is_empty() {
+            let empty_ui = self.context.ui.clone();
+            let (title, description) = if total_count == 0 {
+                (
+                    "这个歌单里还没有歌曲",
+                    "在音乐库里打开歌曲的「更多操作」，选择「添加到歌单…」加入这里。",
+                )
+            } else {
+                ("没有符合条件的曲目", "换个关键词，或清除筛选查看全部曲目。")
+            };
+            let mut empty = div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(crate::ui::components::empty_state::empty_state(
+                    &tokens,
+                    Some(if total_count == 0 {
+                        icons::MUSIC
+                    } else {
+                        icons::SEARCH
+                    }),
+                    title,
+                    description,
+                ));
+            if total_count > 0 {
+                empty = empty.child(
+                    div()
+                        .id("playlist-empty-clear")
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.0))
+                        .border(px(1.0))
+                        .border_color(tokens.palette.border_strong)
+                        .text_size(tokens.font_micro())
+                        .text_color(tokens.palette.text)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(tokens.palette.surface_hover))
+                        .on_click(move |_, _, app| {
+                            empty_ui.update(app, |state, cx| state.clear_playlist_filter(cx));
+                        })
+                        .child("清除筛选"),
+                );
+            }
+            empty.into_any_element()
+        } else {
+            let current_index =
+                current_track_id.and_then(|id| visible.iter().position(|track| track.id == id));
+            let wiring = self.wiring();
+            let on_play_track = move |id: TrackId, app: &mut App| {
+                request_track_play(&wiring, id, true, app);
+            };
+            let menu_ui = self.context.ui.clone();
+            let list = track_list(
+                &tokens,
+                visible,
+                "",
+                current_track_id,
+                current_index,
+                false,
+                self.thumbnail_store.clone(),
+                &self.playlist_scroll,
+                on_play_track,
+                {
+                    let on_context: ContextCallback = std::sync::Arc::new(
+                        move |id: TrackId,
+                              position: gpui_kit::Point<gpui_kit::Pixels>,
+                              viewport: gpui_kit::Size<gpui_kit::Pixels>,
+                              app: &mut App| {
+                            menu_ui.update(app, |state, cx| {
+                                state.open_track_menu(id, position, viewport, cx);
+                            });
+                        },
+                    );
+                    Some(on_context)
+                },
+                None,
+                |_| {},
+                None,
+                track_list::ChromeWiring {
+                    index_bar: None,
+                    back_to_top: None,
+                },
+            );
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .flex()
+                .child(list)
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .flex_col()
+            .bg(tokens.palette.bg)
+            .child(playlist_hero(
+                &tokens,
+                &playlist.name,
+                &playlist.tone,
+                on_play,
+                on_shuffle,
+                on_rename,
+                on_delete,
+            ))
+            .child(meta_line)
+            .child(body)
             .into_any_element()
     }
 }
@@ -1709,19 +2139,168 @@ impl Root {
             .into_any_element()
     }
 
-    /// 曲目右键菜单：目前只有「下一首播放」一项。
+    /// 曲目「更多操作」菜单（行尾更多按钮与右键共用）。
     ///
-    /// 菜单贴着鼠标位置渲染，外层铺一层透明遮罩，点空白处即关闭。
+    /// 对齐原型 `.ctx-menu`：分组标题「播放」→ 立即播放 / 下一首播放 /
+    /// 添加到歌单… → 分隔线 → 查看歌手 / 查看专辑；从歌单页打开时追加
+    /// 「从此歌单移除」。点击「添加到歌单…」展开右侧子菜单（原型 `.ctx-submenu`）。
     fn render_track_menu(
         &self,
         tokens: &ThemeTokens,
         menu: crate::ui::state::TrackContextMenu,
+        cx: &App,
     ) -> impl IntoElement {
         let tokens = *tokens;
         let close_ui = self.context.ui.clone();
-        let play_ui = self.context.ui.clone();
+        let (track, playlists) = {
+            let ui = self.context.ui.read(cx);
+            let playlists = if menu.submenu_open {
+                ui.playlists.clone()
+            } else {
+                std::sync::Arc::new(Vec::new())
+            };
+            (ui.track_summary(menu.track_id), playlists)
+        };
 
-        div()
+        let mut panel = div()
+            .absolute()
+            .left(px(menu.x))
+            .top(px(menu.y))
+            .w(px(crate::ui::state::MENU_WIDTH))
+            .p(px(5.0))
+            .rounded(px(11.0))
+            .bg(tokens.surface)
+            .border(px(1.0))
+            .border_color(tokens.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // 分组标题（原型 `.ctx-heading`）：等宽小字、弱提示色。
+            .child(
+                div()
+                    .w_full()
+                    .px(px(9.0))
+                    .pt(px(3.0))
+                    .pb(px(5.0))
+                    .text_size(tokens.font_badge())
+                    .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                    .text_color(tokens.palette.text_3)
+                    .child("播放"),
+            );
+
+        // 立即播放：与点行一致（记录播放历史）。
+        {
+            let play_ui = self.context.ui.clone();
+            let play_wiring = self.wiring();
+            let track_id = menu.track_id;
+            panel = panel.child(context_menu_item(
+                tokens,
+                "track-menu-play",
+                icons::PLAY,
+                "立即播放",
+                false,
+                move |app| {
+                    play_ui.update(app, |state, cx| state.close_track_menu(cx));
+                    request_track_play(&play_wiring, track_id, true, app);
+                },
+            ));
+        }
+
+        // 下一首播放：沿用现有临时队列语义。
+        {
+            let next_ui = self.context.ui.clone();
+            let track_id = menu.track_id;
+            panel = panel.child(context_menu_item(
+                tokens,
+                "track-menu-play-next",
+                icons::SKIP_FORWARD,
+                "下一首播放",
+                false,
+                move |app| {
+                    next_ui.update(app, |state, cx| {
+                        let ok = state.enqueue_next(track_id, cx);
+                        state.close_track_menu(cx);
+                        if ok {
+                            state.push_toast("已加入下一首播放", cx);
+                        } else {
+                            state.push_toast("这首歌不在当前列表里", cx);
+                        }
+                    });
+                },
+            ));
+        }
+
+        // 添加到歌单…：点击展开歌单子菜单。
+        {
+            let submenu_ui = self.context.ui.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "track-menu-add-to-playlist",
+                icons::PLUS,
+                "添加到歌单…",
+                false,
+                move |app| {
+                    submenu_ui.update(app, |state, cx| state.toggle_track_submenu(cx));
+                },
+            ));
+        }
+
+        panel = panel.child(menu_separator(tokens));
+
+        if let Some(track) = track {
+            if !track.artist.trim().is_empty() {
+                let artist_ui = self.context.ui.clone();
+                let artist = track.artist.clone();
+                panel = panel.child(context_menu_item(
+                    tokens,
+                    "track-menu-artist",
+                    icons::USER,
+                    "查看歌手",
+                    false,
+                    move |app| {
+                        artist_ui.update(app, |state, cx| {
+                            state.close_track_menu(cx);
+                            state.open_artist(artist.clone(), cx);
+                        });
+                    },
+                ));
+            }
+            if !track.album.trim().is_empty() {
+                let album_ui = self.context.ui.clone();
+                let album = track.album.clone();
+                panel = panel.child(context_menu_item(
+                    tokens,
+                    "track-menu-album",
+                    icons::DISC,
+                    "查看专辑",
+                    false,
+                    move |app| {
+                        album_ui.update(app, |state, cx| {
+                            state.close_track_menu(cx);
+                            state.open_album(album.clone(), cx);
+                        });
+                    },
+                ));
+            }
+        }
+
+        // 歌单页来源：追加「从此歌单移除」。
+        if let Some(origin) = menu.playlist_origin {
+            let remove_ui = self.context.ui.clone();
+            let track_id = menu.track_id;
+            panel = panel.child(menu_separator(tokens)).child(context_menu_item(
+                tokens,
+                "track-menu-remove-from-playlist",
+                icons::X,
+                "从此歌单移除",
+                true,
+                move |app| {
+                    remove_ui.update(app, |state, cx| {
+                        state.remove_track_from_playlist(origin, track_id, cx);
+                    });
+                },
+            ));
+        }
+
+        let mut overlay = div()
             .absolute()
             .top_0()
             .left_0()
@@ -1729,41 +2308,804 @@ impl Root {
             .on_mouse_down(MouseButton::Left, move |_, _, app| {
                 close_ui.update(app, |state, cx| state.close_track_menu(cx));
             })
-            .child(
-                div()
-                    .absolute()
-                    .left(px(menu.x))
-                    .top(px(menu.y))
-                    .w(px(176.0))
-                    .py_1()
-                    .rounded(px(10.0))
-                    .bg(tokens.surface)
-                    .border(px(1.0))
-                    .border_color(tokens.border)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
+            .child(panel);
+
+        // 「添加到歌单」子菜单（原型 `.ctx-submenu`）：贴在菜单右侧，放不下翻到左侧。
+        if menu.submenu_open {
+            let submenu_height = 10.0 + 20.0 + playlists.len().max(1) as f32 * 30.0;
+            let sub_x =
+                if menu.x + crate::ui::state::MENU_WIDTH + crate::ui::state::PLAYLIST_SUBMENU_WIDTH
+                    > menu.viewport_width - 4.0
+                {
+                    menu.x - crate::ui::state::PLAYLIST_SUBMENU_WIDTH
+                } else {
+                    menu.x + crate::ui::state::MENU_WIDTH
+                };
+            let anchor_y = menu.y + 5.0 + 20.0 + 64.0 - 4.0;
+            let sub_y = anchor_y
+                .min(menu.viewport_height - 8.0 - submenu_height)
+                .max(4.0);
+            let mut submenu = div()
+                .absolute()
+                .left(px(sub_x))
+                .top(px(sub_y))
+                .w(px(crate::ui::state::PLAYLIST_SUBMENU_WIDTH))
+                .p(px(5.0))
+                .rounded(px(10.0))
+                .bg(tokens.surface)
+                .border(px(1.0))
+                .border_color(tokens.palette.border)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(9.0))
+                        .pt(px(3.0))
+                        .pb(px(5.0))
+                        .text_size(tokens.font_badge())
+                        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                        .text_color(tokens.palette.text_3)
+                        .child("添加到歌单"),
+                );
+            if playlists.is_empty() {
+                submenu = submenu.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(7.0))
+                        .text_size(tokens.font_badge())
+                        .text_color(tokens.palette.text_3)
+                        .child("还没有歌单"),
+                );
+            } else {
+                for playlist in playlists.iter() {
+                    let item_ui = self.context.ui.clone();
+                    let playlist_id = playlist.id;
+                    let track_id = menu.track_id;
+                    submenu = submenu.child(
                         div()
-                            .id("track-menu-play-next")
-                            .px_3()
-                            .py_2()
-                            .text_size(tokens.font_caption())
-                            .text_color(tokens.foreground)
+                            .id(gpui_kit::SharedString::from(format!(
+                                "track-submenu-playlist-{}",
+                                playlist_id.raw()
+                            )))
+                            .w_full()
+                            .h(px(30.0))
+                            .px(px(8.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .rounded(px(6.0))
+                            .text_size(tokens.font_micro())
+                            .text_color(tokens.palette.text)
                             .cursor_pointer()
-                            .hover(move |style| style.bg(tokens.hover))
+                            .hover(move |style| style.bg(tokens.palette.surface_hover))
                             .on_click(move |_, _, app| {
-                                play_ui.update(app, |state, cx| {
-                                    let ok = state.enqueue_next(menu.track_id, cx);
-                                    state.close_track_menu(cx);
-                                    if ok {
-                                        state.push_toast("已加入下一首播放", cx);
-                                    } else {
-                                        state.push_toast("这首歌不在当前列表里", cx);
-                                    }
+                                item_ui.update(app, |state, cx| {
+                                    state.add_track_to_playlist(playlist_id, track_id, cx);
                                 });
                             })
-                            .child("下一首播放"),
+                            .child(
+                                gpui_kit::component::Icon::default()
+                                    .data(icons::MUSIC)
+                                    .with_size(px(13.0))
+                                    .text_color(tokens.palette.text_3),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .child(playlist.name.clone()),
+                            ),
+                    );
+                }
+            }
+            overlay = overlay.child(submenu);
+        }
+
+        overlay
+    }
+
+    /// 歌单条目的「更多操作」菜单（侧栏更多按钮）。
+    ///
+    /// 对齐原型歌单上下文：播放歌单 / 随机播放 / 分隔线 / 重命名… /
+    /// 添加到播放队列 / 分隔线 / 删除歌单…（危险色）。
+    fn render_playlist_menu(
+        &self,
+        tokens: &ThemeTokens,
+        menu: crate::ui::state::PlaylistContextMenu,
+        cx: &App,
+    ) -> impl IntoElement {
+        let _ = cx;
+        let tokens = *tokens;
+        let close_ui = self.context.ui.clone();
+        let playlist_id = menu.playlist_id;
+
+        let mut panel = div()
+            .absolute()
+            .left(px(menu.x))
+            .top(px(menu.y))
+            .w(px(crate::ui::state::PLAYLIST_MENU_WIDTH))
+            .p(px(5.0))
+            .rounded(px(11.0))
+            .bg(tokens.surface)
+            .border(px(1.0))
+            .border_color(tokens.palette.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        {
+            let play_ui = self.context.ui.clone();
+            let wiring = self.wiring();
+            let service = self.context.services.playlists.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "playlist-menu-play",
+                icons::PLAY,
+                "播放歌单",
+                false,
+                move |app| {
+                    play_ui.update(app, |state, cx| state.close_playlist_menu(cx));
+                    play_playlist(
+                        wiring.clone(),
+                        service.clone(),
+                        play_ui.clone(),
+                        playlist_id,
+                        false,
+                        app,
+                    );
+                },
+            ));
+        }
+        {
+            let shuffle_ui = self.context.ui.clone();
+            let wiring = self.wiring();
+            let service = self.context.services.playlists.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "playlist-menu-shuffle",
+                icons::SHUFFLE,
+                "随机播放",
+                false,
+                move |app| {
+                    shuffle_ui.update(app, |state, cx| state.close_playlist_menu(cx));
+                    play_playlist(
+                        wiring.clone(),
+                        service.clone(),
+                        shuffle_ui.clone(),
+                        playlist_id,
+                        true,
+                        app,
+                    );
+                },
+            ));
+        }
+        panel = panel.child(menu_separator(tokens));
+        {
+            let rename_ui = self.context.ui.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "playlist-menu-rename",
+                icons::EDIT,
+                "重命名…",
+                false,
+                move |app| {
+                    rename_ui.update(app, |state, cx| {
+                        state.open_playlist_dialog(PlaylistDialogKind::Rename(playlist_id), cx);
+                    });
+                },
+            ));
+        }
+        {
+            let append_ui = self.context.ui.clone();
+            let service = self.context.services.playlists.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "playlist-menu-append",
+                icons::PLUS,
+                "添加到播放队列",
+                false,
+                move |app| {
+                    append_ui.update(app, |state, cx| state.close_playlist_menu(cx));
+                    append_playlist_to_queue(service.clone(), append_ui.clone(), playlist_id, app);
+                },
+            ));
+        }
+        panel = panel.child(menu_separator(tokens));
+        {
+            let delete_ui = self.context.ui.clone();
+            panel = panel.child(context_menu_item(
+                tokens,
+                "playlist-menu-delete",
+                icons::TRASH,
+                "删除歌单…",
+                true,
+                move |app| {
+                    delete_ui.update(app, |state, cx| {
+                        state.open_playlist_dialog(PlaylistDialogKind::Delete(playlist_id), cx);
+                    });
+                },
+            ));
+        }
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                close_ui.update(app, |state, cx| state.close_playlist_menu(cx));
+            })
+            .child(panel)
+    }
+
+    /// 歌单新建 / 重命名 / 删除对话框（原型 `.dialog`）。
+    fn render_playlist_dialog(
+        &self,
+        tokens: &ThemeTokens,
+        dialog: &PlaylistDialogState,
+        cx: &App,
+    ) -> AnyElement {
+        let tokens = *tokens;
+        let close_ui = self.context.ui.clone();
+        let is_delete = matches!(dialog.kind, PlaylistDialogKind::Delete(_));
+        let (title, description) = match dialog.kind {
+            PlaylistDialogKind::Create => ("新建歌单", "给接下来想反复听的那一组声音取个名字。"),
+            PlaylistDialogKind::Rename(_) => ("重命名歌单", "输入一个更容易记住的名字。"),
+            PlaylistDialogKind::Delete(_) => (
+                "删除这个歌单？",
+                "歌单会从左侧列表中移除，里面的歌曲不会从音乐库删除。",
+            ),
+        };
+        let icon = match dialog.kind {
+            PlaylistDialogKind::Create => icons::PLUS,
+            PlaylistDialogKind::Rename(_) => icons::EDIT,
+            PlaylistDialogKind::Delete(_) => icons::TRASH,
+        };
+        let confirm_label = match dialog.kind {
+            PlaylistDialogKind::Create => "创建歌单",
+            PlaylistDialogKind::Rename(_) => "保存名称",
+            PlaylistDialogKind::Delete(_) => "确认删除歌单",
+        };
+
+        let overlay_ui = self.context.ui.clone();
+        let overlay = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(26.0))
+            .bg(gpui_kit::black().opacity(if tokens.is_dark { 0.58 } else { 0.34 }))
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                overlay_ui.update(app, |state, cx| state.close_playlist_dialog(cx));
+            });
+
+        let mut panel = div()
+            .relative()
+            .w(px(436.0))
+            .p(px(25.0))
+            .flex()
+            .flex_col()
+            .items_start()
+            .rounded(px(17.0))
+            .bg(tokens.surface)
+            .border(px(1.0))
+            .border_color(tokens.palette.border)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                // 顶部图标块：普通对话框 accent 系，删除用危险色系。
+                div()
+                    .w(px(35.0))
+                    .h(px(35.0))
+                    .mb(px(13.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.0))
+                    .border(px(1.0))
+                    .border_color(if is_delete {
+                        tokens.palette.danger.opacity(0.3)
+                    } else {
+                        tokens.palette.accent_line
+                    })
+                    .bg(if is_delete {
+                        tokens.palette.danger.opacity(0.13)
+                    } else {
+                        tokens.palette.accent_soft
+                    })
+                    .text_color(if is_delete {
+                        tokens.palette.danger
+                    } else {
+                        tokens.palette.accent
+                    })
+                    .child(
+                        gpui_kit::component::Icon::default()
+                            .data(icon)
+                            .with_size(px(18.0)),
                     ),
             )
+            .child(
+                // 右上角关闭按钮。
+                div()
+                    .id("playlist-dialog-close")
+                    .absolute()
+                    .top(px(15.0))
+                    .right(px(15.0))
+                    .w(px(27.0))
+                    .h(px(27.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .text_color(tokens.palette.text_3)
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style
+                            .bg(tokens.palette.surface_hover)
+                            .text_color(tokens.palette.text)
+                    })
+                    .on_click(move |_, _, app| {
+                        close_ui.update(app, |state, cx| state.close_playlist_dialog(cx));
+                    })
+                    .child(
+                        gpui_kit::component::Icon::default()
+                            .data(icons::X)
+                            .with_size(px(15.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(tokens.font_h1())
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(tokens.palette.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .mt(px(7.0))
+                    .max_w(px(345.0))
+                    .text_size(tokens.font_micro())
+                    .text_color(tokens.palette.text_2)
+                    .child(description),
+            );
+
+        if is_delete {
+            let playlist = match dialog.kind {
+                PlaylistDialogKind::Delete(id) => self
+                    .context
+                    .ui
+                    .read(cx)
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist.id == id)
+                    .cloned(),
+                _ => None,
+            };
+            if let Some(playlist) = playlist {
+                let tone = resolve_playlist_tone(&tokens, &playlist.tone);
+                panel = panel.child(
+                    div()
+                        .w_full()
+                        .mt(px(17.0))
+                        .p(px(11.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .rounded(px(10.0))
+                        .border(px(1.0))
+                        .border_color(tokens.palette.border)
+                        .bg(tokens.palette.field)
+                        .child(
+                            div()
+                                .w(px(42.0))
+                                .h(px(42.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.0))
+                                .bg(tone.opacity(0.88))
+                                .text_color(tokens.palette.tone_ink)
+                                .child(
+                                    gpui_kit::component::Icon::default()
+                                        .data(icons::MUSIC)
+                                        .with_size(px(20.0)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(tokens.font_caption())
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(tokens.palette.text)
+                                        .child(playlist.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(tokens.font_badge())
+                                        .text_color(tokens.palette.text_2)
+                                        .child(format!(
+                                            "{} 首曲目 · 此操作无法撤销",
+                                            playlist.track_count()
+                                        )),
+                                ),
+                        ),
+                );
+                panel = panel.child(
+                    div()
+                        .w_full()
+                        .mt(px(12.0))
+                        .flex()
+                        .items_start()
+                        .gap(px(6.0))
+                        .text_color(tokens.palette.text_2)
+                        .child(
+                            gpui_kit::component::Icon::default()
+                                .data(icons::INFO)
+                                .with_size(px(12.0))
+                                .text_color(tokens.palette.text_3),
+                        )
+                        .child(
+                            div()
+                                .text_size(tokens.font_micro())
+                                .child("删除后不会恢复，歌单里的歌曲不会从音乐库移除。"),
+                        ),
+                );
+                let confirm_ui = self.context.ui.clone();
+                let confirmed = dialog.confirmed;
+                panel = panel.child(
+                    div()
+                        .id("playlist-delete-confirm")
+                        .w_full()
+                        .mt(px(15.0))
+                        .pt(px(13.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .border_t(px(1.0))
+                        .border_color(tokens.palette.line_soft)
+                        .cursor_pointer()
+                        .on_click(move |_, _, app| {
+                            confirm_ui.update(app, |state, cx| {
+                                state.toggle_playlist_dialog_confirm(cx);
+                            });
+                        })
+                        .child(
+                            div()
+                                .w(px(15.0))
+                                .h(px(15.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.0))
+                                .border(px(1.0))
+                                .border_color(if confirmed {
+                                    tokens.palette.accent
+                                } else {
+                                    tokens.palette.border_strong
+                                })
+                                .when(confirmed, |this| this.bg(tokens.palette.accent))
+                                .when(confirmed, |this| {
+                                    this.child(
+                                        gpui_kit::component::Icon::default()
+                                            .data(icons::CHECK)
+                                            .with_size(px(10.0))
+                                            .text_color(tokens.palette.accent_fg),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(tokens.font_micro())
+                                .text_color(tokens.palette.text)
+                                .child(format!("我确认删除「{}」", playlist.name)),
+                        ),
+                );
+            } else {
+                panel = panel.child(
+                    div()
+                        .mt(px(14.0))
+                        .text_size(tokens.font_micro())
+                        .text_color(tokens.palette.danger)
+                        .child("这个歌单已经不在了"),
+                );
+            }
+            if let Some(error) = dialog.error.as_ref() {
+                panel = panel.child(
+                    div()
+                        .mt(px(8.0))
+                        .text_size(tokens.font_badge())
+                        .text_color(tokens.palette.danger)
+                        .child(error.clone()),
+                );
+            }
+        } else {
+            panel = panel
+                .child(
+                    div()
+                        .mt(px(14.0))
+                        .text_size(tokens.font_micro())
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(tokens.palette.text_2)
+                        .child("歌单名称"),
+                )
+                .child(
+                    div()
+                        .mt(px(6.0))
+                        .w_full()
+                        .h(px(39.0))
+                        .px(px(11.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(9.0))
+                        .border(px(1.0))
+                        .border_color(tokens.palette.border)
+                        .bg(tokens.palette.field)
+                        .child(
+                            Input::new(&self.playlist_name_input)
+                                .id("playlist-name-input")
+                                .aria_label("歌单名称")
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .w_full()
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text),
+                        ),
+                )
+                .child({
+                    let mut meta = div()
+                        .w_full()
+                        .mt(px(6.0))
+                        .min_h(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(9.0))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(tokens.font_badge())
+                                .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                                .text_color(tokens.palette.text_3)
+                                .child(format!("{} / 32", dialog.value.chars().count())),
+                        );
+                    if let Some(error) = dialog.error.as_ref() {
+                        meta = meta.child(
+                            div()
+                                .text_size(tokens.font_badge())
+                                .text_color(tokens.palette.danger)
+                                .child(error.clone()),
+                        );
+                    }
+                    meta
+                });
+        }
+
+        let cancel_ui = self.context.ui.clone();
+        let submit_ui = self.context.ui.clone();
+        let submit_danger = is_delete;
+        let submit_dimmed = is_delete && !dialog.confirmed;
+        panel = panel.child(
+            div()
+                .w_full()
+                .mt(px(17.0))
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(dialog_button(
+                    tokens,
+                    "playlist-dialog-cancel",
+                    "取消",
+                    DialogButtonStyle::Ghost,
+                    false,
+                    move |app| {
+                        cancel_ui.update(app, |state, cx| state.close_playlist_dialog(cx));
+                    },
+                ))
+                .child(dialog_button(
+                    tokens,
+                    "playlist-dialog-primary",
+                    confirm_label,
+                    if submit_danger {
+                        DialogButtonStyle::Danger
+                    } else {
+                        DialogButtonStyle::Primary
+                    },
+                    submit_dimmed,
+                    move |app| {
+                        submit_ui.update(app, |state, cx| state.submit_playlist_dialog(cx));
+                    },
+                )),
+        );
+
+        overlay.child(panel).into_any_element()
+    }
+}
+
+/// 曲目 / 歌单菜单里的分隔线（原型 `.ctx-sep`）。
+fn menu_separator(tokens: ThemeTokens) -> impl IntoElement {
+    div()
+        .w_full()
+        .px(px(5.0))
+        .my(px(4.0))
+        .child(div().w_full().h(px(1.0)).bg(tokens.palette.line_soft))
+}
+
+/// 解析歌单主题色（用户数据 `#RRGGBB`），失败时回退到强调色。
+fn resolve_playlist_tone(tokens: &ThemeTokens, tone: &str) -> gpui_kit::Hsla {
+    crate::ui::context::resolve_lyric_color(Some(tone), tokens.palette.accent)
+}
+
+/// 从歌单安装播放队列并开始播放；当前不在该歌单页时后台取回曲目并切过去。
+fn play_playlist(
+    wiring: PlaybackWiring,
+    playlists: std::sync::Arc<PlaylistService>,
+    ui: Entity<UiState>,
+    playlist_id: PlaylistId,
+    shuffle: bool,
+    app: &mut App,
+) {
+    let (is_active, loaded_tracks, playlist_name, playlist_track_count) = {
+        let state = ui.read(app);
+        (
+            state.active_playlist == Some(playlist_id),
+            state.playlist_tracks.clone(),
+            state
+                .playlists
+                .iter()
+                .find(|playlist| playlist.id == playlist_id)
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_default(),
+            state
+                .playlists
+                .iter()
+                .find(|playlist| playlist.id == playlist_id)
+                .map(|playlist| playlist.track_count())
+                .unwrap_or(0),
+        )
+    };
+    let action_label = if shuffle {
+        "随机播放"
+    } else {
+        "播放歌单"
+    };
+
+    if is_active && !loaded_tracks.is_empty() {
+        let first = ui.update(app, |state, cx| {
+            state.install_playlist_queue(&loaded_tracks, shuffle, cx)
+        });
+        if let Some(first_id) = first {
+            request_track_play(&wiring, first_id, true, app);
+            ui.update(app, |state, cx| {
+                state.push_toast(format!("{action_label}《{playlist_name}》"), cx);
+            });
+        }
+        return;
+    }
+    if is_active && loaded_tracks.is_empty() && playlist_track_count == 0 {
+        ui.update(app, |state, cx| {
+            state.push_toast("这个歌单里还没有歌曲", cx);
+        });
+        return;
+    }
+
+    let executor = app.background_executor().clone();
+    app.spawn(async move |cx| {
+        let result = executor
+            .spawn(async move { playlists.tracks(playlist_id) })
+            .await;
+        cx.update(|app| match result {
+            Ok(tracks) => {
+                let first = ui.update(app, |state, cx| {
+                    state.enter_playlist(playlist_id, tracks, shuffle, cx)
+                });
+                if let Some(first_id) = first {
+                    request_track_play(&wiring, first_id, true, app);
+                    ui.update(app, |state, cx| {
+                        state.push_toast(format!("{action_label}《{playlist_name}》"), cx);
+                    });
+                } else {
+                    ui.update(app, |state, cx| {
+                        state.push_toast("这个歌单里还没有歌曲", cx);
+                    });
+                }
+            }
+            Err(error) => {
+                ui.update(app, |state, cx| {
+                    state.push_toast(error.user_message(), cx);
+                });
+            }
+        });
+    })
+    .detach();
+}
+
+/// 把歌单全部曲目追加到播放队列末尾。
+fn append_playlist_to_queue(
+    playlists: std::sync::Arc<PlaylistService>,
+    ui: Entity<UiState>,
+    playlist_id: PlaylistId,
+    app: &mut App,
+) {
+    let executor = app.background_executor().clone();
+    app.spawn(async move |cx| {
+        let result = executor
+            .spawn(async move { playlists.tracks(playlist_id) })
+            .await;
+        cx.update(|app| match result {
+            Ok(tracks) => {
+                let added = ui.update(app, |state, cx| state.append_tracks_to_queue(tracks, cx));
+                ui.update(app, |state, cx| {
+                    if added > 0 {
+                        state.push_toast(format!("已添加 {added} 首到播放队列"), cx);
+                    } else {
+                        state.push_toast("这些歌曲已经在播放队列里", cx);
+                    }
+                });
+            }
+            Err(error) => {
+                ui.update(app, |state, cx| state.push_toast(error.user_message(), cx));
+            }
+        });
+    })
+    .detach();
+}
+
+/// 对话框按钮样式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogButtonStyle {
+    Ghost,
+    Primary,
+    Danger,
+}
+
+fn dialog_button(
+    tokens: ThemeTokens,
+    id: &'static str,
+    label: &'static str,
+    style: DialogButtonStyle,
+    dimmed: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let button = div()
+        .id(id)
+        .h(px(34.0))
+        .px(px(15.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.0))
+        .text_size(tokens.font_micro())
+        .cursor_pointer()
+        .when(dimmed, |this| this.opacity(0.55))
+        .on_click(move |_, _, app| on_click(app))
+        .child(label);
+    match style {
+        DialogButtonStyle::Ghost => button
+            .border(px(1.0))
+            .border_color(tokens.palette.border_strong)
+            .text_color(tokens.palette.text)
+            .hover(move |style| style.bg(tokens.palette.surface_hover)),
+        DialogButtonStyle::Primary => button
+            .bg(tokens.palette.accent)
+            .text_color(tokens.palette.accent_fg)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .hover(move |style| style.bg(tokens.palette.accent.opacity(0.9))),
+        DialogButtonStyle::Danger => button
+            .bg(tokens.palette.danger)
+            .text_color(tokens.palette.danger_fg)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .hover(move |style| style.bg(tokens.palette.danger.opacity(0.9))),
     }
 }
 
@@ -1788,6 +3130,64 @@ fn render_hotkey_osd(tokens: &ThemeTokens, message: String) -> impl IntoElement 
                 .text_size(tokens.font_caption())
                 .child(message),
         )
+}
+
+/// 曲目 / 歌单菜单项（原型 `.ctx-item`）：图标 14 + 文案 11px + 右侧 chevron。
+///
+/// `danger` 为真时用危险色并省略 chevron（原型 `.ctx-danger`）。
+fn context_menu_item(
+    tokens: ThemeTokens,
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    danger: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let text_color = if danger {
+        tokens.palette.danger
+    } else {
+        tokens.palette.text
+    };
+    let icon_color = if danger {
+        tokens.palette.danger
+    } else {
+        tokens.palette.text_2
+    };
+    let hover_bg = if danger {
+        tokens.palette.danger.opacity(0.1)
+    } else {
+        tokens.palette.surface_hover
+    };
+    div()
+        .id(id)
+        .w_full()
+        .h(px(32.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .text_size(tokens.font_micro())
+        .text_color(text_color)
+        .hover(move |style| style.bg(hover_bg))
+        .on_click(move |_, _, app| on_click(app))
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icon)
+                .with_size(px(14.0))
+                .text_color(icon_color),
+        )
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(label))
+        .when(!danger, |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .text_size(tokens.font_micro())
+                    .text_color(tokens.palette.text_3)
+                    .child("›"),
+            )
+        })
 }
 
 /// 全局错误提示。
@@ -1843,8 +3243,11 @@ impl Render for Root {
         let track_focus = self.focus_handle.clone();
 
         let context_menu = self.context.ui.read(cx).context_menu;
+        let playlist_menu = self.context.ui.read(cx).playlist_menu;
+        let playlist_dialog = self.context.ui.read(cx).playlist_dialog.clone();
         let sort_menu_open = self.context.ui.read(cx).album_sort_menu.is_some();
         let queue_open = self.context.ui.read(cx).show_right_panel;
+        self.sync_playlist_inputs(window, cx);
 
         let mut root = div()
             // 根容器需要显式的 id 与 role：它通过 `track_focus` 接管键盘焦点，
@@ -1862,6 +3265,17 @@ impl Render for Root {
             .on_mouse_down(MouseButton::Left, on_root_mouse_down)
             .on_key_down(cx.listener(move |root, event: &KeyDownEvent, window, cx| {
                 if event.is_held {
+                    return;
+                }
+                // 歌单对话框打开时接管键盘：Esc 关闭，其余键交给输入框本身，
+                // 避免空格等应用快捷键误触发。
+                if root.context.ui.read(cx).playlist_dialog.is_some() {
+                    if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                        root.context
+                            .ui
+                            .update(cx, |state, cx| state.close_playlist_dialog(cx));
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 // Ctrl+K：唤起命令面板。面板已打开时再按一次收起（开关语义）。
@@ -1913,11 +3327,18 @@ impl Render for Root {
             root = root.child(self.render_queue_drawer(&tokens, cx));
         }
         if let Some(menu) = context_menu {
-            root = root.child(self.render_track_menu(&tokens, menu));
+            root = root.child(self.render_track_menu(&tokens, menu, cx));
+        }
+        if let Some(menu) = playlist_menu {
+            root = root.child(self.render_playlist_menu(&tokens, menu, cx));
         }
         // 专辑排序下拉：与右键菜单同一层，点遮罩关闭。
         if sort_menu_open {
             root = root.child(self.render_sort_menu(&tokens, cx));
+        }
+        // 歌单对话框盖在菜单之上。
+        if let Some(dialog) = playlist_dialog.as_ref() {
+            root = root.child(self.render_playlist_dialog(&tokens, dialog, cx));
         }
         // 命令面板放在最后：它要盖住所有其他浮层。
         if let Some(palette) = self.command_palette.clone() {
@@ -1925,6 +3346,41 @@ impl Render for Root {
             root = root.child(palette);
         }
         root
+    }
+}
+
+impl Root {
+    /// 在渲染前同步两个歌单输入框的值：
+    /// - 对话框打开时把初始名称写进输入框并聚焦（重命名全选）；
+    /// - 歌单筛选词被外部清空时同步清空输入框。
+    fn sync_playlist_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (dialog_need_focus, dialog_kind, dialog_value) = {
+            let ui = self.context.ui.read(cx);
+            match ui.playlist_dialog.as_ref() {
+                Some(dialog) => (dialog.needs_focus, Some(dialog.kind), dialog.value.clone()),
+                None => (false, None, String::new()),
+            }
+        };
+        if dialog_need_focus && let Some(kind) = dialog_kind {
+            self.playlist_name_input.update(cx, |input, cx| {
+                input.set_value(dialog_value, window, cx);
+                input.focus(window, cx);
+                if matches!(kind, PlaylistDialogKind::Rename(_)) {
+                    input.select_all(window, cx);
+                }
+            });
+            self.context
+                .ui
+                .update(cx, |state, cx| state.mark_playlist_dialog_synced(cx));
+        }
+
+        let filter_value = self.context.ui.read(cx).playlist_filter.clone();
+        let input_value = self.playlist_filter_input.read(cx).value().to_string();
+        if input_value != filter_value {
+            self.playlist_filter_input.update(cx, |input, cx| {
+                input.set_value(filter_value, window, cx);
+            });
+        }
     }
 }
 
@@ -1987,4 +3443,485 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
             .detach();
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::base::bus::{self, PlaybackSessionId, PlaybackSnapshot};
+    use crate::base::time::Timestamp;
+    use crate::ui::state::UiState;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    type TestApp = gpui_kit::TestAppContext;
+
+    /// Real Root + real PlayerBarState/ProgressBarState + real (empty, in-memory)
+    /// library. `Root::new` also proves the entire composition root can be built
+    /// off a physical display and takes part in routing the actor events.
+    struct Fixture {
+        app: TestApp,
+        root: Entity<Root>,
+    }
+
+    thread_local! {
+        static TEST_REPOSITORY: std::cell::RefCell<Option<Arc<dyn crate::domain::ports::TrackRepository>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn root_window(app: &mut TestApp, context: UiContext) -> Entity<Root> {
+        let context = std::cell::RefCell::new(Some(context));
+        let window = app.add_window(move |window, cx| {
+            let context = context.borrow_mut().take().expect("context built once");
+            Root::new(context, window, cx)
+        });
+        let root = std::cell::RefCell::new(None);
+        // TestAppWindow::read gives both the root value and its context; the
+        // entity handle is what real async callers and our event pump use.
+        app.update(|app| {
+            let handle: gpui_kit::AnyWindowHandle = window.into();
+            app.update_window(handle, |root_view, _, _| {
+                *root.borrow_mut() = Some(root_view.downcast::<Root>().unwrap());
+            })
+            .unwrap();
+        });
+        root.into_inner().unwrap()
+    }
+
+    fn fixture_metadata(id: i64, path: &str) -> crate::domain::track::TrackMetadata {
+        crate::domain::track::TrackMetadata {
+            path: PathBuf::from(path),
+            title: format!("Track {id}"),
+            artist: Some("Artist".to_owned()),
+            album: Some("Album".to_owned()),
+            title_pinyin: String::new(),
+            artist_pinyin: String::new(),
+            album_pinyin: String::new(),
+            album_artist: None,
+            genre: Some("Pop".to_owned()),
+            year: None,
+            track_no: None,
+            disc_no: None,
+            duration_ms: 60_000,
+            bitrate_kbps: None,
+            sample_rate_hz: None,
+            bit_depth: None,
+            channels: None,
+            file_size: 0,
+            modified_at: Timestamp::EPOCH,
+            format: crate::domain::audio_format::AudioFormat::Mp3,
+        }
+    }
+
+    fn fixture() -> Fixture {
+        let mut app = TestApp::single();
+        app.update(|cx| {
+            // Root uses gpui-component widgets. The kit initializer registers
+            // the theme globals; it does not open a native window.
+            gpui_kit::init(cx);
+        });
+        let (events_tx, events_rx) = bus::channel();
+        let (commands_tx, _commands_rx) = crossbeam_channel::bounded(16);
+        let inner = Arc::new(
+            crate::infrastructure::db::track_repo::SqliteTrackRepository::new({
+                let mut conn = crate::infrastructure::db::connection::open_memory().unwrap();
+                crate::infrastructure::db::migrations::apply(&mut conn).unwrap();
+                conn
+            }),
+        );
+        use crate::domain::ports::TrackRepository as _;
+        inner
+            .upsert_batch(&[
+                fixture_metadata(1, "old.mp3"),
+                fixture_metadata(2, "new.mp3"),
+                fixture_metadata(3, "third.mp3"),
+            ])
+            .unwrap();
+        let repository: Arc<dyn crate::domain::ports::TrackRepository> = inner.clone();
+        let playlist_repository: Arc<dyn crate::domain::ports::PlaylistRepository> = inner;
+        TEST_REPOSITORY.with(|slot| *slot.borrow_mut() = Some(repository.clone()));
+        let library = Arc::new(
+            crate::application::LibraryService::new_for_deterministic_counts(
+                repository,
+                Arc::new(crate::infrastructure::scanner::FsTrackScanner),
+                events_tx,
+            ),
+        );
+        let playlists = Arc::new(crate::application::PlaylistService::new(
+            playlist_repository,
+        ));
+        let services = Arc::new(crate::application::Services::new(
+            library.clone(),
+            playlists.clone(),
+            events_rx,
+            commands_tx,
+            crate::application::PlaybackAvailability::Ready,
+            None,
+        ));
+        let config = app.update(|cx| cx.new(|_| Config::default()));
+        let theme = app.update(|cx| cx.new(|_| crate::ui::theme::AppTheme::default()));
+        let ui = app.update(|cx| {
+            let state = cx.new(|_| UiState::default());
+            state.update(cx, |state, _| {
+                state.seed_playback_session_for_test(1, 1);
+                state.set_library_service(library.clone());
+                state.set_playlist_service(playlists.clone());
+            });
+            state
+        });
+        let context = UiContext::new(services, config, theme, ui.clone());
+        let root = root_window(&mut app, context);
+        let old = crate::domain::track::TrackSummary {
+            id: crate::base::id::TrackId::from_raw(1),
+            title: "Old".to_owned(),
+            artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
+            duration: Duration::from_secs(60),
+            favorite: false,
+            quality: crate::domain::audio_format::QualityTier::Standard,
+        };
+        let new = crate::domain::track::TrackSummary {
+            id: crate::base::id::TrackId::from_raw(2),
+            title: "New".to_owned(),
+            ..old.clone()
+        };
+        let third = crate::domain::track::TrackSummary {
+            id: crate::base::id::TrackId::from_raw(3),
+            title: "Third".to_owned(),
+            ..old.clone()
+        };
+        app.update(|cx| {
+            ui.update(cx, |state, _| {
+                state.loaded_tracks = Arc::new(vec![old.clone(), new.clone(), third.clone()]);
+                state.play_queue = (*state.loaded_tracks).clone();
+                state.queue_index = Some(0);
+            });
+            root.update(cx, |root, cx| {
+                root.player_bar_state.update(cx, |bar, cx| {
+                    bar.set_current_track(old, PlaybackSessionId::from_raw(1), cx);
+                });
+            });
+        });
+        Fixture { app, root }
+    }
+
+    fn playing(session: u64, revision: u64, position: u64) -> AppEvent {
+        AppEvent::PlaybackProgress(PlaybackSnapshot {
+            status: PlaybackStatus::Playing,
+            position: Duration::from_secs(position),
+            volume: 1.0,
+            session: PlaybackSessionId::from_raw(session),
+            revision,
+        })
+    }
+
+    fn deliver(fixture: &mut Fixture, event: AppEvent) {
+        fixture.app.update(|cx| {
+            fixture.root.update(cx, |root, cx| {
+                root.apply_event(event, cx);
+            });
+        });
+    }
+
+    fn count_for(fixture: &Fixture, track_id: i64) -> u32 {
+        let library = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).context.services.library.clone());
+        library.flush_plays().unwrap();
+        let repository =
+            TEST_REPOSITORY.with(|slot| slot.borrow().clone().expect("fixture repository"));
+        let track = repository.find(TrackId::from_raw(track_id)).unwrap();
+        track.map_or(0, |track| track.play_count)
+    }
+
+    fn play_status(session: u64, revision: u64, status: PlaybackStatus) -> AppEvent {
+        AppEvent::PlaybackStatusChanged {
+            session: PlaybackSessionId::from_raw(session),
+            revision,
+            status,
+        }
+    }
+
+    fn progress(session: u64, revision: u64, position: u64, status: PlaybackStatus) -> AppEvent {
+        AppEvent::PlaybackProgress(PlaybackSnapshot {
+            status,
+            position: Duration::from_secs(position),
+            volume: 1.0,
+            session: PlaybackSessionId::from_raw(session),
+            revision,
+        })
+    }
+
+    fn new_selection(fixture: &mut Fixture, track_id: i64, session: u64) {
+        fixture.app.update(|cx| {
+            fixture.root.update(cx, |root, cx| {
+                root.context.ui.update(cx, |state, cx| {
+                    state.on_track_changed(TrackId::from_raw(track_id), false, cx);
+                    state.seed_playback_session_for_test(track_id, session);
+                });
+                root.player_bar_state.update(cx, |bar, cx| {
+                    let track = crate::domain::track::TrackSummary {
+                        id: TrackId::from_raw(track_id),
+                        title: format!("Track {track_id}"),
+                        artist: "Artist".to_owned(),
+                        album: "Album".to_owned(),
+                        duration: Duration::from_secs(60),
+                        favorite: false,
+                        quality: crate::domain::audio_format::QualityTier::Standard,
+                    };
+                    bar.set_current_track(track, PlaybackSessionId::from_raw(session), cx);
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn root_routes_progress_only_for_the_active_session() {
+        let mut fixture = fixture();
+        deliver(&mut fixture, playing(1, 4, 20));
+        // Resume persistence uses a shared 5s recorder; this routing test checks
+        // the accepted UI frame and widgets synchronously, without racing it.
+        let accepted = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).player_bar_state.read(cx).snapshot());
+        assert_eq!(accepted.position, Duration::from_secs(20));
+        assert_eq!(accepted.status, PlaybackStatus::Playing);
+        // Advancing to a new selection gives the old session's late frames no
+        // path into the bar, lyrics, or state.
+        fixture.app.update(|cx| {
+            fixture.root.update(cx, |root, cx| {
+                root.context.ui.update(cx, |state, cx| {
+                    state.on_track_changed(TrackId::from_raw(2), false, cx);
+                });
+                root.player_bar_state.update(cx, |bar, cx| {
+                    bar.set_current_track(
+                        crate::domain::track::TrackSummary {
+                            id: TrackId::from_raw(2),
+                            title: "New".to_owned(),
+                            artist: "Artist".to_owned(),
+                            album: "Album".to_owned(),
+                            duration: Duration::from_secs(60),
+                            favorite: false,
+                            quality: crate::domain::audio_format::QualityTier::Standard,
+                        },
+                        root.context.ui.read(cx).playback_session(),
+                        cx,
+                    );
+                });
+            });
+        });
+        deliver(&mut fixture, playing(1, 9, 59));
+        let stale = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).player_bar_state.read(cx).snapshot());
+        assert_eq!(stale.status, PlaybackStatus::Loading);
+        assert_eq!(stale.position, Duration::ZERO);
+        assert_eq!(stale.revision, 0);
+        assert!(fixture.app.read(|cx| {
+            fixture.root.read(cx).context.ui.read(cx).current_track_id == Some(TrackId::from_raw(2))
+        }));
+        let new_session = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).context.ui.read(cx).playback_session());
+        // A real actor announces Playing before its first progress. On track
+        // selection active is not set by UI anymore, so seed that accepted event.
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackStatusChanged {
+                session: new_session,
+                revision: 1,
+                status: PlaybackStatus::Playing,
+            },
+        );
+        deliver(&mut fixture, playing(new_session.raw(), 2, 7));
+        let fresh = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).player_bar_state.read(cx).snapshot());
+        assert_eq!(fresh.status, PlaybackStatus::Playing);
+        assert_eq!(fresh.position, Duration::from_secs(7));
+    }
+
+    #[test]
+    fn root_routes_end_only_when_the_matching_session_is_active() {
+        let mut fixture = fixture();
+        // Make the active UI generation match the bar and old track; then deliver
+        // the old session's Ended after a new selection has been made.
+        let next_session = fixture.app.update(|cx| {
+            fixture.root.update(cx, |root, cx| {
+                root.context.ui.update(cx, |state, _| {
+                    state.seed_playback_session_for_test(1, 2);
+                    state.play_queue = Arc::new(vec![]).as_ref().clone();
+                });
+                root.context.ui.read(cx).playback_session()
+            })
+        });
+        assert_eq!(next_session.raw(), 2);
+        let events_before = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).context.ui.read(cx).current_track_id);
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackEnded {
+                session: PlaybackSessionId::from_raw(1),
+            },
+        );
+        let events_after = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).context.ui.read(cx).current_track_id);
+        assert_eq!(
+            events_before, events_after,
+            "old Ended must not change the selected track"
+        );
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackEnded {
+                session: next_session,
+            },
+        );
+        let after_current_end = fixture
+            .app
+            .read(|cx| fixture.root.read(cx).context.ui.read(cx).current_track_id);
+        assert_ne!(
+            after_current_end, events_before,
+            "the matching Ended must still take the existing automatic next-track path"
+        );
+    }
+
+    #[test]
+    fn selecting_and_failing_playback_add_no_play_count() {
+        let mut fixture = fixture();
+        new_selection(&mut fixture, 3, 3);
+        assert_eq!(count_for(&fixture, 1), 0);
+        assert_eq!(count_for(&fixture, 2), 0);
+        assert_eq!(count_for(&fixture, 3), 0, "selection alone must not count");
+        deliver(&mut fixture, progress(3, 1, 0, PlaybackStatus::Loading));
+        deliver(&mut fixture, play_status(3, 2, PlaybackStatus::Loading));
+        assert_eq!(count_for(&fixture, 3), 0, "Loading must not count");
+        // A real failure path emits Playing-status? No: real actor emits Loading,
+        // Error, Failed only. Also verify all non-Playing progress frames are inert.
+        assert_eq!(
+            {
+                deliver(&mut fixture, progress(3, 3, 0, PlaybackStatus::Paused));
+                deliver(&mut fixture, progress(3, 4, 0, PlaybackStatus::Stopped));
+                deliver(&mut fixture, progress(3, 5, 0, PlaybackStatus::Error));
+                count_for(&fixture, 3)
+            },
+            0,
+            "Paused/Stopped/Error progress must not count"
+        );
+        deliver(&mut fixture, play_status(3, 6, PlaybackStatus::Error));
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackFailed {
+                session: PlaybackSessionId::from_raw(3),
+                path: PathBuf::from("third.mp3"),
+                reason: "decode failed".to_owned(),
+            },
+        );
+        assert_eq!(count_for(&fixture, 3), 0, "Error/failure must not count");
+    }
+
+    #[test]
+    fn first_playing_progress_counts_once_and_duplicates_pause_resume_seek_do_not() {
+        let mut fixture = fixture();
+        new_selection(&mut fixture, 2, 2);
+        deliver(&mut fixture, play_status(2, 1, PlaybackStatus::Playing));
+        deliver(&mut fixture, playing(2, 2, 3));
+        assert_eq!(count_for(&fixture, 2), 1);
+        deliver(&mut fixture, playing(2, 3, 4));
+        deliver(&mut fixture, playing(2, 4, 5));
+        assert_eq!(
+            count_for(&fixture, 2),
+            1,
+            "multiple Playing Progress frames only count once"
+        );
+        deliver(&mut fixture, play_status(2, 5, PlaybackStatus::Paused));
+        deliver(&mut fixture, progress(2, 6, 5, PlaybackStatus::Paused));
+        deliver(&mut fixture, play_status(2, 7, PlaybackStatus::Playing));
+        deliver(&mut fixture, playing(2, 8, 6));
+        assert_eq!(
+            count_for(&fixture, 2),
+            1,
+            "Pause + Resume must not count again"
+        );
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackSeekCompleted {
+                session: PlaybackSessionId::from_raw(2),
+                revision: 9,
+                request_id: 1,
+                position: Duration::from_secs(30),
+                succeeded: true,
+            },
+        );
+        deliver(&mut fixture, playing(2, 10, 30));
+        assert_eq!(
+            count_for(&fixture, 2),
+            1,
+            "Seek before/after must not count again"
+        );
+        deliver(&mut fixture, play_status(2, 11, PlaybackStatus::Stopped));
+        deliver(
+            &mut fixture,
+            AppEvent::PlaybackEnded {
+                session: PlaybackSessionId::from_raw(2),
+            },
+        );
+        assert_eq!(count_for(&fixture, 2), 1, "Ended must not count again");
+    }
+
+    #[test]
+    fn old_session_playing_progress_cannot_count_and_new_session_can_count_again() {
+        let mut fixture = fixture();
+        new_selection(&mut fixture, 1, 1);
+        deliver(&mut fixture, play_status(1, 1, PlaybackStatus::Playing));
+        deliver(&mut fixture, playing(1, 2, 3));
+        assert_eq!(count_for(&fixture, 1), 1);
+        new_selection(&mut fixture, 2, 2);
+        deliver(&mut fixture, playing(1, 10, 9));
+        assert_eq!(
+            count_for(&fixture, 2),
+            0,
+            "old Session progress must not count new track"
+        );
+        assert_eq!(count_for(&fixture, 1), 1);
+        deliver(&mut fixture, play_status(2, 1, PlaybackStatus::Playing));
+        deliver(&mut fixture, playing(2, 2, 3));
+        assert_eq!(
+            count_for(&fixture, 2),
+            1,
+            "new Session first Playing counts once"
+        );
+    }
+
+    #[test]
+    fn consecutive_normal_sessions_count_all_tracks_without_loss_or_duplication() {
+        let mut fixture = fixture();
+        for (track_id, session) in [(1, 1), (2, 2), (3, 3), (1, 4)] {
+            new_selection(&mut fixture, track_id, session);
+            deliver(
+                &mut fixture,
+                play_status(session, 1, PlaybackStatus::Playing),
+            );
+            deliver(&mut fixture, playing(session, 2, 1));
+            deliver(&mut fixture, playing(session, 3, 2));
+            deliver(
+                &mut fixture,
+                AppEvent::PlaybackEnded {
+                    session: PlaybackSessionId::from_raw(session),
+                },
+            );
+        }
+        assert_eq!(count_for(&fixture, 1), 2);
+        assert_eq!(count_for(&fixture, 2), 1);
+        assert_eq!(count_for(&fixture, 3), 1);
+        let total = fixture.app.read(|cx| {
+            let library = fixture.root.read(cx).context.services.library.clone();
+            library.flush_plays().unwrap();
+            library.stats().unwrap().total_plays
+        });
+        assert_eq!(total, 4, "two tracks once each plus one track twice = four");
+    }
 }

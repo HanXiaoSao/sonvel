@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod playback_tests;
 mod rodio_output;
 
 use std::io;
@@ -8,7 +10,9 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, SendTimeoutError, Sender, bounded, select, tick};
 
 pub use crate::base::bus::PlayerCommand;
-use crate::base::bus::{self, AppEvent, EventSender, PlaybackSnapshot, PlaybackStatus};
+use crate::base::bus::{
+    self, AppEvent, EventSender, PlaybackSessionId, PlaybackSnapshot, PlaybackStatus,
+};
 use crate::domain::ports::{AudioError, AudioOutputPort};
 use rodio_output::RodioAudioOutput;
 
@@ -39,7 +43,14 @@ pub struct PlayerActor {
     status: PlaybackStatus,
     volume: f32,
     current_path: Option<PathBuf>,
+    /// `rodio_output` seeks by building a skip_duration source. `TrackPosition`
+    /// wraps the post-skip source, so `Sink::get_pos` counts samples elapsed
+    /// *after* the target; the target is recorded here exactly once.
     position_offset: Duration,
+    session: PlaybackSessionId,
+    ended: bool,
+    /// Actor-local monotonic progress sequence, used to reject stale UI frames.
+    revision: u64,
 }
 
 pub struct PlayerHandle {
@@ -70,6 +81,9 @@ impl PlayerActor {
                     volume: 1.0,
                     current_path: None,
                     position_offset: Duration::ZERO,
+                    session: PlaybackSessionId::default(),
+                    ended: false,
+                    revision: 0,
                 };
                 if startup_sender.send(Ok(())).is_ok() {
                     actor.run(command_receiver, shutdown_receiver);
@@ -113,23 +127,33 @@ impl PlayerActor {
 
     fn handle_command(&mut self, command: PlayerCommand) {
         match command {
-            PlayerCommand::Play(path) => self.play(path),
-            PlayerCommand::Pause => {
+            PlayerCommand::Play { session, path } => self.play(session, path),
+            PlayerCommand::Pause { session } if self.accepts(session) => {
                 if self.status == PlaybackStatus::Playing {
-                    self.output.pause();
-                    self.set_status(PlaybackStatus::Paused);
+                    if self.output.is_finished() {
+                        self.finish_session();
+                    } else {
+                        self.output.pause();
+                        self.set_status(PlaybackStatus::Paused);
+                    }
                 }
             }
-            PlayerCommand::Resume => {
-                if self.status == PlaybackStatus::Paused && !self.output.is_finished() {
-                    self.output.resume();
-                    self.set_status(PlaybackStatus::Playing);
+            PlayerCommand::Resume { session } if self.accepts(session) => {
+                if self.status == PlaybackStatus::Paused {
+                    if self.output.is_finished() {
+                        self.finish_session();
+                    } else {
+                        self.output.resume();
+                        self.set_status(PlaybackStatus::Playing);
+                    }
                 }
             }
+            PlayerCommand::Pause { .. } | PlayerCommand::Resume { .. } => {}
             PlayerCommand::Stop => {
                 self.output.stop();
                 self.current_path = None;
                 self.position_offset = Duration::ZERO;
+                self.ended = true;
                 self.set_status(PlaybackStatus::Stopped);
             }
             PlayerCommand::SetVolume(volume) => {
@@ -141,19 +165,34 @@ impl PlayerActor {
                     tracing::warn!(volume, "ignoring invalid playback volume");
                 }
             }
-            PlayerCommand::Seek(position) => {
-                self.seek(position, None);
-            }
-            PlayerCommand::SeekWithId {
+            PlayerCommand::Seek {
+                session,
+                position,
+                request_id,
+            } if self.accepts(session) => self.seek(position, request_id),
+            PlayerCommand::Seek {
+                session,
                 position,
                 request_id,
             } => {
-                self.seek(position, Some(request_id));
+                // The UI can queue a seek just before its Play, or after a newer
+                // Play. Answer with a failure for the *requested* session so a
+                // control seek waiting for an acknowledgement is never stranded.
+                // This does not install that session or touch the current audio.
+                self.complete_seek_for(session, request_id, position, false);
             }
         }
     }
 
-    fn play(&mut self, path: PathBuf) {
+    fn accepts(&self, session: PlaybackSessionId) -> bool {
+        session.is_some() && self.session == session
+    }
+
+    fn play(&mut self, session: PlaybackSessionId, path: PathBuf) {
+        // Even selecting the same file again is a new session. Older queued
+        // Pause / Resume / Seek cannot target this playback.
+        self.session = session;
+        self.ended = false;
         self.output.stop();
         self.current_path = None;
         self.position_offset = Duration::ZERO;
@@ -162,11 +201,7 @@ impl PlayerActor {
         match self.output.play(&path) {
             Ok(()) => self.mark_playing(path),
             Err(error) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "playback failed, trying to recover audio output"
-                );
+                tracing::warn!(path = %path.display(), %error, "playback failed, trying to recover audio output");
                 // 默认设备切换/拔出后，旧 OutputStream 可能失效；重建一次再试。
                 if let Err(recover_error) = self.output.recover() {
                     tracing::error!(%recover_error, "failed to recover audio output");
@@ -176,11 +211,7 @@ impl PlayerActor {
                 match self.output.play(&path) {
                     Ok(()) => self.mark_playing(path),
                     Err(retry_error) => {
-                        tracing::error!(
-                            path = %path.display(),
-                            %retry_error,
-                            "playback still failed after recovering audio output"
-                        );
+                        tracing::error!(path = %path.display(), %retry_error, "playback still failed after recovering audio output");
                         self.fail_playback(&path, &retry_error);
                     }
                 }
@@ -192,6 +223,7 @@ impl PlayerActor {
         // 设备重建后 sink 音量会回到默认值，统一按 Actor 记录的音量设置。
         self.output.set_volume(self.volume);
         self.current_path = Some(path);
+        self.ended = false;
         self.set_status(PlaybackStatus::Playing);
     }
 
@@ -199,10 +231,12 @@ impl PlayerActor {
         self.output.stop();
         self.current_path = None;
         self.position_offset = Duration::ZERO;
+        self.ended = true;
         self.set_status(PlaybackStatus::Error);
         bus::emit(
             &self.events,
             AppEvent::PlaybackFailed {
+                session: self.session,
                 path: path.to_path_buf(),
                 reason: playback_failure_reason(error),
             },
@@ -210,28 +244,62 @@ impl PlayerActor {
     }
 
     fn update_progress(&mut self) {
-        if self.status == PlaybackStatus::Playing && self.output.is_finished() {
-            self.set_status(PlaybackStatus::Stopped);
-            bus::emit(&self.events, AppEvent::PlaybackEnded);
+        // A Pause can win the race with a tick when the Sink has just emptied.
+        // Both states still have to produce the single natural-ended transition.
+        if matches!(
+            self.status,
+            PlaybackStatus::Playing | PlaybackStatus::Paused
+        ) && self.output.is_finished()
+        {
+            self.finish_session();
+            return;
         }
         if self.status == PlaybackStatus::Playing {
             self.publish_progress();
         }
     }
 
+    fn finish_session(&mut self) {
+        // Every finished track emits exactly one Ended. Stop is not Ended.
+        if self.ended {
+            return;
+        }
+        self.ended = true;
+        self.current_path = None;
+        self.position_offset = Duration::ZERO;
+        self.set_status(PlaybackStatus::Stopped);
+        bus::emit(
+            &self.events,
+            AppEvent::PlaybackEnded {
+                session: self.session,
+            },
+        );
+    }
+
     fn set_status(&mut self, status: PlaybackStatus) {
         if self.status != status {
             self.status = status;
-            bus::emit(&self.events, AppEvent::PlaybackStatusChanged(status));
+            self.revision = self.revision.wrapping_add(1).max(1);
+            bus::emit(
+                &self.events,
+                AppEvent::PlaybackStatusChanged {
+                    session: self.session,
+                    revision: self.revision,
+                    status,
+                },
+            );
         }
         self.publish_progress();
     }
 
-    fn publish_progress(&self) {
+    fn publish_progress(&mut self) {
+        self.revision = self.revision.wrapping_add(1).max(1);
         bus::emit(
             &self.events,
             AppEvent::PlaybackProgress(PlaybackSnapshot {
                 status: self.status,
+                session: self.session,
+                revision: self.revision,
                 position: self
                     .position_offset
                     .saturating_add(self.output.get_position()),
@@ -246,12 +314,19 @@ impl PlayerActor {
             self.complete_seek(request_id, position, false);
             return;
         };
+        if self.ended {
+            self.complete_seek(request_id, position, false);
+            return;
+        }
         let was_paused = self.status == PlaybackStatus::Paused;
         match self.output.seek(&path, position) {
             Ok(()) => {
                 if was_paused {
                     self.output.pause();
                 }
+                // Record the target once. SkipDuration itself advances the decoder
+                // without changing Sink's sample counter; the result is that the
+                // displayed position is target + elapsed-after-seek, not 2 * target.
                 self.position_offset = position;
                 self.set_status(if was_paused {
                     PlaybackStatus::Paused
@@ -264,11 +339,13 @@ impl PlayerActor {
                 self.output.stop();
                 self.current_path = None;
                 self.position_offset = Duration::ZERO;
+                self.ended = true;
                 tracing::error!(path = %path.display(), %error, "failed to seek audio file");
                 self.set_status(PlaybackStatus::Error);
                 bus::emit(
                     &self.events,
                     AppEvent::PlaybackFailed {
+                        session: self.session,
                         path: path.clone(),
                         reason: error.to_string(),
                     },
@@ -279,10 +356,22 @@ impl PlayerActor {
     }
 
     fn complete_seek(&self, request_id: Option<u64>, position: Duration, succeeded: bool) {
+        self.complete_seek_for(self.session, request_id, position, succeeded);
+    }
+
+    fn complete_seek_for(
+        &self,
+        session: PlaybackSessionId,
+        request_id: Option<u64>,
+        position: Duration,
+        succeeded: bool,
+    ) {
         if let Some(request_id) = request_id {
             bus::emit(
                 &self.events,
                 AppEvent::PlaybackSeekCompleted {
+                    session,
+                    revision: self.revision,
                     request_id,
                     position,
                     succeeded,

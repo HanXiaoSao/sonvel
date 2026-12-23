@@ -103,13 +103,6 @@ enum IconSource {
     Data(&'static [u8]),
 }
 
-/// 通用图标按钮：矢量图标 + 悬停反馈 + 悬浮提示。
-///
-/// 图标颜色继承容器的 `text_color`，因此只需要传 `ThemeTokens`，不需要
-/// 在组件里读全局主题；禁用态降低透明度且不响应点击。
-///
-/// 这是所有图标入口（侧栏折叠、播放模式、音量、播放控制）的唯一实现，
-/// 不要在别处重复拼装图标 + tooltip。
 /// 单个图标按钮当前处于哪种悬停阶段。
 ///
 /// GPUI 没有 CSS transition，也没有"动画结束回调"；渐变只能靠
@@ -125,21 +118,57 @@ pub(crate) enum HoverState {
     Leaving,
 }
 
-/// 由容器的「当前 / 上一个悬停 id」算出某个按钮的阶段。
-pub(crate) fn hover_state_for(
+/// 持有按钮的 Entity 记录的「当前 / 上一个悬停 id」。
+///
+/// 顶栏、播放条、沉浸页各自把这份状态放进自己的 Entity，按钮本身保持无状态。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct HoverTracker {
     current: Option<&'static str>,
     previous: Option<&'static str>,
-    id: &'static str,
-) -> HoverState {
-    if current == Some(id) {
-        HoverState::Entering
-    } else if previous == Some(id) {
-        HoverState::Leaving
-    } else {
-        HoverState::Idle
+}
+
+impl HoverTracker {
+    /// 某个按钮当前的悬停阶段。
+    pub(crate) fn state_for(&self, id: &'static str) -> HoverState {
+        if self.current == Some(id) {
+            HoverState::Entering
+        } else if self.previous == Some(id) {
+            HoverState::Leaving
+        } else {
+            HoverState::Idle
+        }
+    }
+
+    /// 记录一次悬停变化；返回状态是否真的改变（调用方据此决定是否重绘）。
+    ///
+    /// `Some(id)` 进入按钮，`None` 离开当前按钮。同一 id 重复进入不会触发重绘，
+    /// 离开时把原当前 id 挪到 `previous`，供"离开"方向的渐变动画使用。
+    pub(crate) fn update(&mut self, id: Option<&'static str>) -> bool {
+        match id {
+            Some(id) if self.current != Some(id) => {
+                self.previous = self.current;
+                self.current = Some(id);
+                true
+            }
+            Some(_) => false,
+            None => match self.current.take() {
+                Some(current) => {
+                    self.previous = Some(current);
+                    true
+                }
+                None => false,
+            },
+        }
     }
 }
 
+/// 通用图标按钮：矢量图标 + 悬停反馈 + 悬浮提示。
+///
+/// 图标颜色继承容器的 `text_color`，因此只需要传 `ThemeTokens`，不需要
+/// 在组件里读全局主题；禁用态降低透明度且不响应点击。
+///
+/// 这是所有图标入口（标题栏、顶栏、播放条、右面板、沉浸页）的唯一实现，
+/// 不要在别处重复拼装图标 + tooltip。
 pub(crate) fn icon_button(
     tokens: &ThemeTokens,
     spec: IconButtonSpec<'_>,

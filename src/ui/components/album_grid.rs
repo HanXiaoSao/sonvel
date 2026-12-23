@@ -26,6 +26,7 @@ use gpui_kit::{
 };
 
 use crate::domain::track::{AlbumEntry, ArtistEntry, UNKNOWN_ALBUM, UNKNOWN_ARTIST};
+use crate::ui::components::empty_state::empty_state;
 use crate::ui::components::thumbnail::Thumbnail;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
@@ -257,7 +258,13 @@ pub(crate) fn album_grid(
     }
 
     let body = if filtered_count == 0 {
-        empty_state_text(tokens, "没有符合筛选条件的专辑", "换个筛选条件试试。")
+        empty_state(
+            &tokens,
+            None,
+            "没有符合筛选条件的专辑",
+            "换个筛选条件试试。",
+        )
+        .into_any_element()
     } else {
         grid.into_any_element()
     };
@@ -437,37 +444,6 @@ fn empty_page(
             title,
             description,
         ))
-}
-
-/// 板块内的空提示（不占满整页，保留上面的工具栏）。
-fn empty_state_text(
-    tokens: ThemeTokens,
-    title: &'static str,
-    description: &'static str,
-) -> gpui_kit::AnyElement {
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .py(px(48.0))
-        .child(
-            div()
-                .text_size(tokens.font_h2())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.palette.text)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(tokens.font_small())
-                .text_color(tokens.palette.text_2)
-                .child(description),
-        )
-        .into_any_element()
 }
 
 /// 专辑库工具栏（设计稿 02 屏）：

@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 
@@ -16,16 +17,17 @@ use crate::ui::icons;
 /// 列表列宽（固定像素）。**表头与数据行必须共用这一组常量**，否则两边各写
 /// 一份，改一次宽度就对不齐。数据行在 `thumbnail.rs` 的 `TrackRowView::render`。
 ///
-/// 口径与设计稿完全一致：`34px | minmax(0,1fr) | 190px | 70px | 44px`。
-/// 表格只有四列数据 + 一列操作——**艺人名不是独立列**，而是标题下方的副行，
-/// 这样每行能用两行文字把「歌名 / 艺人」的主次关系表达清楚。
+/// 对齐设计稿 `.tracks .trow`（v7 六列）：`序号 | 曲目 / 歌手 | 专辑 | 时长 |
+/// 音质 | 更多操作`。艺人名不是独立列，而是标题下方的副行。
 pub(crate) const COL_INDEX_W: f32 = 34.0;
 /// 专辑列。
 pub(crate) const COL_ALBUM_W: f32 = 190.0;
-/// 时长列。
-pub(crate) const COL_DURATION_W: f32 = 70.0;
-/// 行尾操作列（收藏等按钮）。设计稿里是 44px。
-pub(crate) const COL_ACTIONS_W: f32 = 44.0;
+/// 时长列（原型 58px）。
+pub(crate) const COL_DURATION_W: f32 = 58.0;
+/// 音质徽章列（原型 46px）。
+pub(crate) const COL_QUALITY_W: f32 = 46.0;
+/// 行尾「更多操作」按钮列（原型 28px）。
+pub(crate) const COL_ACTIONS_W: f32 = 28.0;
 
 /// 页面左右留白（原型 `.pad { padding: 24px 32px 40px }`）。
 ///
@@ -33,24 +35,22 @@ pub(crate) const COL_ACTIONS_W: f32 = 44.0;
 /// 表头与数据行的左右内边距。
 pub(crate) const PAGE_PAD_X: f32 = 32.0;
 
-/// 列表行高（设计稿 `.tr { height:46px }`）。
+/// 列表行高（设计稿 `.trow { height:58px }`）。
 ///
-/// 运行时行高来自 `AppTheme.row_height`（皮肤可覆盖），这个常量只作为
-/// 设计稿基准值供测试断言，避免「皮肤被改回 64 却没人发现」。
+/// 运行时行高来自 `AppTheme.list_row_height`（皮肤可覆盖），这个常量只作为
+/// 设计稿基准值供测试断言，避免「皮肤被改回 46 却没人发现」。
 #[cfg(test)]
-pub(crate) const ROW_HEIGHT: f32 = 46.0;
+pub(crate) const ROW_HEIGHT: f32 = 58.0;
 /// 行封面的边长。设计稿 `.tr-title .cover { width:34px; height:34px }`。
 pub(crate) const ROW_COVER: f32 = 34.0;
 /// 表头高度。设计稿 `.tr-head { height:30px }`。
 pub(crate) const HEADER_HEIGHT: f32 = 30.0;
-/// 行圆角。设计稿 `.tr { border-radius: 6px }`。
-pub(crate) const ROW_RADIUS: f32 = 6.0;
-/// 列间距。设计稿 `.tr-head, .tr { gap: var(--sp-3) }` = 12px。
+/// 行圆角。设计稿 `.trow { border-radius: 9px }`。
+pub(crate) const ROW_RADIUS: f32 = 9.0;
+/// 列间距。设计稿 `.tracks .trow` = 13px（≤1400 宽度档）。
 ///
-/// 之前每列各自加 `pr`（右内边距）来"制造"间距：最后一列没有 pr、
-/// 标题列里还有封面占位，实际列距变成了 12/12/12/0 这种不均匀的样子。
-/// 现在统一用容器的 `gap`，每列只负责自己的宽度。
-pub(crate) const COL_GAP: f32 = 12.0;
+/// 表头与数据行共用同一个列距，各列只负责自己的宽度。
+pub(crate) const COL_GAP: f32 = 13.0;
 
 /// 行内左右内边距。原型 `.tr { padding: 0 var(--sp-3) }` = 12px。
 ///
@@ -64,8 +64,9 @@ pub(crate) const ROW_PADDING_X: f32 = 12.0;
 pub(crate) const ROW_PADDING_RIGHT: f32 = 28.0;
 /// 行封面的最大尺寸，以及封面到标题的间距（表头用同样的值占位）。
 ///
-/// 实际尺寸由 [`row_cover_size`] 按行高收敛：默认皮肤 64px 行高下用 44px
-/// （上下各留 10px），Compact 皮肤 44px 行高时缩到 30px，避免封面把行撑满。
+/// 实际尺寸由 [`row_cover_size`] 按行高收敛：默认皮肤 58px 列表行高下用
+/// 34px（上下各留 12px），Compact 皮肤 46px 行高仍不超过 34px，更矮的行
+/// 按比例收缩，避免封面把行撑满。
 /// 行封面到标题的间距（设计稿 `gap: var(--sp-3)` = 12px）。
 pub(crate) const ROW_COVER_GAP: f32 = 12.0;
 
@@ -167,9 +168,10 @@ pub(crate) fn track_list(
     on_context: Option<ContextCallback>,
     crumb: Option<ListCrumb>,
     on_crumb_back: impl Fn(&mut App) + 'static,
+    page_title: Option<(&'static str, &'static str)>,
     chrome: ChromeWiring,
 ) -> impl IntoElement {
-    let row_height = px(tokens.row_height);
+    let row_height = px(tokens.list_row_height);
     let tokens = *tokens;
     let item_count = tracks.len();
     let on_play_track: PlayCallback = Arc::new(on_play_track);
@@ -183,6 +185,10 @@ pub(crate) fn track_list(
         .flex()
         .flex_col()
         .bg(tokens.background);
+
+    if let Some((title, subtitle)) = page_title {
+        list = list.child(page_heading(tokens, title, subtitle));
+    }
 
     if let Some(crumb) = crumb {
         match crumb.detail.clone() {
@@ -381,6 +387,42 @@ fn floating_button(
         .child(Icon::default().data(icon).with_size(px(16.0)))
 }
 
+/// 顶层页头：中文主标题 + 英文衬线斜体副标题（原型 `.home-title`）。
+///
+/// 字号走 `font_page_title()`（34）与 `font_page_serif()`（45），字体走
+/// `tokens.font_serif`（探测不到时退回默认字体，仍保留斜体与主色层级）。
+fn page_heading(
+    tokens: ThemeTokens,
+    title: &'static str,
+    subtitle: &'static str,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_end()
+        .gap(px(5.0))
+        .px(px(PAGE_PAD_X))
+        .pt(px(24.0))
+        .pb(px(20.0))
+        .child(
+            div()
+                .text_size(tokens.font_page_title())
+                .font_weight(FontWeight::BOLD)
+                .text_color(tokens.palette.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(tokens.font_page_serif())
+                .font_weight(FontWeight::NORMAL)
+                .italic()
+                .when_some(tokens.font_serif, |this, family| this.font_family(family))
+                .text_color(tokens.palette.accent)
+                .child(subtitle),
+        )
+}
+
 fn crumb_bar(
     tokens: ThemeTokens,
     crumb: ListCrumb,
@@ -432,8 +474,8 @@ fn crumb_bar(
 /// 表头。
 ///
 /// 纯文字列名，**不可点击、没有排序箭头**——排序功能已按用户要求移除，
-/// 列表固定按标题升序（与设计稿 `.tr-head` 一致：Micro 字号、text-3、
-/// 字距 .06em、30px 高、底部 1px 分隔线）。
+/// 列表固定按标题升序（与设计稿 `.tracks-head` 一致：六列 `# / 曲目 · 歌手 /
+/// 专辑 / 时长 / 音质 / 更多`，时长与音质右对齐，底部 1px 分隔线）。
 fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoElement {
     div()
         .w_full()
@@ -442,7 +484,7 @@ fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoEle
         .flex()
         .items_center()
         // 与数据行完全一致的内边距与列距，表头与列内容才能严丝合缝地对齐。
-        // 页面留白（32px）+ 行内留白（12px）两层叠加，与原型 `.pad` + `.tr` 一致。
+        // 页面留白（32px）+ 行内留白（12px）两层叠加，与原型 `.pad` + `.trow` 一致。
         .pl(px(PAGE_PAD_X + ROW_PADDING_X))
         .pr(px(PAGE_PAD_X + ROW_PADDING_RIGHT))
         .gap(px(COL_GAP))
@@ -451,6 +493,7 @@ fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoEle
         .bg(tokens.palette.bg)
         .text_size(tokens.font_micro())
         .text_color(tokens.palette.text_3)
+        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
         // 序号列：设计稿是居中的 `#`。
         .child(div().w(px(COL_INDEX_W)).text_center().child("#"))
         .child(
@@ -466,11 +509,13 @@ fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoEle
                         .w(px(row_cover_size(f32::from(row_height))))
                         .flex_none(),
                 )
-                .child("标题"),
+                .child("曲目 / 歌手"),
         )
         .child(div().w(px(COL_ALBUM_W)).child("专辑"))
         .child(div().w(px(COL_DURATION_W)).text_right().child("时长"))
-        // 行尾操作列：表头留空占位，与数据行对齐。
+        // 音质列：数字徽章，与数据行一样右对齐。
+        .child(div().w(px(COL_QUALITY_W)).text_right().child("音质"))
+        // 行尾更多操作列：表头留空占位，与数据行对齐。
         .child(div().w(px(COL_ACTIONS_W)).flex_none())
 }
 
@@ -482,13 +527,15 @@ mod tests {
 
     #[test]
     fn cover_matches_design_at_default_row_height() {
-        // 设计稿：46px 行高配 34px 封面，上下各留 6px。
+        // 设计稿：58px 行高配 34px 封面，上下各留 12px。
         assert_eq!(row_cover_size(ROW_HEIGHT), ROW_COVER);
     }
 
     #[test]
     fn cover_shrinks_with_row_height_and_never_exceeds_cap() {
-        // 紧凑皮肤 44px 行高：封面跟着缩，不能顶满整行。
+        // Compact 皮肤 46px 列表行高：封面收敛在 34px 以内；
+        // 更矮的行必须跟着缩，不能顶满整行。
+        assert!(row_cover_size(46.0) <= ROW_COVER);
         let compact = row_cover_size(40.0);
         assert!(compact < 40.0, "封面必须比行高矮，否则没有上下留白");
         assert!(compact > 24.0, "封面太小会看不清，{compact} 过小");

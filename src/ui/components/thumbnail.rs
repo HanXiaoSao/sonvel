@@ -8,25 +8,28 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext, BackgroundExecutor, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, ObjectFit, ParentElement, Render, RenderImage,
+    IntoElement, MouseButton, ObjectFit, ParentElement, Render, RenderImage, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Subscription, SvgRenderer, Window, div, img,
     px,
 };
 
 use crate::application::LibraryService;
 use crate::base::id::TrackId;
+use crate::domain::audio_format::QualityTier;
 use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::components::track_list::{
-    COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, PAGE_PAD_X, ROW_COVER_GAP,
-    ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS, row_cover_size,
+    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, COL_QUALITY_W, PAGE_PAD_X,
+    ROW_COVER_GAP, ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS, row_cover_size,
 };
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_time;
 use crate::ui::icons;
 
 /// 行内播放回调类型别名，避免 `Arc<dyn Fn(...)>` 在字段与参数中重复展开。
@@ -329,6 +332,11 @@ impl TrackRowView {
     ) {
         let changed = self.track != track
             || self.tokens.is_dark != tokens.is_dark
+            || self.tokens.row_height != tokens.row_height
+            || self.tokens.list_row_height != tokens.list_row_height
+            || self.tokens.font_scale != tokens.font_scale
+            || self.tokens.font_mono != tokens.font_mono
+            || self.tokens.font_serif != tokens.font_serif
             || self.index != index
             || self.is_current != is_current;
         self.track = track;
@@ -343,15 +351,46 @@ impl TrackRowView {
     }
 }
 
+/// 音质徽章（原型 `.badge` / `.badge.hires`）。
+///
+/// 常态：`line` 描边 + 次文字色 + 等宽小字；Hi-Res：强调色文字 +
+/// `accent_line` 描边 + `accent_soft` 底。高度 19、圆角 4、左右内边距 5。
+fn quality_badge(tokens: ThemeTokens, tier: QualityTier) -> impl IntoElement {
+    let hires = tier == QualityTier::HiRes;
+    div()
+        .flex_none()
+        .h(px(19.0))
+        .px(px(5.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .border(px(1.0))
+        .border_color(if hires {
+            tokens.palette.accent_line
+        } else {
+            tokens.palette.border
+        })
+        .when(hires, |this| this.bg(tokens.palette.accent_soft))
+        .text_size(tokens.font_badge())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if hires {
+            tokens.palette.accent
+        } else {
+            tokens.palette.text_2
+        })
+        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+        .child(tier.label())
+}
+
 impl Render for TrackRowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
-        let height = px(tokens.row_height);
+        let height = px(tokens.list_row_height);
         // 设计稿：行主文本 14px（--fs-body），艺人/专辑 13px（--fs-sm）。
         let text_size = tokens.font_body();
         let muted_size = tokens.font_small();
-        let duration_seconds = self.track.duration.as_secs();
-        let duration = format!("{}:{:02}", duration_seconds / 60, duration_seconds % 60);
+        let duration = format_time(self.track.duration);
         let track_id = self.track.id;
         let on_play = Arc::clone(&self.on_play);
         let on_context = self.on_context.clone();
@@ -413,6 +452,41 @@ impl Render for TrackRowView {
             }
         };
 
+        // 行尾更多操作按钮：原型 `.more-btn`（28×30、圆角 7、常态透明度 .55、
+        // 悬停行内提亮、点击打开曲目菜单）。阻止冒泡，避免触发整行「点击播放」。
+        let more_button = {
+            let more_context = on_context.clone();
+            div()
+                .id(SharedString::from(format!("track-more-{}", track_id.raw())))
+                .flex_none()
+                .w(px(COL_ACTIONS_W))
+                .h(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.0))
+                .opacity(if hovered { 1.0 } else { 0.55 })
+                .text_color(if hovered {
+                    tokens.palette.text
+                } else {
+                    tokens.palette.text_3
+                })
+                .cursor_pointer()
+                .hover(move |style| {
+                    style
+                        .bg(tokens.palette.surface_2)
+                        .text_color(tokens.palette.text)
+                })
+                .tooltip(move |window, cx| Tooltip::new("更多操作").build(window, cx))
+                .on_mouse_down(MouseButton::Left, move |event, window, app| {
+                    app.stop_propagation();
+                    if let Some(handler) = &more_context {
+                        handler(track_id, event.position, window.viewport_size(), app);
+                    }
+                })
+                .child(Icon::default().data(icons::MORE).with_size(px(14.0)))
+        };
+
         let row = div()
             .id(track_id.raw().to_string())
             .w_full()
@@ -424,7 +498,7 @@ impl Render for TrackRowView {
             .pr(px(PAGE_PAD_X + ROW_PADDING_RIGHT))
             // 统一列距：与表头的 `gap` 完全一致，列与列之间的空白才均匀。
             .gap(px(COL_GAP))
-            // 设计稿：整行 6px 圆角，悬浮/当前播放时铺满底色，视觉上是一片圆角色块。
+            // 设计稿：整行 9px 圆角，悬浮/当前播放时铺满底色，视觉上是一片圆角色块。
             .rounded(px(ROW_RADIUS))
             .bg(base_background)
             .on_hover(move |hovered, _, app| {
@@ -503,14 +577,9 @@ impl Render for TrackRowView {
                             ),
                     ),
             )
-            // 音质徽章：独立一格，放在专辑列之前。
-            //
-            // 之前放在标题列内部，会把「歌名 / 艺人」挤到左边、徽章悬在半空，
-            // 而且标题列一拉宽徽章就离专辑越来越远。拆成独立列后，
-            // 各列间距由统一的 `gap` 决定，视觉上均匀。
+            // 专辑列：固定 190px，与表头一致。
             .child(
                 div()
-                    // 专辑列：固定 190px，与表头一致。
                     .w(px(COL_ALBUM_W))
                     .truncate()
                     .text_size(muted_size)
@@ -528,6 +597,18 @@ impl Render for TrackRowView {
                     .text_right()
                     .child(duration),
             )
+            // 音质列：徽章右对齐（原型 `.tr-end .badge`）。
+            .child(
+                div()
+                    .w(px(COL_QUALITY_W))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(quality_badge(tokens, self.track.quality)),
+            )
+            // 行尾更多操作列。
+            .child(more_button)
             .on_click(move |_, _, app| on_play(track_id, app))
             .on_mouse_down(MouseButton::Right, move |event, window, app| {
                 if let Some(handler) = &on_context {
@@ -544,14 +625,24 @@ impl Render for TrackRowView {
         // 可能在同一帧内先后翻转 `hovered`，两行的 key 同时进入「新值」状态，
         // 于是**两行同时播放高亮动画**——表现为「一起闪」。
         //
-        // 现在的做法：悬停态直接切色。行高只有 64px，切换本身就是瞬时的
-        // 指针事件，用户感知不到缺少过渡；换来的是任何滚动/复用场景下
-        // 都不会出现相邻行串色。
+        // 现在的做法：悬停态直接切色。行高只有 58px（Compact 46px），
+        // 切换本身就是瞬时的指针事件，用户感知不到缺少过渡；换来的是任何
+        // 滚动/复用场景下都不会出现相邻行串色。
         let background = if hovered {
             hover_background
         } else {
             base_background
         };
-        row.bg(background).into_any_element()
+        // 行分隔线：原型 `.trow { border-bottom: 1px solid var(--line-soft) }`。
+        // 悬浮 / 当前行底色铺满时隐藏，避免圆角色块底部多出一条线。
+        let separator = if hovered || is_current {
+            tokens.palette.line_soft.opacity(0.0)
+        } else {
+            tokens.palette.line_soft
+        };
+        row.bg(background)
+            .border_b(px(1.0))
+            .border_color(separator)
+            .into_any_element()
     }
 }

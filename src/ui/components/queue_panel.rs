@@ -5,7 +5,6 @@
 //! 不做虚拟化——队列有 `MAX_PLAY_QUEUE = 1000` 上限，实际长度通常只有几十条。
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -16,6 +15,7 @@ use gpui_kit::{
 use crate::base::id::TrackId;
 use crate::domain::track::TrackSummary;
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_time;
 
 /// 点击队列行时的切歌回调。
 pub type QueuePlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
@@ -102,7 +102,7 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
                     .text_size(tokens.font_micro())
                     .text_color(tokens.muted_foreground)
                     .text_right()
-                    .child(format_duration(track.duration)),
+                    .child(format_time(track.duration)),
             )
     });
 
@@ -116,9 +116,4 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
         .flex_col()
         .children(rows)
         .into_any_element()
-}
-
-fn format_duration(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    format!("{}:{:02}", seconds / 60, seconds % 60)
 }

@@ -18,13 +18,23 @@ use crate::base::config::HotkeyAction;
 
 #[derive(Debug)]
 pub enum PlayerCommand {
-    Play(PathBuf),
-    Pause,
-    Resume,
+    Play {
+        session: PlaybackSessionId,
+        path: PathBuf,
+    },
+    Pause {
+        session: PlaybackSessionId,
+    },
+    Resume {
+        session: PlaybackSessionId,
+    },
     Stop,
     SetVolume(f32),
-    Seek(Duration),
-    SeekWithId { position: Duration, request_id: u64 },
+    Seek {
+        session: PlaybackSessionId,
+        position: Duration,
+        request_id: Option<u64>,
+    },
 }
 
 #[derive(Debug)]
@@ -64,11 +74,30 @@ pub enum TrayCommand {
     Quit,
 }
 
+/// UI 发起的一次播放会话。同一曲目重播也换号；0 表示无会话。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PlaybackSessionId(u64);
+
+impl PlaybackSessionId {
+    pub(crate) const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+    pub const fn is_some(self) -> bool {
+        self.0 != 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaybackSnapshot {
     pub status: PlaybackStatus,
     pub position: std::time::Duration,
     pub volume: f32,
+    pub session: PlaybackSessionId,
+    /// Actor 发布的顺序号；旧帧即使同一会话迟到也不能回滚刚 Seek 的位置。
+    pub revision: u64,
 }
 
 impl Default for PlaybackSnapshot {
@@ -77,6 +106,8 @@ impl Default for PlaybackSnapshot {
             status: PlaybackStatus::Stopped,
             position: std::time::Duration::ZERO,
             volume: 1.0,
+            session: PlaybackSessionId::default(),
+            revision: 0,
         }
     }
 }
@@ -93,11 +124,19 @@ pub enum AppEvent {
     /// 播放进度或状态更新。
     PlaybackProgress(PlaybackSnapshot),
     /// 播放状态发生变化。
-    PlaybackStatusChanged(PlaybackStatus),
+    PlaybackStatusChanged {
+        session: PlaybackSessionId,
+        revision: u64,
+        status: PlaybackStatus,
+    },
     /// 当前曲目自然播放结束（不包含用户主动停止）。
-    PlaybackEnded,
+    PlaybackEnded { session: PlaybackSessionId },
     /// 播放失败：UI 据此给出可读提示，而不是静默回到 Stopped。
-    PlaybackFailed { path: PathBuf, reason: String },
+    PlaybackFailed {
+        session: PlaybackSessionId,
+        path: PathBuf,
+        reason: String,
+    },
     /// 系统托盘请求，由 UI 线程处理。
     TrayCommand(TrayCommand),
     /// 全局快捷键按下，由 UI 线程处理。
@@ -110,6 +149,8 @@ pub enum AppEvent {
     },
     /// Actor 已处理一次带请求 ID 的 Seek。
     PlaybackSeekCompleted {
+        session: PlaybackSessionId,
+        revision: u64,
         request_id: u64,
         position: Duration,
         succeeded: bool,

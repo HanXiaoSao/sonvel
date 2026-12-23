@@ -3,6 +3,7 @@
 //! 后台任务只通过事件总线回报结果，绝不直接触达界面。
 
 pub mod library;
+pub mod playlist;
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use crossbeam_channel::Sender;
 use crate::base::bus::{EventReceiver, HotkeyCommand, PlayerCommand};
 
 pub use library::{LibraryError, LibraryService, TrackDetails};
+pub use playlist::{PlaylistError, PlaylistService};
 
 /// 播放能力状态：只在启动时确定一次，运行期不变。
 ///
@@ -40,6 +42,8 @@ impl PlaybackAvailability {
 /// UI 只拿这一份，不再逐个传参；新增服务时只改这里和 `main.rs`。
 pub struct Services {
     pub library: Arc<LibraryService>,
+    /// 歌单服务（SQLite 持久化，按原型数据模型）。
+    pub playlists: Arc<PlaylistService>,
     /// UI 侧用来消费后台事件的接收端（P1.3 接入）。
     pub events: EventReceiver,
     /// UI 到播放 Actor 的命令通道；UI 不持有播放引擎资源。
@@ -56,6 +60,7 @@ pub struct Services {
 impl Services {
     pub fn new(
         library: Arc<LibraryService>,
+        playlists: Arc<PlaylistService>,
         events: EventReceiver,
         player_commands: Sender<PlayerCommand>,
         playback: PlaybackAvailability,
@@ -63,6 +68,7 @@ impl Services {
     ) -> Self {
         Self {
             library,
+            playlists,
             events,
             player_commands,
             playback,

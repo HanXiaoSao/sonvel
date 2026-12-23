@@ -115,7 +115,7 @@ pub(crate) fn detail_header(
                 .when(!is_artist, |this| this.rounded(px(14.0)))
                 .bg(tokens.palette.accent_soft)
                 .text_color(tokens.accent)
-                .text_size(px(44.0))
+                .text_size(tokens.font_page_title())
                 .font_weight(FontWeight::BOLD)
                 .child(initial),
         )
@@ -143,11 +143,12 @@ pub(crate) fn detail_header(
                         .text_color(tokens.accent)
                         .child(label),
                 )
-                // 标题：设计稿艺术家页 36px，专辑页 34px。
+                // 标题：统一使用页头主标题 34px（原型艺术家 36 / 专辑 34，
+                // GPUI 侧按字阶体系统一，避免两套相邻字号）。
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(if is_artist { 36.0 } else { 34.0 }))
+                        .text_size(tokens.font_page_title())
                         .font_weight(FontWeight::BOLD)
                         .text_color(tokens.palette.text)
                         .child(title_owned),

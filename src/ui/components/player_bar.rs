@@ -12,11 +12,11 @@ use gpui_kit::{
     Styled, Window, canvas, div, px, relative,
 };
 
-use crate::base::bus::{PlaybackSnapshot, PlaybackStatus};
+use crate::base::bus::{PlaybackSessionId, PlaybackSnapshot, PlaybackStatus};
 use crate::base::id::TrackId;
 use crate::domain::audio_format::QualityTier;
 use crate::domain::track::TrackSummary;
-use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
+use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::now_playing::cover_art;
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
@@ -28,10 +28,8 @@ type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
 
 /// 播放条高度。进度层叠在顶部，不占布局高度。
 ///
-/// 92px 对齐设计稿的 `--player-h`。比 80px 再高 12px 的收益：
-/// 左侧封面（48px）与右侧音量滑块周围的留白更舒展，三段内容
-/// （曲目信息 / 控制簇 / 音量）各自有独立的呼吸空间。
-const PLAYER_BAR_HEIGHT: f32 = 92.0;
+/// 87px 对齐暖色设计稿的 `.player { height: 87px }`。
+const PLAYER_BAR_HEIGHT: f32 = 87.0;
 
 pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
@@ -46,9 +44,8 @@ pub(crate) struct PlayerBarState {
     is_volume_hovered: bool,
     /// 播放/暂停按钮是否悬停。
     play_hovered: bool,
-    /// 当前悬停的图标按钮 id 与上一个，供悬停渐变使用。
-    hovered_button: Option<&'static str>,
-    previous_button: Option<&'static str>,
+    /// 图标按钮的悬停跟踪器，供悬停渐变使用。
+    hover_tracker: HoverTracker,
 }
 
 impl PlayerBarState {
@@ -62,17 +59,26 @@ impl PlayerBarState {
             volume_preview: None,
             is_volume_hovered: false,
             play_hovered: false,
-            hovered_button: None,
-            previous_button: None,
+            hover_tracker: HoverTracker::default(),
         }
     }
 
-    pub(crate) fn set_current_track(&mut self, track: TrackSummary, cx: &mut Context<Self>) {
+    pub(crate) fn set_current_track(
+        &mut self,
+        track: TrackSummary,
+        session: PlaybackSessionId,
+        cx: &mut Context<Self>,
+    ) {
         self.current_track = Some(track);
         // 换歌时先清掉上一条的音质标签，等异步查询回来再显示，
         // 避免新歌短暂挂着上一首的 HR/SQ 标签。
         self.quality = None;
-        self.snapshot.position = Duration::ZERO;
+        self.snapshot = PlaybackSnapshot {
+            status: PlaybackStatus::Loading,
+            session,
+            revision: 0,
+            ..PlaybackSnapshot::default()
+        };
         let total = self
             .current_track
             .as_ref()
@@ -105,49 +111,95 @@ impl PlayerBarState {
         &mut self,
         snapshot: PlaybackSnapshot,
         cx: &mut Context<Self>,
-    ) {
-        if self.progress.read(cx).is_interaction_locked() {
-            return;
+    ) -> bool {
+        if snapshot.session != self.snapshot.session || snapshot.revision <= self.snapshot.revision
+        {
+            return false;
         }
         let visible_state_changed = self.snapshot.status != snapshot.status
             || self.snapshot.position.as_secs() != snapshot.position.as_secs()
             || self.snapshot.volume != snapshot.volume;
         self.snapshot = snapshot;
+        // ProgressBarState applies the drag/pending-seek preview lock, not the bar:
+        // status and volume stay current while the user is dragging.
         self.update_progress(cx);
         if visible_state_changed {
             cx.notify();
         }
+        true
     }
 
     pub(crate) fn on_seek_completed(
         &mut self,
+        session: PlaybackSessionId,
+        revision: u64,
         request_id: u64,
         position: Duration,
         succeeded: bool,
         cx: &mut Context<Self>,
     ) {
+        if session != self.snapshot.session {
+            return;
+        }
         let total = self
             .current_track
             .as_ref()
             .map_or(Duration::ZERO, |track| track.duration);
+        // Progress sent before/at the seek has not taken effect yet. It may keep
+        // the drag preview locked, but a newer frame (including a mismatched
+        // acknowledgement before its cause) cannot undo a drag the user started later.
         let completed = self.progress.update(cx, |progress, cx| {
             progress.complete_seek(request_id, position, succeeded, cx)
         });
         if completed {
-            if succeeded {
+            if succeeded && revision >= self.snapshot.revision {
                 self.snapshot.position = position.min(total);
+                self.snapshot.revision = revision;
             }
+            // On failure, or a late acknowledgement of an older seek, the snapshot
+            // remains the newest actor-reported one (never the abandoned preview).
+            self.update_progress(cx);
             cx.notify();
         }
     }
 
     pub(crate) fn on_playback_status_changed(
         &mut self,
+        session: PlaybackSessionId,
+        revision: u64,
         status: PlaybackStatus,
         cx: &mut Context<Self>,
     ) {
+        if session != self.snapshot.session || revision <= self.snapshot.revision {
+            return;
+        }
+        self.snapshot.revision = revision;
         if self.snapshot.status != status {
             self.snapshot.status = status;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn on_play_request_failed(
+        &mut self,
+        session: PlaybackSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        if session == self.snapshot.session && self.snapshot.status == PlaybackStatus::Loading {
+            self.snapshot.session = PlaybackSessionId::default();
+            self.snapshot.status = PlaybackStatus::Error;
+            cx.notify();
+        }
+    }
+
+    /// A seek rejected locally never reached the actor. Unlock the preview and
+    /// repaint from the last confirmed playback position (not the drag preview).
+    pub(crate) fn on_seek_send_failed(&mut self, request_id: u64, cx: &mut Context<Self>) {
+        let completed = self
+            .progress
+            .update(cx, |progress, cx| progress.cancel_seek(request_id, cx));
+        self.update_progress(cx);
+        if completed {
             cx.notify();
         }
     }
@@ -167,19 +219,8 @@ impl PlayerBarState {
 
     /// 记录图标按钮的悬停变化。
     pub(crate) fn set_hovered_button(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
-        match id {
-            Some(id) if self.hovered_button != Some(id) => {
-                self.previous_button = self.hovered_button;
-                self.hovered_button = Some(id);
-                cx.notify();
-            }
-            Some(_) => {}
-            None => {
-                if let Some(current) = self.hovered_button.take() {
-                    self.previous_button = Some(current);
-                    cx.notify();
-                }
-            }
+        if self.hover_tracker.update(id) {
+            cx.notify();
         }
     }
 
@@ -222,6 +263,17 @@ impl PlayerBarState {
 
     pub(crate) fn snapshot(&self) -> PlaybackSnapshot {
         self.snapshot
+    }
+
+    #[cfg(test)]
+    pub(crate) fn progress_locked_for_test(&self, cx: &App) -> bool {
+        self.progress.read(cx).is_interaction_locked()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn progress_position_for_test(&self, cx: &App) -> Duration {
+        let total = self.current_track_duration();
+        Duration::from_secs_f64(total.as_secs_f64() * self.progress.read(cx).value_for_test())
     }
 
     pub(crate) fn current_track_duration(&self) -> Duration {
@@ -330,8 +382,7 @@ impl Render for PlayerBarView {
             volume_dragging,
             volume_hovered,
             play_hovered,
-            hovered_button,
-            previous_button,
+            hover_tracker,
         ) = {
             let bar = state.read(cx);
             (
@@ -342,13 +393,12 @@ impl Render for PlayerBarView {
                 bar.is_volume_dragging(),
                 bar.is_volume_hovered(),
                 bar.play_hovered,
-                bar.hovered_button,
-                bar.previous_button,
+                bar.hover_tracker,
             )
         };
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
-        // 48px：播放条 92px 高，封面略过一半，与设计稿的比例一致。
+        // 48px：播放条 87px 高，封面略过一半，与设计稿的比例一致。
         let cover = cover_art(&self.tokens, now_playing, 48.0);
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
@@ -369,8 +419,7 @@ impl Render for PlayerBarView {
             volume_dragging,
             volume_hovered,
             play_hovered,
-            hovered_button,
-            previous_button,
+            hover_tracker,
             move |id, app| {
                 hover_state.update(app, |bar, cx| bar.set_hovered_button(id, cx));
             },
@@ -401,8 +450,7 @@ pub(crate) fn player_bar(
     volume_dragging: bool,
     volume_hovered: bool,
     play_hovered: bool,
-    hovered_button: Option<&'static str>,
-    previous_button: Option<&'static str>,
+    hover_tracker: HoverTracker,
     on_hover_button: impl Fn(Option<&'static str>, &mut App) + 'static,
     play_mode: PlayMode,
     playback_available: bool,
@@ -505,7 +553,7 @@ pub(crate) fn player_bar(
         IconButtonSpec::new_data("player-bar-queue", icons::QUEUE, "播放队列")
             .hit_size(30.0)
             .icon_size(16.0),
-        hover_state_for(hovered_button, previous_button, "player-bar-queue"),
+        hover_tracker.state_for("player-bar-queue"),
         {
             let on_hover_button = std::rc::Rc::clone(&on_hover_button);
             move |hovered, app| {
@@ -527,7 +575,7 @@ pub(crate) fn player_bar(
         IconButtonSpec::new_data("player-bar-immersive", icons::MAXIMIZE, "进入沉浸页")
             .hit_size(30.0)
             .icon_size(16.0),
-        hover_state_for(hovered_button, previous_button, "player-bar-immersive"),
+        hover_tracker.state_for("player-bar-immersive"),
         {
             let on_hover_button = std::rc::Rc::clone(&on_hover_button);
             move |hovered, app| {
@@ -591,7 +639,7 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
                                 .hit_size(34.0)
                                 .icon_size(19.0),
-                            hover_state_for(hovered_button, previous_button, "play-mode"),
+                            hover_tracker.state_for("play-mode"),
                             {
                                 let on_hover_button = std::rc::Rc::clone(&on_hover_button);
                                 move |hovered, app| {
@@ -608,7 +656,7 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
                                 .hit_size(34.0)
                                 .icon_size(19.0),
-                            hover_state_for(hovered_button, previous_button, "previous-track"),
+                            hover_tracker.state_for("previous-track"),
                             {
                                 let on_hover_button = std::rc::Rc::clone(&on_hover_button);
                                 move |hovered, app| {
@@ -651,7 +699,7 @@ pub(crate) fn player_bar(
                             IconButtonSpec::new_data("next-track", icons::SKIP_FORWARD, "下一首")
                                 .hit_size(34.0)
                                 .icon_size(19.0),
-                            hover_state_for(hovered_button, previous_button, "next-track"),
+                            hover_tracker.state_for("next-track"),
                             {
                                 let on_hover_button = std::rc::Rc::clone(&on_hover_button);
                                 move |hovered, app| {
@@ -671,15 +719,17 @@ pub(crate) fn player_bar(
         .relative()
         .h(px(PLAYER_BAR_HEIGHT))
         .w_full()
-        .bg(tokens.status_bar)
+        .bg(tokens.palette.top)
+        .border_t(px(1.0))
+        .border_color(tokens.palette.line_soft)
         .child(
             div()
                 .h_full()
                 .w_full()
                 .flex()
                 .items_center()
-                .px_4()
-                .gap_4()
+                .px(px(25.0))
+                .gap(px(24.0))
                 .child(now_playing_entry)
                 .child(div().flex_1())
                 .child(queue_button)
@@ -918,4 +968,224 @@ fn play_button(
                 el.opacity(from + (to - from) * delta)
             },
         )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::base::id::TrackId;
+    use crate::domain::audio_format::QualityTier;
+    use gpui_kit::AppContext as _;
+
+    fn summary() -> TrackSummary {
+        TrackSummary {
+            id: TrackId::from_raw(1),
+            title: "test".to_owned(),
+            artist: "artist".to_owned(),
+            album: "album".to_owned(),
+            duration: Duration::from_secs(60),
+            favorite: false,
+            quality: QualityTier::Standard,
+        }
+    }
+
+    fn cue(session: u64, revision: u64, status: PlaybackStatus, seconds: u64) -> PlaybackSnapshot {
+        PlaybackSnapshot {
+            status,
+            session: PlaybackSessionId::from_raw(session),
+            revision,
+            position: Duration::from_secs(seconds),
+            volume: 1.0,
+        }
+    }
+
+    fn harness() -> (Entity<PlayerBarState>, gpui_kit::TestAppContext) {
+        let app = gpui_kit::TestAppContext::single();
+        let bar = app.update(|cx| {
+            let progress = cx.new(|_| ProgressBarState::new());
+            cx.new(|cx| {
+                let mut bar = PlayerBarState::new(progress);
+                bar.set_current_track(summary(), PlaybackSessionId::from_raw(1), cx);
+                bar
+            })
+        });
+        (bar, app)
+    }
+
+    #[test]
+    fn loading_rejects_old_session_and_old_revision_frames() {
+        let (bar, app) = harness();
+        let mut results = Vec::new();
+        app.update(|cx| {
+            bar.update(cx, |state, cx| {
+                results
+                    .push(state.on_playback_snapshot(cue(0, 100, PlaybackStatus::Playing, 30), cx));
+                results
+                    .push(state.on_playback_snapshot(cue(2, 100, PlaybackStatus::Playing, 30), cx));
+                results
+                    .push(state.on_playback_snapshot(cue(1, 0, PlaybackStatus::Stopped, 30), cx));
+                let accepted =
+                    state.on_playback_snapshot(cue(1, 3, PlaybackStatus::Playing, 4), cx);
+                assert!(accepted);
+                results.push(accepted);
+                assert!(!state.on_playback_snapshot(cue(1, 3, PlaybackStatus::Playing, 5), cx));
+                assert!(!state.on_playback_snapshot(cue(1, 2, PlaybackStatus::Playing, 20), cx));
+                assert_eq!(state.snapshot.position, Duration::from_secs(4));
+                assert_eq!(state.snapshot.status, PlaybackStatus::Playing);
+                assert!(state.on_playback_snapshot(cue(1, 4, PlaybackStatus::Paused, 10), cx));
+                assert_eq!(state.snapshot.status, PlaybackStatus::Paused);
+                assert_eq!(state.snapshot.position, Duration::from_secs(10));
+            });
+        });
+        assert_eq!(results, vec![false, false, false, true]);
+    }
+
+    #[test]
+    fn seek_failure_unlocks_and_restores_actor_position_not_drag_preview() {
+        let (bar, app) = harness();
+        app.update(|cx| {
+            bar.update(cx, |state, cx| {
+                state.on_playback_snapshot(cue(1, 4, PlaybackStatus::Playing, 20), cx);
+                let request_id = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(40)));
+                // While pending, status still moves but the preview stays at 40s.
+                state.on_playback_snapshot(cue(1, 5, PlaybackStatus::Paused, 21), cx);
+                assert_eq!(state.snapshot.status, PlaybackStatus::Paused);
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    6,
+                    request_id,
+                    Duration::from_secs(40),
+                    false,
+                    cx,
+                );
+                assert_eq!(state.snapshot.position, Duration::from_secs(21));
+                assert!(!state.progress.read(cx).is_interaction_locked());
+                // The next valid frame moves the UI again; no stale ack can undo it.
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    5,
+                    request_id,
+                    Duration::from_secs(40),
+                    false,
+                    cx,
+                );
+                state.on_playback_snapshot(cue(1, 7, PlaybackStatus::Playing, 22), cx);
+                assert_eq!(state.snapshot.position, Duration::from_secs(22));
+                assert!(!state.progress.read(cx).is_interaction_locked());
+            });
+        });
+    }
+
+    #[test]
+    fn consecutive_seeks_are_resolved_independently() {
+        let (bar, app) = harness();
+        app.update(|cx| {
+            bar.update(cx, |state, cx| {
+                state.on_playback_snapshot(cue(1, 4, PlaybackStatus::Playing, 20), cx);
+                let first = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(10)));
+                state.on_playback_snapshot(cue(1, 5, PlaybackStatus::Playing, 20), cx);
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    6,
+                    first,
+                    Duration::from_secs(10),
+                    true,
+                    cx,
+                );
+                assert_eq!(state.snapshot.position, Duration::from_secs(10));
+                let second = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(30)));
+                state.on_playback_snapshot(cue(1, 7, PlaybackStatus::Playing, 11), cx);
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    8,
+                    second,
+                    Duration::from_secs(30),
+                    true,
+                    cx,
+                );
+                assert_eq!(state.snapshot.position, Duration::from_secs(30));
+                assert!(!state.progress.read(cx).is_interaction_locked());
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    9,
+                    first,
+                    Duration::from_secs(10),
+                    true,
+                    cx,
+                );
+                state.on_playback_snapshot(cue(1, 9, PlaybackStatus::Playing, 31), cx);
+                assert_eq!(state.snapshot.position, Duration::from_secs(31));
+            });
+        });
+    }
+
+    #[test]
+    fn local_seek_send_failure_repaints_confirmed_position_and_unlocks_preview() {
+        let (bar, app) = harness();
+        app.update(|cx| {
+            bar.update(cx, |state, cx| {
+                state.on_playback_snapshot(cue(1, 4, PlaybackStatus::Playing, 20), cx);
+                let request_id = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(40)));
+                // The progress bar shows the target while the confirmed snapshot
+                // remains 20s. Sending never happened; only local cancel occurs.
+                state.on_playback_snapshot(cue(1, 5, PlaybackStatus::Playing, 20), cx);
+                assert_eq!(
+                    state.progress_position_for_test(cx),
+                    Duration::from_secs(40)
+                );
+                state.on_seek_send_failed(request_id, cx);
+                assert!(!state.progress.read(cx).is_interaction_locked());
+                assert_eq!(
+                    state.progress_position_for_test(cx),
+                    Duration::from_secs(20),
+                    "cancelled seek must show actor's last confirmed position, not its old drag preview"
+                );
+                assert_eq!(state.snapshot.position, Duration::from_secs(20));
+            });
+        });
+    }
+
+    #[test]
+    fn a_new_pending_seek_is_not_unlocked_by_an_ack_for_the_previous_seek() {
+        let (bar, app) = harness();
+        app.update(|cx| {
+            bar.update(cx, |state, cx| {
+                state.on_playback_snapshot(cue(1, 4, PlaybackStatus::Playing, 20), cx);
+                let first = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(30)));
+                state.on_playback_snapshot(cue(1, 5, PlaybackStatus::Playing, 20), cx);
+                let second = state
+                    .progress
+                    .update(cx, |p, _| p.test_begin_seek(Duration::from_secs(40)));
+                assert_ne!(first, second);
+                state.on_seek_completed(
+                    PlaybackSessionId::from_raw(1),
+                    6,
+                    first,
+                    Duration::from_secs(30),
+                    true,
+                    cx,
+                );
+                assert!(
+                    state.progress.read(cx).is_interaction_locked(),
+                    "old ack must not unlock the new pending seek"
+                );
+                assert_eq!(
+                    state.progress_position_for_test(cx),
+                    Duration::from_secs(40)
+                );
+            });
+        });
+    }
 }

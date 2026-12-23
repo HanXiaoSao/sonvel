@@ -3,12 +3,14 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, RenderImage};
 
-use crate::application::{LibraryError, LibraryService};
-use crate::base::id::TrackId;
+use crate::application::{LibraryError, LibraryService, PlaylistService};
+use crate::base::id::{PlaylistId, TrackId};
+use crate::domain::playlist::{AddTrackOutcome, Playlist, normalize_playlist_name};
 use crate::domain::ports::ScanControl;
 use crate::domain::track::{
     AlbumEntry, ArtistEntry, LibraryStats, TrackFilter, TrackQuery, TrackSort, TrackSummary,
 };
+use crate::ui::components::common::HoverTracker;
 
 /// 一次加载的曲目数。
 ///
@@ -29,13 +31,6 @@ const MAX_PLAY_QUEUE: usize = 1000;
 const SHUFFLE_COOLDOWN: usize = 20;
 /// 随机已播记录的上限。
 const SHUFFLE_RECENT_LIMIT: usize = 64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PanelKind {
-    Hidden,
-    NowPlaying,
-    Queue,
-}
 
 #[cfg(test)]
 mod tests {
@@ -120,7 +115,7 @@ mod tests {
         state.loaded_tracks = Arc::new(vec![track(1), track(2), track(3)]);
         state.play_queue = (*state.loaded_tracks).clone();
         state.queue_index = Some(2);
-        state.current_track_id = Some(TrackId::from_raw(3));
+        state.current_track_id = Some(TrackId::from_raw(1));
 
         assert_eq!(state.next_track_candidate(true), Some(TrackId::from_raw(1)));
     }
@@ -193,6 +188,185 @@ mod tests {
         assert!(!state.is_active_playback_request());
 
         state.active_playback_generation = Some(2);
+        assert!(state.is_active_playback_request());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn playback_count_gate_requires_current_active_playing_session_and_counts_once() {
+        use crate::base::bus::{PlaybackSessionId, PlaybackStatus};
+        use crate::domain::audio_format::AudioFormat;
+        use crate::domain::ports::TrackRepository;
+        use crate::domain::track::TrackMetadata;
+
+        let mut state = state_with_tracks();
+        state.play_request_generation = 2;
+        state.active_playback_generation = Some(2);
+        // Passing only Playing alone is insufficient before the Actor has
+        // accepted/activated the current session.
+        state.active_playback_generation = None;
+        state.record_playback_if_needed(PlaybackSessionId::from_raw(2), PlaybackStatus::Playing);
+        assert_eq!(
+            state.play_counted_session, None,
+            "inactive session cannot count"
+        );
+
+        state.active_playback_generation = Some(2);
+        // Non-Playing states and stale sessions are ignored even when active.
+        for status in [
+            PlaybackStatus::Loading,
+            PlaybackStatus::Paused,
+            PlaybackStatus::Stopped,
+            PlaybackStatus::Error,
+        ] {
+            state.record_playback_if_needed(PlaybackSessionId::from_raw(2), status);
+        }
+        state.record_playback_if_needed(PlaybackSessionId::from_raw(1), PlaybackStatus::Playing);
+        assert_eq!(state.play_counted_session, None);
+
+        // No library service is configured here, so the gate cannot record a
+        // session that was never actually buffered.
+        state.record_playback_if_needed(PlaybackSessionId::from_raw(2), PlaybackStatus::Playing);
+        assert_eq!(state.play_counted_session, None);
+
+        // With the real buffering service, the first Playing counts exactly one.
+        let repository = Arc::new(
+            crate::infrastructure::db::track_repo::SqliteTrackRepository::new({
+                let mut conn = crate::infrastructure::db::connection::open_memory().unwrap();
+                crate::infrastructure::db::migrations::apply(&mut conn).unwrap();
+                conn
+            }),
+        );
+        let metadata = TrackMetadata {
+            path: "state-count.mp3".into(),
+            title: "Count".to_owned(),
+            artist: Some("Artist".to_owned()),
+            album: Some("Album".to_owned()),
+            title_pinyin: String::new(),
+            artist_pinyin: String::new(),
+            album_pinyin: String::new(),
+            album_artist: None,
+            genre: Some("Pop".to_owned()),
+            year: None,
+            track_no: None,
+            disc_no: None,
+            duration_ms: 60_000,
+            bitrate_kbps: None,
+            sample_rate_hz: None,
+            bit_depth: None,
+            channels: None,
+            file_size: 0,
+            modified_at: crate::base::time::Timestamp::EPOCH,
+            format: AudioFormat::Mp3,
+        };
+        repository.upsert_batch(&[metadata]).unwrap();
+        let (events, _) = crate::base::bus::channel();
+        state.library_service = Some(Arc::new(
+            crate::application::LibraryService::new_for_deterministic_counts(
+                repository.clone(),
+                Arc::new(crate::infrastructure::scanner::FsTrackScanner),
+                events,
+            ),
+        ));
+        state.current_track_id = Some(TrackId::from_raw(1));
+        let two = PlaybackSessionId::from_raw(2);
+        state.record_playback_if_needed(two, PlaybackStatus::Playing);
+        assert_eq!(state.play_counted_session, Some(two));
+        state.record_playback_if_needed(two, PlaybackStatus::Playing);
+        state.record_playback_if_needed(two, PlaybackStatus::Paused);
+        state.record_playback_if_needed(two, PlaybackStatus::Playing);
+        let library = state.library_service.clone().unwrap();
+        assert_eq!(
+            library.stats().unwrap().total_plays,
+            0,
+            "still only buffered"
+        );
+        assert_eq!(library.flush_plays().unwrap(), 1);
+        assert_eq!(library.stats().unwrap().total_plays, 1);
+        assert_eq!(
+            repository
+                .find(TrackId::from_raw(1))
+                .unwrap()
+                .unwrap()
+                .play_count,
+            1
+        );
+    }
+
+    #[test]
+    fn named_ended_advances_once_and_foreign_or_failed_events_cannot_start_a_newer_playback() {
+        use crate::base::bus::PlaybackSessionId;
+
+        let mut state = UiState::default();
+        let one = PlaybackSessionId::from_raw(1);
+        let two = PlaybackSessionId::from_raw(2);
+        state.play_request_generation = 2;
+        state.current_track_id = Some(TrackId::from_raw(42));
+        state.active_playback_generation = Some(2);
+        assert!(!state.on_playback_ended(one));
+        assert!(state.is_active_playback_request());
+        assert!(state.on_playback_ended(two));
+        assert!(!state.is_active_playback_request());
+        // A duplicate delivery of the same session cannot advance again.
+        state.active_playback_generation = Some(2);
+        assert!(!state.on_playback_ended(one));
+    }
+
+    #[test]
+    fn foreign_playback_failure_cannot_clear_the_current_request() {
+        use crate::base::bus::PlaybackSessionId;
+
+        let mut state = UiState {
+            play_request_generation: 2,
+            current_track_id: Some(TrackId::from_raw(42)),
+            active_playback_generation: Some(2),
+            ..UiState::default()
+        };
+        assert!(!state.on_playback_failed(PlaybackSessionId::from_raw(1)));
+        assert_eq!(state.active_playback_generation, Some(2));
+        assert!(state.on_playback_failed(PlaybackSessionId::from_raw(2)));
+        assert!(!state.is_active_playback_request());
+    }
+
+    #[test]
+    fn stale_status_cannot_revive_or_clear_the_current_playback() {
+        use crate::base::bus::{PlaybackSessionId, PlaybackStatus};
+
+        let mut state = UiState {
+            play_request_generation: 2,
+            current_track_id: Some(TrackId::from_raw(42)),
+            ..UiState::default()
+        };
+        state.on_playback_status_changed(PlaybackSessionId::from_raw(2), PlaybackStatus::Loading);
+        assert!(
+            !state.is_active_playback_request(),
+            "Loading must not enable the Ended gate"
+        );
+        state.on_playback_status_changed(PlaybackSessionId::from_raw(2), PlaybackStatus::Playing);
+        assert_eq!(state.active_playback_generation, Some(2));
+        state.on_playback_status_changed(PlaybackSessionId::from_raw(1), PlaybackStatus::Error);
+        assert_eq!(
+            state.active_playback_generation,
+            Some(2),
+            "old session's failure must not stop the new song"
+        );
+        state.on_playback_status_changed(PlaybackSessionId::from_raw(2), PlaybackStatus::Stopped);
+        assert!(
+            state.on_playback_ended(PlaybackSessionId::from_raw(2)),
+            "Stopped just before Ended must preserve the automatic advance"
+        );
+        assert!(!state.is_active_playback_request());
+    }
+
+    #[test]
+    fn seeking_does_not_revoke_a_future_natural_end_of_the_same_request() {
+        let mut state = state_with_tracks();
+        state.play_request_generation = 2;
+        state.active_playback_generation = Some(2);
+        state.prepare_manual_seek(11);
+        assert!(state.is_active_playback_request());
+        state.complete_manual_seek(11, false);
+        assert!(state.pending_seek_playback.is_none());
         assert!(state.is_active_playback_request());
     }
 
@@ -295,6 +469,53 @@ mod tests {
             state.active_filter(),
             TrackFilter::Album("Abbey Road".to_owned())
         );
+    }
+
+    #[test]
+    fn playlist_nav_uses_playlist_source_and_clears_on_sidebar() {
+        let mut state = state_with_tracks();
+        // 模拟尚未加载完第一页的曲库状态：歌单页不应触发分页续播。
+        state.current_offset = 0;
+        state.has_total_tracks = false;
+        let playlist_id = crate::base::id::PlaylistId::from_raw(9);
+        state.playlist_tracks = Arc::new(vec![track(3), track(1)]);
+        state.apply_nav(&NavState::Playlist(playlist_id));
+
+        assert_eq!(state.current_nav(), NavState::Playlist(playlist_id));
+        assert_eq!(state.source_tracks().len(), 2);
+        assert!(!state.has_more_tracks());
+        assert_eq!(
+            state.track_summary(TrackId::from_raw(1)).map(|t| t.title),
+            Some("Track 1".to_owned())
+        );
+
+        // 歌单页内切歌：队列按歌单顺序重建；上一首 / 下一首沿用它。
+        state.play_mode = PlayMode::LoopAll;
+        state.current_track_id = Some(TrackId::from_raw(1));
+        state.queue_playlist = Some(playlist_id);
+        state.rebuild_queue(TrackId::from_raw(1));
+        assert_eq!(
+            state
+                .play_queue
+                .iter()
+                .map(|track| track.id)
+                .collect::<Vec<_>>(),
+            vec![TrackId::from_raw(3), TrackId::from_raw(1)]
+        );
+        assert_eq!(state.request_previous_track(), Some(TrackId::from_raw(3)));
+        assert_eq!(
+            state.next_track_candidate(false),
+            Some(TrackId::from_raw(3))
+        );
+
+        // 切回侧栏入口：解除歌单视图，曲目来源回到曲库列表。
+        state.apply_nav(&NavState::Sidebar(SidebarItem::LocalMusic));
+        assert!(state.active_playlist.is_none());
+        assert_eq!(
+            state.current_nav(),
+            NavState::Sidebar(SidebarItem::LocalMusic)
+        );
+        assert_eq!(state.source_tracks().len(), 3);
     }
 
     #[test]
@@ -466,6 +687,8 @@ pub enum NavState {
     Artist(String),
     /// 某张专辑的曲目列表（专辑页的下钻层）。
     Album(String),
+    /// 某个歌单的详情页。
+    Playlist(PlaylistId),
     Settings(SettingsTab),
 }
 
@@ -558,23 +781,64 @@ pub(crate) const SORT_MENU_WIDTH: f32 = 132.0;
 /// 每项高度。
 pub(crate) const SORT_MENU_ITEM_HEIGHT: f32 = 32.0;
 
-/// 曲目行的右键菜单：位置是窗口坐标（像素），已在打开时夹到可见范围内。
+/// 曲目行的更多操作菜单：位置是窗口坐标（像素），已在打开时夹到可见范围内。
 #[derive(Debug, Clone, Copy)]
 pub struct TrackContextMenu {
     pub track_id: TrackId,
     pub x: f32,
     pub y: f32,
+    /// 从歌单详情页打开时记录来源歌单，菜单末尾追加「从此歌单移除」。
+    pub playlist_origin: Option<PlaylistId>,
+    /// 「添加到歌单…」子菜单是否展开（点击切换）。
+    pub submenu_open: bool,
+    /// 打开菜单时的窗口尺寸，用于把右侧子菜单夹在可见范围内。
+    pub viewport_width: f32,
+    pub viewport_height: f32,
 }
 
-/// 右键菜单尺寸与贴边留白。渲染与「打开时夹取」必须用同一组常量，
+/// 歌单条目上的「更多操作」菜单（侧栏更多按钮 / 右键）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PlaylistContextMenu {
+    pub playlist_id: PlaylistId,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// 歌单对话框类型（原型：新建 / 重命名 / 删除）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaylistDialogKind {
+    Create,
+    Rename(PlaylistId),
+    Delete(PlaylistId),
+}
+
+/// 歌单对话框状态：名称输入、删除确认勾选与错误提示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlaylistDialogState {
+    pub kind: PlaylistDialogKind,
+    pub value: String,
+    pub confirmed: bool,
+    pub error: Option<String>,
+    /// 首次渲染时把值写进 InputState 并聚焦；写入后由根视图清掉。
+    pub needs_focus: bool,
+}
+
+/// 曲目菜单尺寸与贴边留白。渲染与「打开时夹取」必须用同一组常量，
 /// 否则菜单会算出窗口内、实际却溢出几个像素。
-pub(crate) const MENU_WIDTH: f32 = 176.0;
-pub(crate) const MENU_HEIGHT: f32 = 72.0;
+///
+/// 宽度对齐原型 `.ctx-menu`（min-width 210px）；高度按最坏情况估算：
+/// 上下留白 10 + 分组标题约 20 + 5 个 32px 项 + 两条分隔线 18 + 歌单来源附加项 41。
+pub(crate) const MENU_WIDTH: f32 = 210.0;
+pub(crate) const MENU_HEIGHT: f32 = 240.0;
+/// 歌单条目「更多操作」菜单尺寸（5 项 + 2 条分隔线）。
+pub(crate) const PLAYLIST_MENU_WIDTH: f32 = 210.0;
+pub(crate) const PLAYLIST_MENU_HEIGHT: f32 = 190.0;
+/// 「添加到歌单」子菜单宽度（原型 `.ctx-submenu { min-width:170px }`）。
+pub(crate) const PLAYLIST_SUBMENU_WIDTH: f32 = 170.0;
 const MENU_MARGIN: f32 = 8.0;
 
 #[derive(Clone)]
 pub struct UiState {
-    pub right_panel: PanelKind,
     pub show_right_panel: bool,
     pub is_immersive: bool,
     /// 快捷键触发的一次性浮层文案。
@@ -589,6 +853,22 @@ pub struct UiState {
     pub nav_history: Vec<NavState>,
     /// 歌手 / 专辑页当前下钻到的具体项；`None` 表示停在列表层。
     pub(crate) browse_focus: Option<BrowseFocus>,
+    /// 全部歌单（按创建顺序），侧栏列表、曲目菜单与歌单页共用。
+    pub(crate) playlists: Arc<Vec<Playlist>>,
+    /// 当前打开的歌单详情页；`Some` 时主内容区渲染歌单页。
+    pub(crate) active_playlist: Option<PlaylistId>,
+    /// 当前歌单详情页的有序曲目（从数据库按加入顺序读取）。
+    pub(crate) playlist_tracks: Arc<Vec<TrackSummary>>,
+    /// 歌单页的页内筛选词（原型「筛选这个歌单」）。
+    pub(crate) playlist_filter: String,
+    /// 当前播放队列是否由某个歌单生成；用于切歌时继续沿用该歌单顺序。
+    queue_playlist: Option<PlaylistId>,
+    playlist_generation: u64,
+    /// 歌单新建 / 重命名 / 删除对话框。
+    pub(crate) playlist_dialog: Option<PlaylistDialogState>,
+    /// 歌单条目的更多操作菜单。
+    pub(crate) playlist_menu: Option<PlaylistContextMenu>,
+    playlist_service: Option<Arc<PlaylistService>>,
     /// 歌手聚合结果。为空且未加载过时由 [`Self::load_browse_entries`] 填充。
     pub(crate) artists: Arc<Vec<ArtistEntry>>,
     pub(crate) albums: Arc<Vec<AlbumEntry>>,
@@ -634,9 +914,8 @@ pub struct UiState {
     temp_playing: Option<TrackId>,
     /// 曲目右键菜单；`None` 表示未打开。
     pub(crate) context_menu: Option<TrackContextMenu>,
-    /// 当前悬停的图标按钮 id 与上一个：供按钮悬停渐变使用。
-    pub(crate) hovered_icon: Option<&'static str>,
-    pub(crate) previous_icon: Option<&'static str>,
+    /// 顶栏图标按钮的悬停跟踪器：供按钮悬停渐变使用。
+    pub(crate) hover_tracker: HoverTracker,
     /// 当前列表窗口。用 `Arc<Vec<_>>` 而不是裸 `Vec`：列表每帧都要把数据交给
     /// `uniform_list` 的 `'static` 闭包，裸 `Vec` 只能整份克隆，Arc 只加引用计数。
     pub(crate) loaded_tracks: Arc<Vec<TrackSummary>>,
@@ -655,6 +934,9 @@ pub struct UiState {
     /// 回来时代次已经变化，旧请求直接丢弃，避免「先点的后播」。
     play_intent_seq: u64,
     active_playback_generation: Option<u64>,
+    /// 已计入播放次数的 Session。只有当前有效会话第一次进入 Playing 时才写入；
+    /// Pause/Resume、Seek、重复进度及旧会话都不会再次计数。
+    play_counted_session: Option<crate::base::bus::PlaybackSessionId>,
     pending_next_track: Option<bool>,
     /// 发起翻页时的队列代次；用户切歌 / 重建队列会推进代次，使旧的等待结果作废。
     pending_page_generation: Option<u64>,
@@ -667,7 +949,6 @@ impl std::fmt::Debug for UiState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("UiState")
-            .field("right_panel", &self.right_panel)
             .field("show_right_panel", &self.show_right_panel)
             .field("is_immersive", &self.is_immersive)
             .field("sidebar_selection", &self.sidebar_selection)
@@ -684,6 +965,8 @@ impl std::fmt::Debug for UiState {
             .field("is_loading_more", &self.is_loading_more)
             .field("is_scanning", &self.is_scanning)
             .field("library_path", &self.library_path)
+            .field("playlists", &self.playlists.len())
+            .field("active_playlist", &self.active_playlist)
             .finish()
     }
 }
@@ -691,7 +974,6 @@ impl std::fmt::Debug for UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            right_panel: PanelKind::NowPlaying,
             show_right_panel: false,
             is_immersive: false,
             osd: None,
@@ -702,6 +984,15 @@ impl Default for UiState {
             settings_tab: SettingsTab::Library,
             nav_history: Vec::new(),
             browse_focus: None,
+            playlists: Arc::new(Vec::new()),
+            active_playlist: None,
+            playlist_tracks: Arc::new(Vec::new()),
+            playlist_filter: String::new(),
+            queue_playlist: None,
+            playlist_generation: 0,
+            playlist_dialog: None,
+            playlist_menu: None,
+            playlist_service: None,
             artists: Arc::new(Vec::new()),
             albums: Arc::new(Vec::new()),
             browse_loaded_for: None,
@@ -726,8 +1017,7 @@ impl Default for UiState {
             temp_queue: Vec::new(),
             temp_playing: None,
             context_menu: None,
-            hovered_icon: None,
-            previous_icon: None,
+            hover_tracker: HoverTracker::default(),
             loaded_tracks: Arc::new(Vec::new()),
             loaded_start: 0,
             total_tracks: 0,
@@ -741,6 +1031,7 @@ impl Default for UiState {
             play_request_generation: 0,
             play_intent_seq: 0,
             active_playback_generation: None,
+            play_counted_session: None,
             pending_next_track: None,
             pending_page_generation: None,
             queue_generation: 0,
@@ -768,16 +1059,529 @@ impl UiState {
         }
     }
 
+    pub(crate) fn set_playlist_service(&mut self, playlist_service: Arc<PlaylistService>) {
+        if self.playlist_service.is_none() {
+            self.playlist_service = Some(playlist_service);
+        }
+    }
+
+    /// 从数据库重新加载歌单列表（启动、增删改后调用）。
+    pub(crate) fn load_playlists(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.playlist_service.clone() else {
+            return;
+        };
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor.spawn(async move { service.list() }).await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(playlists) => state.playlists = Arc::new(playlists),
+                    Err(error) => {
+                        tracing::warn!(error = %error, "failed to load playlists");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 加载某个歌单的有序曲目。代次校验保证快速切换歌单时旧结果不会覆盖新页。
+    pub(crate) fn load_playlist_tracks(&mut self, playlist_id: PlaylistId, cx: &mut Context<Self>) {
+        let Some(service) = self.playlist_service.clone() else {
+            return;
+        };
+        self.playlist_generation = self.playlist_generation.wrapping_add(1);
+        let generation = self.playlist_generation;
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .spawn(async move { service.tracks(playlist_id) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.active_playlist != Some(playlist_id)
+                    || state.playlist_generation != generation
+                {
+                    return;
+                }
+                match result {
+                    Ok(tracks) => state.playlist_tracks = Arc::new(dedup_tracks(&tracks)),
+                    Err(error) => {
+                        tracing::warn!(error = %error, "failed to load playlist tracks");
+                        state.playlist_tracks = Arc::new(Vec::new());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 打开歌单详情页（侧栏点击）。
+    pub(crate) fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.navigate(NavState::Playlist(id), cx);
+        self.close_menus_for_navigation(cx);
+    }
+
+    /// 直接进入歌单页并安装播放队列（从侧栏菜单「播放歌单 / 随机播放」用）。
+    ///
+    /// 曲目已由调用方按歌单顺序取回：这里同步切换页面与数据，不再二次查询。
+    /// 返回第一首曲目 ID；歌单为空时返回 `None`。
+    pub(crate) fn enter_playlist(
+        &mut self,
+        playlist_id: PlaylistId,
+        tracks: Vec<TrackSummary>,
+        shuffle: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<TrackId> {
+        let current = self.current_nav();
+        if current != NavState::Playlist(playlist_id) && self.nav_history.last() != Some(&current) {
+            self.nav_history.push(current);
+            if self.nav_history.len() > NAV_HISTORY_LIMIT {
+                self.nav_history.remove(0);
+            }
+        }
+        self.apply_nav(&NavState::Playlist(playlist_id));
+        self.current_search_query.clear();
+        self.playlist_filter.clear();
+        self.clear_page_state();
+        self.invalidate_pending_page();
+        self.playlist_generation = self.playlist_generation.wrapping_add(1);
+        let deduped = dedup_tracks(&tracks);
+        let first = self.install_playlist_queue(&deduped, shuffle, cx);
+        self.playlist_tracks = Arc::new(deduped);
+        cx.notify();
+        first
+    }
+
+    /// 用给定曲目顺序安装播放队列（歌单页的播放 / 随机播放）。
+    ///
+    /// 歌单内去重后按顺序入队；随机播放只在安装时打乱一次，随后沿用该顺序。
+    pub(crate) fn install_playlist_queue(
+        &mut self,
+        tracks: &[TrackSummary],
+        shuffle: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<TrackId> {
+        let mut queue = dedup_tracks(tracks);
+        if queue.is_empty() {
+            return None;
+        }
+        if shuffle {
+            use rand::seq::SliceRandom as _;
+            queue.shuffle(&mut rand::rng());
+        }
+        let first = queue[0].id;
+        self.play_queue = queue;
+        self.queue_index = Some(0);
+        self.queue_playlist = self.active_playlist;
+        self.pending_next_track = None;
+        self.queue_generation = self.queue_generation.wrapping_add(1);
+        cx.notify();
+        Some(first)
+    }
+
+    /// 把一批曲目追加到播放队列末尾（去重、幂等），返回实际追加数量。
+    pub(crate) fn append_tracks_to_queue(
+        &mut self,
+        tracks: Vec<TrackSummary>,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut added = 0;
+        for track in dedup_tracks(&tracks) {
+            if self.play_queue.iter().any(|item| item.id == track.id) {
+                continue;
+            }
+            self.play_queue.push(track);
+            added += 1;
+        }
+        if added > 0 {
+            self.trim_play_queue();
+            self.queue_generation = self.queue_generation.wrapping_add(1);
+            cx.notify();
+        }
+        added
+    }
+
+    /// 打开歌单条目的更多操作菜单。
+    pub(crate) fn open_playlist_menu(
+        &mut self,
+        playlist_id: PlaylistId,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
+        viewport: gpui_kit::Size<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.playlist_menu = Some(PlaylistContextMenu {
+            playlist_id,
+            x: clamp_menu_axis(
+                f32::from(position.x),
+                f32::from(viewport.width),
+                PLAYLIST_MENU_WIDTH,
+            ),
+            y: clamp_menu_axis(
+                f32::from(position.y),
+                f32::from(viewport.height),
+                PLAYLIST_MENU_HEIGHT,
+            ),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_playlist_menu(&mut self, cx: &mut Context<Self>) {
+        if self.playlist_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 打开新建 / 重命名 / 删除歌单对话框。
+    pub(crate) fn open_playlist_dialog(
+        &mut self,
+        kind: PlaylistDialogKind,
+        cx: &mut Context<Self>,
+    ) {
+        let value = match kind {
+            PlaylistDialogKind::Rename(id) => self
+                .playlists
+                .iter()
+                .find(|playlist| playlist.id == id)
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_default(),
+            PlaylistDialogKind::Create | PlaylistDialogKind::Delete(_) => String::new(),
+        };
+        self.playlist_dialog = Some(PlaylistDialogState {
+            kind,
+            value,
+            confirmed: false,
+            error: None,
+            needs_focus: true,
+        });
+        self.context_menu = None;
+        self.playlist_menu = None;
+        self.album_sort_menu = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_playlist_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.playlist_dialog.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 根视图把输入框初始值写入并聚焦后，清掉一次性标记。
+    pub(crate) fn mark_playlist_dialog_synced(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.playlist_dialog.as_mut()
+            && dialog.needs_focus
+        {
+            dialog.needs_focus = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_playlist_dialog_value(&mut self, value: String, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.playlist_dialog.as_mut()
+            && dialog.value != value
+        {
+            dialog.value = value;
+            dialog.error = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_playlist_dialog_confirm(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.playlist_dialog.as_mut() {
+            dialog.confirmed = !dialog.confirmed;
+            dialog.error = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_track_submenu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.context_menu.as_mut() {
+            menu.submenu_open = !menu.submenu_open;
+            cx.notify();
+        }
+    }
+
+    /// 提交歌单对话框：校验在内存中同步完成，落库放到后台执行。
+    pub(crate) fn submit_playlist_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.playlist_dialog.clone() else {
+            return;
+        };
+        match dialog.kind {
+            PlaylistDialogKind::Create | PlaylistDialogKind::Rename(_) => {
+                let rename_id = match dialog.kind {
+                    PlaylistDialogKind::Rename(id) => Some(id),
+                    _ => None,
+                };
+                let normalized = match normalize_playlist_name(&dialog.value) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        if let Some(current) = self.playlist_dialog.as_mut() {
+                            current.error = Some(error.to_string());
+                        }
+                        cx.notify();
+                        return;
+                    }
+                };
+                let duplicate = self.playlists.iter().any(|playlist| {
+                    Some(playlist.id) != rename_id
+                        && playlist.name.to_lowercase() == normalized.to_lowercase()
+                });
+                if duplicate {
+                    if let Some(current) = self.playlist_dialog.as_mut() {
+                        current.error = Some("已经有一个同名歌单，换个名称吧".to_owned());
+                    }
+                    cx.notify();
+                    return;
+                }
+                let Some(service) = self.playlist_service.clone() else {
+                    if let Some(current) = self.playlist_dialog.as_mut() {
+                        current.error = Some("歌单服务尚未就绪".to_owned());
+                    }
+                    cx.notify();
+                    return;
+                };
+                self.playlist_dialog = None;
+                let requested = normalized;
+                let executor = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let result = executor
+                        .spawn(async move {
+                            match rename_id {
+                                Some(id) => service
+                                    .rename(id, &requested)
+                                    .map(|()| (requested.clone(), false)),
+                                None => service
+                                    .create(&requested)
+                                    .map(|playlist| (playlist.name, true)),
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |state, cx| {
+                        match result {
+                            Ok((name, created)) => {
+                                if created {
+                                    state.push_toast(
+                                        format!("已新建歌单《{name}》 · 右键歌曲即可添加"),
+                                        cx,
+                                    );
+                                } else {
+                                    state.push_toast(format!("歌单已重命名为《{name}》"), cx);
+                                }
+                            }
+                            Err(error) => state.push_toast(error.user_message(), cx),
+                        }
+                        state.load_playlists(cx);
+                        if let Some(id) = state.active_playlist {
+                            state.load_playlist_tracks(id, cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            PlaylistDialogKind::Delete(id) => {
+                if !dialog.confirmed {
+                    if let Some(current) = self.playlist_dialog.as_mut() {
+                        current.error = Some("请先勾选确认，再删除歌单。".to_owned());
+                    }
+                    cx.notify();
+                    return;
+                }
+                let name = self
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist.id == id)
+                    .map(|playlist| playlist.name.clone())
+                    .unwrap_or_default();
+                let Some(service) = self.playlist_service.clone() else {
+                    if let Some(current) = self.playlist_dialog.as_mut() {
+                        current.error = Some("歌单服务尚未就绪".to_owned());
+                    }
+                    cx.notify();
+                    return;
+                };
+                self.playlist_dialog = None;
+                let executor = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let result = executor.spawn(async move { service.delete(id) }).await;
+                    let _ = this.update(cx, |state, cx| {
+                        match result {
+                            Ok(()) => {
+                                state.push_toast(format!("已删除歌单《{name}》"), cx);
+                                if state.active_playlist == Some(id) {
+                                    state.active_playlist = None;
+                                    state.playlist_tracks = Arc::new(Vec::new());
+                                    state.playlist_filter.clear();
+                                    if state.queue_playlist == Some(id) {
+                                        state.queue_playlist = None;
+                                    }
+                                    state.clear_page_state();
+                                    state.load_next_page(cx);
+                                    state.load_title_index(cx);
+                                }
+                                state.load_playlists(cx);
+                            }
+                            Err(error) => {
+                                state.push_toast(error.user_message(), cx);
+                                state.load_playlists(cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// 把曲目加入某歌单（菜单子项「添加到歌单…」）。
+    ///
+    /// 加入前用内存里的歌单与曲目取提示所需的名字；数据库操作在后台完成，
+    /// 重复加入按原型给出「已在歌单中」提示，不视为错误。
+    pub(crate) fn add_track_to_playlist(
+        &mut self,
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.playlist_menu = None;
+        let Some(service) = self.playlist_service.clone() else {
+            self.push_toast("歌单服务尚未就绪", cx);
+            cx.notify();
+            return;
+        };
+        let Some(playlist_name) = self
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id == playlist_id)
+            .map(|playlist| playlist.name.clone())
+        else {
+            self.push_toast("这个歌单已经不在了", cx);
+            cx.notify();
+            return;
+        };
+        let Some(track) = self.track_summary(track_id) else {
+            self.push_toast("这首歌不在当前列表里", cx);
+            cx.notify();
+            return;
+        };
+        let title = track.title;
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .spawn(async move { service.add_track(playlist_id, track_id) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(AddTrackOutcome::Added) => {
+                        state.push_toast(format!("已把《{title}》加入《{playlist_name}》"), cx)
+                    }
+                    Ok(AddTrackOutcome::AlreadyExists) => {
+                        state.push_toast(format!("《{title}》已在《{playlist_name}》中"), cx)
+                    }
+                    Ok(AddTrackOutcome::MissingPlaylist) => {
+                        state.push_toast("这个歌单已经不在了", cx)
+                    }
+                    Ok(AddTrackOutcome::MissingTrack) => state.push_toast("这首歌已不在曲库", cx),
+                    Err(error) => state.push_toast(error.user_message(), cx),
+                }
+                state.load_playlists(cx);
+                if state.active_playlist == Some(playlist_id) {
+                    state.load_playlist_tracks(playlist_id, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 从歌单移除曲目（歌单页曲目菜单的「从此歌单移除」）。
+    pub(crate) fn remove_track_from_playlist(
+        &mut self,
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.playlist_menu = None;
+        let Some(service) = self.playlist_service.clone() else {
+            self.push_toast("歌单服务尚未就绪", cx);
+            cx.notify();
+            return;
+        };
+        let playlist_name = self
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id == playlist_id)
+            .map(|playlist| playlist.name.clone())
+            .unwrap_or_default();
+        let title = self
+            .track_summary(track_id)
+            .map(|track| track.title)
+            .unwrap_or_default();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .spawn(async move { service.remove_track(playlist_id, track_id) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(()) => {
+                        state.push_toast(format!("已从《{playlist_name}》移除《{title}》"), cx)
+                    }
+                    Err(error) => state.push_toast(error.user_message(), cx),
+                }
+                state.load_playlists(cx);
+                if state.active_playlist == Some(playlist_id) {
+                    state.load_playlist_tracks(playlist_id, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_playlist_filter(&mut self, value: String, cx: &mut Context<Self>) {
+        if self.playlist_filter != value {
+            self.playlist_filter = value;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn clear_playlist_filter(&mut self, cx: &mut Context<Self>) {
+        if !self.playlist_filter.is_empty() {
+            self.playlist_filter.clear();
+            cx.notify();
+        }
+    }
+
+    fn close_menus_for_navigation(&mut self, cx: &mut Context<Self>) {
+        let had_menu = self.context_menu.take().is_some() || self.playlist_menu.take().is_some();
+        self.album_sort_menu = None;
+        if had_menu {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn apply_search(&mut self, query: String, cx: &mut Context<Self>) {
         if query == self.current_search_query {
             return;
         }
 
+        // 搜索是全局曲库语义：在歌单页输入搜索词时退出歌单页，回到搜索结果。
+        if !query.trim().is_empty() && self.active_playlist.take().is_some() {
+            self.playlist_tracks = Arc::new(Vec::new());
+            self.playlist_filter.clear();
+        }
         self.current_search_query = query;
         self.invalidate_pending_page();
         self.play_history.clear();
         self.play_queue.clear();
         self.queue_index = None;
+        self.queue_playlist = None;
         Arc::make_mut(&mut self.loaded_tracks).clear();
         self.loaded_start = 0;
         self.total_tracks = 0;
@@ -786,7 +1590,11 @@ impl UiState {
         self.has_total_tracks = false;
         self.library_generation = self.library_generation.wrapping_add(1);
         cx.notify();
-        self.load_next_page(cx);
+        if let Some(playlist_id) = self.active_playlist {
+            self.load_playlist_tracks(playlist_id, cx);
+        } else {
+            self.load_next_page(cx);
+        }
     }
 
     fn trim_loaded_tracks(&mut self) {
@@ -1032,21 +1840,6 @@ impl UiState {
         .detach();
     }
 
-    pub fn toggle_right_panel_visible(&mut self, cx: &mut Context<Self>) {
-        self.show_right_panel = !self.show_right_panel;
-        cx.notify();
-    }
-
-    /// 右侧面板头部的视图切换：正在播放 ↔ 播放队列（不会切到隐藏态）。
-    pub fn toggle_right_panel_view(&mut self, cx: &mut Context<Self>) {
-        self.right_panel = match self.right_panel {
-            PanelKind::Queue => PanelKind::NowPlaying,
-            PanelKind::NowPlaying | PanelKind::Hidden => PanelKind::Queue,
-        };
-        self.show_right_panel = true;
-        cx.notify();
-    }
-
     /// 沉浸页与普通视图之间来回切换。
     /// 启动时带上播放器可用性，避免 UI 在播放器缺失时仍然可点。
     pub fn boot(playback_unavailable: Option<String>) -> Self {
@@ -1114,6 +1907,9 @@ impl UiState {
     }
 
     pub fn current_nav(&self) -> NavState {
+        if let Some(id) = self.active_playlist {
+            return NavState::Playlist(id);
+        }
         match &self.browse_focus {
             Some(BrowseFocus::Artist(name)) => NavState::Artist(name.clone()),
             Some(BrowseFocus::Album(name)) => NavState::Album(name.clone()),
@@ -1173,32 +1969,51 @@ impl UiState {
             NavState::Sidebar(item) => {
                 self.sidebar_selection = *item;
                 self.browse_focus = None;
+                self.active_playlist = None;
             }
             // 下钻到某个歌手 / 专辑：侧栏高亮仍停在入口上，列表按名字过滤。
             NavState::Artist(name) => {
                 self.sidebar_selection = SidebarItem::Artists;
                 self.browse_focus = Some(BrowseFocus::Artist(name.clone()));
+                self.active_playlist = None;
             }
             NavState::Album(name) => {
                 self.sidebar_selection = SidebarItem::Albums;
                 self.browse_focus = Some(BrowseFocus::Album(name.clone()));
+                self.active_playlist = None;
+            }
+            // 歌单页：保留侧栏主入口的选择值，但高亮由 active_playlist 接管。
+            NavState::Playlist(id) => {
+                if self.active_playlist != Some(*id) {
+                    self.playlist_tracks = Arc::new(Vec::new());
+                }
+                self.active_playlist = Some(*id);
+                self.browse_focus = None;
             }
             NavState::Settings(tab) => {
                 self.sidebar_selection = SidebarItem::Settings;
                 self.settings_tab = *tab;
                 self.browse_focus = None;
+                self.active_playlist = None;
             }
         }
     }
 
     fn reset_list_for_navigation(&mut self, cx: &mut Context<Self>) {
+        self.close_menus_for_navigation(cx);
         if !self.current_search_query.is_empty() {
             self.apply_search(String::new(), cx);
             return;
         }
         self.clear_page_state();
+        self.playlist_filter.clear();
         cx.notify();
-        self.load_next_page(cx);
+        if let Some(playlist_id) = self.active_playlist {
+            self.playlist_tracks = Arc::new(Vec::new());
+            self.load_playlist_tracks(playlist_id, cx);
+        } else {
+            self.load_next_page(cx);
+        }
     }
 
     /// 清空分页游标并推进代次，让在途的旧页结果失效。
@@ -1225,8 +2040,13 @@ impl UiState {
         // 曲库内容变了，歌手 / 专辑聚合与统计都过期了：清标记，下次进入重查。
         self.browse_loaded_for = None;
         self.stats = None;
+        self.load_playlists(cx);
         cx.notify();
-        self.load_next_page(cx);
+        if let Some(playlist_id) = self.active_playlist {
+            self.load_playlist_tracks(playlist_id, cx);
+        } else {
+            self.load_next_page(cx);
+        }
         self.load_browse_data(cx);
         self.load_title_index(cx);
     }
@@ -1352,10 +2172,30 @@ impl UiState {
         row.min(self.loaded_tracks.len().saturating_sub(1))
     }
 
+    /// 当前视图的曲目来源：歌单页用歌单有序曲目，其余页面用曲库分页窗口。
+    fn source_tracks(&self) -> &[TrackSummary] {
+        if self.active_playlist.is_some() {
+            &self.playlist_tracks
+        } else {
+            &self.loaded_tracks
+        }
+    }
+
     /// 让队列跟随当前曲目：已在队列里就只挪下标；不在就按当前模式重建。
     ///
     /// 重建只发生在「用户点了队列外的歌」这一种情况，因此翻页加载不会打断正在播放的队列。
+    /// 在歌单页切歌时队列必须来自该歌单（悬停/切页后仍保持歌单顺序）。
     fn sync_queue_with(&mut self, id: TrackId) {
+        if let Some(playlist_id) = self.active_playlist {
+            if self.queue_playlist == Some(playlist_id)
+                && let Some(index) = self.play_queue.iter().position(|track| track.id == id)
+            {
+                self.queue_index = Some(index);
+                return;
+            }
+            self.rebuild_queue(id);
+            return;
+        }
         if let Some(index) = self.play_queue.iter().position(|track| track.id == id) {
             self.queue_index = Some(index);
             return;
@@ -1365,7 +2205,7 @@ impl UiState {
 
     /// 以 `anchor` 为基准重建队列：顺序模式按列表现序，随机模式打乱且 anchor 置顶。
     fn rebuild_queue(&mut self, anchor: TrackId) {
-        let mut queue = (*self.loaded_tracks).clone();
+        let mut queue = self.source_tracks().to_vec();
         if queue.is_empty() {
             self.play_queue.clear();
             self.queue_index = None;
@@ -1382,6 +2222,7 @@ impl UiState {
 
         self.queue_index = queue.iter().position(|track| track.id == anchor);
         self.play_queue = queue;
+        self.queue_playlist = self.active_playlist;
         self.queue_generation = self.queue_generation.wrapping_add(1);
     }
 
@@ -1393,7 +2234,10 @@ impl UiState {
     ) -> u64 {
         self.invalidate_pending_page();
         self.pending_seek_playback = None;
-        self.play_request_generation = self.play_request_generation.wrapping_add(1);
+        self.play_request_generation = self.play_request_generation.checked_add(1).unwrap_or(1);
+        self.active_playback_generation = None;
+        self.play_counted_session = None;
+        self.user_stopped = false;
         // 插播曲目不属于主队列，标记在案，下面不重建队列。
         let is_temp = self.temp_playing == Some(id);
         if is_temp {
@@ -1415,13 +2259,6 @@ impl UiState {
             }
         }
         self.current_track_id = Some(id);
-        // 记一次播放：播放次数 + 最近播放时间，供「最近播放」与「统计」使用。
-        // `mark_played` 只累加内存计数，真正的 SQL 由后台线程攒批写入。
-        if let Some(library_service) = self.library_service.clone()
-            && let Err(error) = library_service.mark_played(id)
-        {
-            tracing::warn!(error = %error, "failed to buffer play count");
-        }
         // 用户主动切歌使正在等待的翻页结果立即失效。
         self.queue_generation = self.queue_generation.wrapping_add(1);
         // 随机模式以洗牌池为准，队列不再代表播放顺序；插播曲目也不属于主队列。
@@ -1479,7 +2316,7 @@ impl UiState {
     }
 
     pub(crate) fn request_previous_track(&mut self) -> Option<TrackId> {
-        if self.loaded_tracks.is_empty() {
+        if self.source_tracks().is_empty() {
             return None;
         }
 
@@ -1487,7 +2324,7 @@ impl UiState {
         // 只能回退到真实播放历史。
         if self.play_mode == PlayMode::Shuffle {
             while let Some(id) = self.play_history.pop() {
-                if self.loaded_tracks.iter().any(|track| track.id == id) {
+                if self.source_tracks().iter().any(|track| track.id == id) {
                     return Some(id);
                 }
             }
@@ -1509,13 +2346,13 @@ impl UiState {
 
         let current_index = self
             .current_track_id
-            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+            .and_then(|id| self.source_tracks().iter().position(|track| track.id == id));
         match current_index {
-            Some(index) if index > 0 => Some(self.loaded_tracks[index - 1].id),
+            Some(index) if index > 0 => Some(self.source_tracks()[index - 1].id),
             Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
-                self.loaded_tracks.last().map(|track| track.id)
+                self.source_tracks().last().map(|track| track.id)
             }
-            None => self.loaded_tracks.first().map(|track| track.id),
+            None => self.source_tracks().first().map(|track| track.id),
             _ => None,
         }
     }
@@ -1590,7 +2427,12 @@ impl UiState {
                 f32::from(viewport.height),
                 MENU_HEIGHT,
             ),
+            playlist_origin: self.active_playlist,
+            submenu_open: false,
+            viewport_width: f32::from(viewport.width),
+            viewport_height: f32::from(viewport.height),
         });
+        self.playlist_menu = None;
         cx.notify();
     }
 
@@ -1599,19 +2441,8 @@ impl UiState {
     /// 只保存「当前 / 上一个」，按钮本身保持无状态：
     /// 上一个 id 用来播放"离开"方向的渐变。
     pub(crate) fn set_hovered_icon(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
-        match id {
-            Some(id) if self.hovered_icon != Some(id) => {
-                self.previous_icon = self.hovered_icon;
-                self.hovered_icon = Some(id);
-                cx.notify();
-            }
-            Some(_) => {}
-            None => {
-                if let Some(current) = self.hovered_icon.take() {
-                    self.previous_icon = Some(current);
-                    cx.notify();
-                }
-            }
+        if self.hover_tracker.update(id) {
+            cx.notify();
         }
     }
 
@@ -1674,7 +2505,7 @@ impl UiState {
         use rand::seq::SliceRandom as _;
 
         let mut pool: Vec<TrackId> = self
-            .loaded_tracks
+            .source_tracks()
             .iter()
             .map(|track| track.id)
             .filter(|id| Some(*id) != anchor)
@@ -1710,7 +2541,7 @@ impl UiState {
     }
 
     fn next_track_candidate(&mut self, automatic: bool) -> Option<TrackId> {
-        if self.loaded_tracks.is_empty() {
+        if self.source_tracks().is_empty() {
             return None;
         }
 
@@ -1743,22 +2574,22 @@ impl UiState {
 
         let current_index = self
             .current_track_id
-            .and_then(|id| self.loaded_tracks.iter().position(|track| track.id == id));
+            .and_then(|id| self.source_tracks().iter().position(|track| track.id == id));
         match current_index {
-            Some(index) if index + 1 < self.loaded_tracks.len() => {
-                Some(self.loaded_tracks[index + 1].id)
+            Some(index) if index + 1 < self.source_tracks().len() => {
+                Some(self.source_tracks()[index + 1].id)
             }
             Some(_) if self.play_mode == PlayMode::LoopAll && !self.has_more_tracks() => {
-                self.loaded_tracks.first().map(|track| track.id)
+                self.source_tracks().first().map(|track| track.id)
             }
             Some(_) => None,
-            None => self.loaded_tracks.first().map(|track| track.id),
+            None => self.source_tracks().first().map(|track| track.id),
         }
     }
 
     fn random_track_except(&self, excluded: Option<TrackId>) -> Option<TrackId> {
         let candidates: Vec<_> = self
-            .loaded_tracks
+            .source_tracks()
             .iter()
             .filter(|track| Some(track.id) != excluded)
             .map(|track| track.id)
@@ -1767,7 +2598,7 @@ impl UiState {
             if excluded.is_some() && self.has_more_tracks() {
                 None
             } else {
-                self.loaded_tracks.first().map(|track| track.id)
+                self.source_tracks().first().map(|track| track.id)
             }
         } else {
             Some(candidates[rand::random_range(0..candidates.len())])
@@ -1775,11 +2606,132 @@ impl UiState {
     }
 
     fn has_more_tracks(&self) -> bool {
+        // 歌单页的曲目一次全部取回，没有分页续播。
+        if self.active_playlist.is_some() {
+            return false;
+        }
         !self.has_total_tracks || self.current_offset < self.total_tracks
     }
 
     pub(crate) fn is_current_play_request(&self, id: TrackId, generation: u64) -> bool {
         self.current_track_id == Some(id) && self.play_request_generation == generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_playback_session_for_test(&mut self, track: i64, session: u64) {
+        self.current_track_id = Some(TrackId::from_raw(track));
+        self.play_request_generation = session;
+        self.active_playback_generation = Some(session);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_seek_count_for_test(&self) -> usize {
+        usize::from(self.pending_seek_playback.is_some())
+    }
+
+    pub(crate) fn playback_session(&self) -> crate::base::bus::PlaybackSessionId {
+        crate::base::bus::PlaybackSessionId::from_raw(self.play_request_generation)
+    }
+
+    pub(crate) fn is_current_playback_session(
+        &self,
+        session: crate::base::bus::PlaybackSessionId,
+    ) -> bool {
+        session.is_some() && session == self.playback_session()
+    }
+
+    pub(crate) fn on_playback_status_changed(
+        &mut self,
+        session: crate::base::bus::PlaybackSessionId,
+        status: crate::base::bus::PlaybackStatus,
+    ) {
+        if !self.is_current_playback_session(session) {
+            return;
+        }
+        match status {
+            crate::base::bus::PlaybackStatus::Playing
+            | crate::base::bus::PlaybackStatus::Paused => {
+                self.active_playback_generation = Some(session.raw());
+            }
+            crate::base::bus::PlaybackStatus::Error => {
+                self.active_playback_generation = None;
+                self.pending_seek_playback = None;
+            }
+            // A natural end emits Stopped immediately before Ended. Keep the
+            // active request until Ended consumes it; Ended clears the marker.
+            crate::base::bus::PlaybackStatus::Stopped
+            | crate::base::bus::PlaybackStatus::Loading => {}
+        }
+    }
+
+    /// 只在当前有效会话第一次出现 Playing 进度时调用一次 `mark_played`。
+    ///
+    /// `active_playback_generation` 证明 Actor 已真正发布过 Playing（选歌、
+    /// Loading、路径失败不会设置它）；`play_counted_session` 则保证同一
+    /// Session 的 Pause→Resume、Seek、重复 Playing 进度最多计数一次。
+    /// 旧 Session 既不等于当前 Session，也过不了 active 校验，因此不会计数。
+    pub(crate) fn record_playback_if_needed(
+        &mut self,
+        session: crate::base::bus::PlaybackSessionId,
+        status: crate::base::bus::PlaybackStatus,
+    ) {
+        if status != crate::base::bus::PlaybackStatus::Playing
+            || !self.is_current_playback_session(session)
+            || !self.is_active_playback_request()
+            || self.play_counted_session == Some(session)
+        {
+            return;
+        }
+        let Some(id) = self.current_track_id else {
+            return;
+        };
+        let Some(library_service) = self.library_service.clone() else {
+            return;
+        };
+        // 先占位再调用，保证即使发生重入或重复进度也最多计数一次。
+        // mark_played 只进入现有 PlayBuffer，不在此处同步写 SQLite。
+        self.play_counted_session = Some(session);
+        if let Err(error) = library_service.mark_played(id) {
+            tracing::warn!(error = %error, "failed to buffer play count");
+        }
+    }
+
+    pub(crate) fn on_playback_failed(
+        &mut self,
+        session: crate::base::bus::PlaybackSessionId,
+    ) -> bool {
+        if !self.is_current_playback_session(session) {
+            return false;
+        }
+        self.active_playback_generation = None;
+        self.pending_seek_playback = None;
+        true
+    }
+
+    pub(crate) fn on_playback_ended(
+        &mut self,
+        session: crate::base::bus::PlaybackSessionId,
+    ) -> bool {
+        if !self.is_active_playback_request() || session != self.playback_session() {
+            return false;
+        }
+        self.active_playback_generation = None;
+        true
+    }
+
+    /// 只给仍为当前请求的发送失败撤销 active；迟到失败不影响新曲。
+    pub(crate) fn mark_play_request_failed(
+        &mut self,
+        id: TrackId,
+        generation: u64,
+    ) -> crate::base::bus::PlaybackSessionId {
+        if self.is_current_play_request(id, generation) {
+            self.active_playback_generation = None;
+            self.pending_seek_playback = None;
+            self.user_stopped = true;
+            return self.playback_session();
+        }
+        crate::base::bus::PlaybackSessionId::default()
     }
 
     /// 登记一次播放意图，返回本次代次。
@@ -1801,25 +2753,14 @@ impl UiState {
         self.loaded_tracks
             .iter()
             .find(|track| track.id == id)
+            .or_else(|| self.playlist_tracks.iter().find(|track| track.id == id))
             .or_else(|| self.play_queue.iter().find(|track| track.id == id))
             .cloned()
-    }
-
-    pub(crate) fn mark_playback_started(&mut self, id: TrackId, generation: u64) {
-        if self.is_current_play_request(id, generation) {
-            self.active_playback_generation = Some(generation);
-            self.pending_seek_playback = None;
-            self.user_stopped = false;
-        }
     }
 
     pub(crate) fn is_active_playback_request(&self) -> bool {
         self.active_playback_generation == Some(self.play_request_generation)
             && self.current_track_id.is_some()
-    }
-
-    pub(crate) fn clear_active_playback(&mut self) {
-        self.active_playback_generation = None;
     }
 
     /// 作废一次「等待翻页后续播」：连带清掉代次，避免旧结果回填。
@@ -1836,7 +2777,6 @@ impl UiState {
 
     pub(crate) fn prepare_manual_seek(&mut self, request_id: u64) {
         self.invalidate_pending_page();
-        self.active_playback_generation = None;
         self.pending_seek_playback = if self.user_stopped {
             None
         } else {
@@ -1845,17 +2785,24 @@ impl UiState {
         };
     }
 
-    pub(crate) fn complete_manual_seek(&mut self, request_id: u64, succeeded: bool) {
-        let Some((pending_id, track_id, generation)) = self.pending_seek_playback else {
-            return;
-        };
-        if pending_id == request_id {
+    pub(crate) fn complete_manual_seek(&mut self, request_id: u64, _succeeded: bool) {
+        if self
+            .pending_seek_playback
+            .is_some_and(|(pending_id, _, _)| pending_id == request_id)
+        {
             self.pending_seek_playback = None;
-            if succeeded {
-                self.mark_playback_started(track_id, generation);
-            }
         }
     }
+}
+
+/// 按曲目 ID 去重并保持首次出现的顺序（歌单播放队列用）。
+fn dedup_tracks(tracks: &[TrackSummary]) -> Vec<TrackSummary> {
+    let mut seen = std::collections::HashSet::new();
+    tracks
+        .iter()
+        .filter(|track| seen.insert(track.id))
+        .cloned()
+        .collect()
 }
 
 /// 把一个坐标轴上的浮层起点夹到窗口内。

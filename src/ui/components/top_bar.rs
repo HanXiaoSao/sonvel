@@ -1,14 +1,14 @@
 //! 窗口顶栏（单行）。
 //!
-//! 对齐设计稿 `01-home` 的 44px 顶栏：一条横贯窗口的细条，
-//! 从左到右依次是「折叠侧栏 · 返回 · 品牌」、窗口级居中的搜索框、
-//! 「主题 · 设置 · 最小化 · 最大化 · 关闭」。
+//! 对齐设计稿的 68px 暖色顶栏：一条横贯窗口的细条，
+//! 从左到右依次是「返回 · 页面名 · 品牌」、窗口级居中的搜索框、
+//! 「主题 · 设置 · 最小化 · 最大化 · 关闭」（侧栏固定常显，无折叠按钮）。
 //!
 //! # 为什么合并成一行
 //!
 //! 之前是两行（34px 标题栏 + 52px 顶栏，共 86px）。两行的唯一理由是
 //! 「搜索框要窗口级居中，而窗口按钮在另一行」——但三段式等宽布局
-//! 本来就够用，两行只是白白吃掉 42px 垂直空间。
+//! 本来就够用，两行只是白白吃掉 42px 垂直空间；暖色外壳定为 68px 单行。
 //!
 //! # 拖动与窗口按钮
 //!
@@ -24,7 +24,7 @@ use gpui_kit::{
     WindowControlArea, div, px,
 };
 
-use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
+use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
@@ -36,8 +36,8 @@ type BackHandler = Box<dyn Fn(&mut Window, &mut App)>;
 /// 按钮悬停变化回调：`Some(id)` 进入，`None` 离开。
 type HoverHandler = Box<dyn Fn(Option<&'static str>, &mut App)>;
 
-/// 顶栏高度（设计稿 `--titlebar-h`）。
-const TOP_BAR_HEIGHT: f32 = 44.0;
+/// 顶栏高度（设计稿 `.topbar { height: 68px }`）。
+const TOP_BAR_HEIGHT: f32 = 68.0;
 /// Windows 窗口按钮的固定宽度。
 const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 const WINDOW_BUTTON_ICON_SIZE: f32 = 14.0;
@@ -62,9 +62,8 @@ pub(crate) struct TopBarState {
     pub settings_active: bool,
     /// 顶栏品牌后显示的当前页面名（设计稿 `tb-page`）。
     pub page_label: String,
-    /// 当前悬停的按钮 id 与上一个，供悬停渐变使用。
-    pub hovered_icon: Option<&'static str>,
-    pub previous_icon: Option<&'static str>,
+    /// 顶栏按钮的悬停跟踪器，供悬停渐变使用。
+    pub hover_tracker: HoverTracker,
 }
 
 /// 顶栏上的全部交互回调。
@@ -87,8 +86,7 @@ pub(crate) fn top_bar(
         is_dark,
         settings_active,
         page_label,
-        hovered_icon,
-        previous_icon,
+        hover_tracker,
     } = state;
     let TopBarActions {
         on_back,
@@ -118,9 +116,11 @@ pub(crate) fn top_bar(
         .flex_none()
         .flex()
         .items_center()
-        .bg(tokens.palette.bg)
+        .gap(px(18.0))
+        .px(px(32.0))
+        .bg(tokens.palette.top)
         .border_b(px(1.0))
-        .border_color(tokens.palette.border)
+        .border_color(tokens.palette.line_soft)
         // ---- 左段：返回 · 页面名 · 品牌 ----
         //
         // **返回键永远是第一个元素**：不管进到哪个页面，它的位置都不变。
@@ -131,14 +131,13 @@ pub(crate) fn top_bar(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .pl(px(8.0))
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-back", IconName::ArrowLeft, "返回上一视图")
                         .enabled(can_back)
-                        .hit_size(28.0)
-                        .icon_size(16.0),
-                    hover_state_for(hovered_icon, previous_icon, "top-bar-back"),
+                        .hit_size(32.0)
+                        .icon_size(17.0),
+                    hover_tracker.state_for("top-bar-back"),
                     {
                         let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
                         move |hovered, app| {
@@ -196,6 +195,9 @@ pub(crate) fn top_bar(
                 .justify_center()
                 .child(
                     div()
+                        .w_full()
+                        .max_w(px(403.0))
+                        .min_w(px(0.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(search_box),
                 ),
@@ -209,9 +211,9 @@ pub(crate) fn top_bar(
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-theme", theme_icon, theme_label)
-                        .hit_size(28.0)
-                        .icon_size(16.0),
-                    hover_state_for(hovered_icon, previous_icon, "top-bar-theme"),
+                        .hit_size(32.0)
+                        .icon_size(17.0),
+                    hover_tracker.state_for("top-bar-theme"),
                     {
                         let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
                         move |hovered, app| {
@@ -223,10 +225,10 @@ pub(crate) fn top_bar(
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-settings", IconName::Settings, "设置")
-                        .hit_size(28.0)
-                        .icon_size(16.0)
+                        .hit_size(32.0)
+                        .icon_size(17.0)
                         .active(settings_active),
-                    hover_state_for(hovered_icon, previous_icon, "top-bar-settings"),
+                    hover_tracker.state_for("top-bar-settings"),
                     {
                         let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
                         move |hovered, app| {

@@ -183,7 +183,7 @@ impl SqliteTrackRepository {
         Ok(())
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Connection>, RepositoryError> {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>, RepositoryError> {
         self.connection
             .lock()
             .map_err(|_| RepositoryError::Unavailable("database mutex poisoned".to_owned()))
@@ -693,7 +693,7 @@ fn count_rows(connection: &Connection) -> Result<i64, RepositoryError> {
         .map_err(map_sqlite_error)
 }
 
-fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
+pub(crate) fn map_summary_row(row: &Row<'_>) -> rusqlite::Result<TrackSummary> {
     let duration_ms = row.get::<_, i64>(4)?;
     let duration_ms = u64::try_from(duration_ms).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(

@@ -8,6 +8,7 @@ use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
 
 use crate::domain::track::LibraryStats;
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::{format_count, format_span};
 
 /// 一格统计卡片的内容。
 struct StatCard {
@@ -142,36 +143,9 @@ fn stat_card(tokens: ThemeTokens, card: StatCard) -> impl IntoElement {
         )
 }
 
-/// 千分位分隔，避免「12345 首」这种需要数位数的数字。
-fn format_count(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, character) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(character);
-    }
-    out
-}
-
-/// 把总时长写成「N 小时 M 分钟」；不足一分钟的显示秒。
-fn format_span(duration: std::time::Duration) -> String {
-    let total_seconds = duration.as_secs();
-    let hours = total_seconds / 3600;
-    let minutes = (total_seconds % 3600) / 60;
-    if hours > 0 {
-        format!("{hours} 小时 {minutes} 分")
-    } else if minutes > 0 {
-        format!("{minutes} 分")
-    } else {
-        format!("{total_seconds} 秒")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{format_count, format_span};
+    use crate::ui::format::{format_count, format_span};
     use std::time::Duration;
 
     #[test]

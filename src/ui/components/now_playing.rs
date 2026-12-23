@@ -101,6 +101,9 @@ pub(crate) fn track_info(
     }
 }
 
+/// 无封面占位音符相对封面边长的比例（跟随封面尺寸，不随字体缩放变化）。
+const COVER_GLYPH_RATIO: f32 = 0.26;
+
 /// 有封面渲染真实图片，无封面渲染暗色渐变占位。
 pub(crate) fn cover_art(tokens: &ThemeTokens, state: &NowPlayingState, size: f32) -> AnyElement {
     let radius = (size * 0.05).clamp(8.0, 20.0);
@@ -133,7 +136,8 @@ pub(crate) fn cover_art(tokens: &ThemeTokens, state: &NowPlayingState, size: f32
             .justify_center()
             .child(
                 div()
-                    .text_size(px(size * 0.26))
+                    // 占位音符随封面几何尺寸等比缩放（不是正文字号，不乘 font_scale）。
+                    .text_size(px(size * COVER_GLYPH_RATIO))
                     .text_color(tokens.muted_foreground.opacity(0.5))
                     .child("♪"),
             )

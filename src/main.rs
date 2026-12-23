@@ -15,11 +15,11 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use gpui_kit::*;
-use sonvel::application::{LibraryService, PlaybackAvailability, Services};
+use sonvel::application::{LibraryService, PlaybackAvailability, PlaylistService, Services};
 use sonvel::base::bus::{self, EventSender};
 use sonvel::base::config::{Config, HotkeyAction};
 use sonvel::domain::error::RepositoryError;
-use sonvel::domain::ports::{ScanControl, TrackRepository, TrackScanner};
+use sonvel::domain::ports::{PlaylistRepository, ScanControl, TrackRepository, TrackScanner};
 use sonvel::infrastructure::db;
 use sonvel::infrastructure::player::{PlayerActor, PlayerHandle};
 use sonvel::infrastructure::scanner::FsTrackScanner;
@@ -116,7 +116,7 @@ fn main() {
             );
 
             // 自绘标题栏：隐藏系统标题栏，拖动与窗口按钮命中区由
-            // ui::components::title_bar 提供。
+            // `ui::components::top_bar` 统一提供（窗口控制沿用系统行为）。
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
                     None,
@@ -199,14 +199,16 @@ fn build_services(
     };
     let hotkey_updates = hotkey_runtime.as_ref().map(HotkeyRuntime::update_sender);
 
-    let repository = db::open_default()?;
-    let repository: Arc<dyn TrackRepository> = Arc::new(repository);
+    let repository = Arc::new(db::open_default()?);
+    let track_repository: Arc<dyn TrackRepository> = repository.clone();
+    let playlist_repository: Arc<dyn PlaylistRepository> = repository;
     let scanner: Arc<dyn TrackScanner> = Arc::new(FsTrackScanner);
     let library = Arc::new(LibraryService::new(
-        Arc::clone(&repository),
+        track_repository,
         scanner,
         events.clone(),
     ));
+    let playlists = Arc::new(PlaylistService::new(playlist_repository));
     // 音频输出失败不阻塞启动：换成「不可用」状态，UI 置灰播放控件并提示。
     let (player_actor, playback, player_commands) = match PlayerActor::spawn(events.clone()) {
         Ok(actor) => {
@@ -233,7 +235,14 @@ fn build_services(
     };
 
     Ok((
-        Services::new(library, receiver, player_commands, playback, hotkey_updates),
+        Services::new(
+            library,
+            playlists,
+            receiver,
+            player_commands,
+            playback,
+            hotkey_updates,
+        ),
         player_actor,
         events,
         hotkey_runtime,

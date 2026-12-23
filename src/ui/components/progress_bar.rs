@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_time;
 
 pub(crate) struct ProgressBarState {
     value: f64,
@@ -91,7 +92,17 @@ impl ProgressBarState {
         Some((position, self.begin_seek(position, cx)))
     }
 
-    pub(crate) fn begin_seek(&mut self, position: Duration, cx: &mut Context<Self>) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn test_begin_seek(&mut self, position: Duration) -> u64 {
+        self.prepare_seek(position)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn value_for_test(&self) -> f64 {
+        self.value
+    }
+
+    fn prepare_seek(&mut self, position: Duration) -> u64 {
         self.next_seek_id = self.next_seek_id.wrapping_add(1);
         if self.next_seek_id == 0 {
             self.next_seek_id = 1;
@@ -104,8 +115,13 @@ impl ProgressBarState {
             (position.as_secs_f64() / self.total.as_secs_f64()).clamp(0.0, 1.0)
         };
         self.pending_seek = Some((self.next_seek_id, previous_value));
-        cx.notify();
         self.next_seek_id
+    }
+
+    pub(crate) fn begin_seek(&mut self, position: Duration, cx: &mut Context<Self>) -> u64 {
+        let request_id = self.prepare_seek(position);
+        cx.notify();
+        request_id
     }
 
     pub(crate) fn complete_seek(
@@ -367,11 +383,6 @@ fn time_bubble(tokens: &ThemeTokens, fraction: f32, total: Duration) -> impl Int
         // 时间码用等宽字体：数字宽度一致，拖动进度时气泡不会左右抖动。
         .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
         .child(label)
-}
-
-fn format_time(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 fn position_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f64 {

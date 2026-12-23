@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
     Render, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
@@ -106,26 +107,34 @@ impl Render for SearchBoxState {
         // 聚焦态要换边框与底色：设计稿 `.field:focus-within`。
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
 
-        // 对齐设计稿 `.field`：34px 高、6px 圆角、surface-2 底、无边框；
-        // 聚焦时边框转 accent-line、底色转 surface。
+        // 对齐暖色设计稿 `.top-search`：36px 高、10px 圆角、field 底、
+        // line 描边；悬停提到 surface，聚焦时转 accent-line 描边。
+        let palette = tokens.palette;
         div()
-            .h(px(34.0))
-            .w(px(360.0))
+            .h(px(36.0))
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .px(px(12.0))
-            .rounded(px(6.0))
+            .gap(px(9.0))
+            .px(px(11.0))
+            .rounded(px(10.0))
             .border(px(1.0))
             .border_color(if focused {
-                tokens.palette.accent.opacity(0.28)
+                palette.accent_line
             } else {
-                gpui_kit::transparent_black()
+                palette.border
             })
             .bg(if focused {
-                tokens.palette.surface
+                palette.surface
             } else {
-                tokens.palette.surface_2
+                palette.field
+            })
+            .when(!focused, |this| {
+                this.hover(move |style| {
+                    style
+                        .bg(palette.surface)
+                        .border_color(palette.border_strong)
+                })
             })
             .text_size(text_size)
             .text_color(tokens.palette.text_3)
@@ -164,6 +173,7 @@ fn kbd_hint(tokens: ThemeTokens, on_click: OpenPaletteHandler) -> impl IntoEleme
         .items_center()
         .justify_center()
         .rounded(px(5.0))
+        .bg(tokens.palette.surface)
         .border(px(1.0))
         .border_color(tokens.palette.border)
         .text_size(tokens.font_micro())

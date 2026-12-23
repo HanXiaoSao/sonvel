@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
-use crate::ui::components::common::{IconButtonSpec, hover_state_for, icon_button};
+use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
 use crate::ui::components::player_bar::PlayerBarView;
@@ -42,9 +42,8 @@ pub struct ImmersiveView {
     /// 底部播放条（含进度条）是否显示；会话内状态，不写配置。
     controls_visible: bool,
     menu_open: bool,
-    /// 悬停中的按钮 id 与上一个，供按钮悬停渐变使用。
-    hovered_button: Option<&'static str>,
-    previous_button: Option<&'static str>,
+    /// 按钮的悬停跟踪器，供悬停渐变使用。
+    hover_tracker: HoverTracker,
 }
 
 impl ImmersiveView {
@@ -70,8 +69,7 @@ impl ImmersiveView {
             on_toggle_display: Arc::new(on_toggle_display),
             controls_visible: true,
             menu_open: false,
-            hovered_button: None,
-            previous_button: None,
+            hover_tracker: HoverTracker::default(),
         }
     }
 
@@ -111,19 +109,8 @@ impl ImmersiveView {
 
     /// 记录按钮悬停变化，只影响按钮底色。
     fn set_hovered_button(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
-        match id {
-            Some(id) if self.hovered_button != Some(id) => {
-                self.previous_button = self.hovered_button;
-                self.hovered_button = Some(id);
-                cx.notify();
-            }
-            Some(_) => {}
-            None => {
-                if let Some(current) = self.hovered_button.take() {
-                    self.previous_button = Some(current);
-                    cx.notify();
-                }
-            }
+        if self.hover_tracker.update(id) {
+            cx.notify();
         }
     }
 
@@ -141,8 +128,7 @@ impl Render for ImmersiveView {
         let toggle_mode = Arc::clone(&self.on_toggle_mode);
         let toggle_display = Arc::clone(&self.on_toggle_display);
 
-        let hovered_button = self.hovered_button;
-        let previous_button = self.previous_button;
+        let hover_tracker = self.hover_tracker;
         let (mode, display) = {
             let config = self.config.read(cx);
             (config.lyrics_mode, config.lyrics_display_mode)
@@ -162,7 +148,7 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-exit", icons::CHEVRON_DOWN, "退出沉浸页")
                     .hit_size(34.0)
                     .icon_size(19.0),
-                hover_state_for(hovered_button, previous_button, "immersive-exit"),
+                hover_tracker.state_for("immersive-exit"),
                 {
                     let this = this.clone();
                     move |hovered, app| {
@@ -190,7 +176,7 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-to-main", icons::ARROW_RIGHT, "返回主界面")
                     .hit_size(34.0)
                     .icon_size(19.0),
-                hover_state_for(hovered_button, previous_button, "immersive-to-main"),
+                hover_tracker.state_for("immersive-to-main"),
                 {
                     let this = this.clone();
                     move |hovered, app| {
@@ -283,7 +269,7 @@ impl Render for ImmersiveView {
                 )
                 .hit_size(34.0)
                 .icon_size(18.0),
-                hover_state_for(hovered_button, previous_button, "immersive-controls-toggle"),
+                hover_tracker.state_for("immersive-controls-toggle"),
                 {
                     let this = this.clone();
                     move |hovered, app| {
@@ -311,7 +297,7 @@ impl Render for ImmersiveView {
                 IconButtonSpec::new_data("immersive-lyrics-menu", icons::TRANSLATE, "歌词显示设置")
                     .hit_size(34.0)
                     .icon_size(18.0),
-                hover_state_for(hovered_button, previous_button, "immersive-lyrics-menu"),
+                hover_tracker.state_for("immersive-lyrics-menu"),
                 {
                     let this = this.clone();
                     move |hovered, app| {

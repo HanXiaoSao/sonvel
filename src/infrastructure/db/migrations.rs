@@ -16,7 +16,7 @@ pub struct Migration {
 }
 
 /// 当前 schema 版本，与 `MIGRATIONS` 最后一项一致。
-pub const LATEST_VERSION: i64 = 5;
+pub const LATEST_VERSION: i64 = 6;
 
 const V1_INITIAL_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -63,6 +63,34 @@ FROM tracks
 WHERE NOT EXISTS (SELECT 1 FROM tracks_fts WHERE tracks_fts.rowid = tracks.id);
 "#;
 
+/// v6：歌单存储（对齐原型 `songPlaylists`：名称 + 主题色 + 有序曲目成员关系）。
+///
+/// - `playlists`：歌单本体；`created_at` 决定侧栏顺序；名称忽略大小写的唯一索引兜底；
+/// - `playlist_tracks`：成员关系用 `position` 记录加入顺序，主键保证同一曲目不重复；
+/// - 外键级联：删除歌单删关系，曲目被扫描清理时也自动移除成员关系，
+///   曲目本身不会因歌单操作被删（`connection.rs` 已开启 `foreign_keys=ON`）。
+const V6_PLAYLIST_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS playlists (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL,
+    tone       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_name_nocase
+    ON playlists (name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_order
+    ON playlist_tracks (playlist_id, position);
+"#;
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -92,6 +120,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 5,
         sql: "",
+    },
+    // v6 歌单存储（按原型 songPlaylists：name + tone + 有序曲目成员关系）。
+    Migration {
+        version: 6,
+        sql: V6_PLAYLIST_SCHEMA,
     },
 ];
 

@@ -5,6 +5,7 @@
 
 pub mod connection;
 pub mod migrations;
+mod playlist_repo;
 pub mod track_repo;
 
 use std::path::Path;

@@ -285,6 +285,29 @@ impl LibraryService {
         }
     }
 
+    /// 保留相同的内存 PlayBuffer 和 `flush_plays` 批量写库语义，但不启动后台
+    /// 计时线程，让测试能确定性地核对“未落盘缓冲”和“最终 SQLite 统计”。
+    #[cfg(test)]
+    pub(crate) fn new_for_deterministic_counts(
+        repository: Arc<dyn TrackRepository>,
+        scanner: Arc<dyn TrackScanner>,
+        events: EventSender,
+    ) -> Self {
+        let play_buffer = Arc::new(PlayBuffer::new());
+        Self {
+            repository,
+            scanner,
+            events,
+            scanning: AtomicBool::new(false),
+            play_buffer,
+            _play_recorder: PlayRecorder {
+                retired: Arc::new(AtomicBool::new(true)),
+                buffer: Arc::new(PlayBuffer::new()),
+                handle: None,
+            },
+        }
+    }
+
     /// 抢占扫描闸门；已有扫描在跑时返回 [`LibraryError::ScanAlreadyRunning`]。
     fn begin_scan(&self) -> Result<ScanGuard<'_>, LibraryError> {
         self.scanning

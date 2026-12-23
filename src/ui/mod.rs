@@ -2,6 +2,7 @@ pub mod actions;
 pub mod app;
 pub mod components;
 pub mod context;
+pub(crate) mod format;
 pub(crate) mod icons;
 pub(crate) mod playback;
 pub mod state;

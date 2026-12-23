@@ -21,11 +21,11 @@ pub struct ThemeTokens {
     pub font_scale: f32,
     pub is_dark: bool,
     pub row_height: f32,
+    /// 曲库列表行高（暖色原型 58px）；队列等紧凑列表仍用 `row_height`。
+    pub list_row_height: f32,
     pub control_style: ControlStyle,
-    pub list_background: Hsla,
     pub sidebar: Hsla,
     pub sidebar_border: Hsla,
-    pub sidebar_foreground: Hsla,
     pub border: Hsla,
     pub muted_foreground: Hsla,
     pub status_bar: Hsla,
@@ -39,8 +39,6 @@ pub struct ThemeTokens {
     pub hover: Hsla,
     pub surface: Hsla,
     pub background: Hsla,
-    pub title_bar: Hsla,
-    pub title_bar_border: Hsla,
     pub input_background: Hsla,
     /// 歌词显示模式（持久化在 Config，这里按帧转发给组件）。
     pub lyrics_mode: LyricsMode,
@@ -58,6 +56,10 @@ pub struct ThemeTokens {
     /// `Copy`（组件按值传递、每帧重建），而 `SharedString` 带引用计数不是 `Copy`。
     /// 等宽字体名来自固定的候选清单，生命周期够用。
     pub font_mono: Option<&'static str>,
+    /// 英文衬线展示字体族，用于页头「中文主标题 + 英文斜体副标题」。
+    ///
+    /// 与 `font_mono` 同样来自静态候选清单；探测不到时为 `None`。
+    pub font_serif: Option<&'static str>,
 }
 
 impl ThemeTokens {
@@ -109,6 +111,21 @@ impl ThemeTokens {
     pub fn font_micro(&self) -> gpui_kit::Pixels {
         self.scaled(crate::ui::theme::type_scale::MICRO)
     }
+
+    /// Badge 8.5：音质徽章、菜单分组标题。
+    pub fn font_badge(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::BADGE)
+    }
+
+    /// 页面主标题 34：音乐库页头（原型 `.home-title` 34/650）。
+    pub fn font_page_title(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::PAGE_TITLE)
+    }
+
+    /// 页头英文衬线副标题 45（原型 `.home-title .serif` 45/400）。
+    pub fn font_page_serif(&self) -> gpui_kit::Pixels {
+        self.scaled(crate::ui::theme::type_scale::PAGE_SERIF)
+    }
 }
 
 pub struct UiContext {
@@ -136,22 +153,21 @@ impl UiContext {
     pub fn tokens(&self, cx: &App) -> ThemeTokens {
         let theme = self.theme.read(cx);
         let is_dark = cx.theme().mode.is_dark();
-        // 配色以设计稿的令牌表为准，而不是 gpui-kit 的默认主题：
-        // 设计稿是「黑白灰 + 单一朱橙强调色」，中性色承担 90% 界面，
-        // 强调色只用于当前播放 / 选中 / 主操作 / 焦点环。
+        // 配色以暖色设计稿 `AppUI/sonvel-warm.html` 的令牌表为准，
+        // 而不是 gpui-kit 的默认主题：暖黑 / 米白底色 + 橄榄绿强调色，
+        // 中性色承担 90% 界面，强调色只用于当前播放 / 选中 / 主操作 / 焦点环。
         // 这里统一从 `palette` 取值，避免各组件再去 `cx.theme()` 里捞色。
         let palette = Palette::for_mode(is_dark);
         ThemeTokens {
             font_scale: theme.font_scale,
             is_dark,
             row_height: theme.row_height,
+            list_row_height: theme.list_row_height,
             control_style: theme.control_style,
-            list_background: palette.bg,
-            sidebar: palette.bg,
-            sidebar_border: palette.border,
-            sidebar_foreground: palette.text,
+            sidebar: palette.bg_sunken,
+            sidebar_border: palette.line_soft,
             border: palette.border,
-            muted_foreground: palette.text_3,
+            muted_foreground: palette.text_2,
             status_bar: palette.bg,
             status_bar_border: palette.border,
             accent: palette.accent,
@@ -163,9 +179,7 @@ impl UiContext {
             hover: palette.surface_hover,
             surface: palette.surface,
             background: palette.bg,
-            title_bar: palette.bg,
-            title_bar_border: palette.border,
-            input_background: palette.surface_2,
+            input_background: palette.field,
             lyrics_mode: self.config.read(cx).lyrics_mode,
             lyrics_display_mode: self.config.read(cx).lyrics_display_mode,
             lyric_active: resolve_lyric_color(
@@ -178,6 +192,7 @@ impl UiContext {
             ),
             palette,
             font_mono: crate::ui::theme::mono_font_family(),
+            font_serif: crate::ui::theme::serif_font_family(),
         }
     }
 }
@@ -192,8 +207,10 @@ impl UiContext {
 pub struct Palette {
     /// 页面底色。
     pub bg: Hsla,
-    /// 下沉区域（侧栏底部、播放条）底色。
+    /// 下沉区域 / 左侧导航底色（设计稿 `--nav`）。
     pub bg_sunken: Hsla,
+    /// 顶栏 / 播放条底色（设计稿 `--top`）。
+    pub top: Hsla,
     /// 卡片 / 面板底色。
     pub surface: Hsla,
     /// 次级面板（选中行、分组头）。
@@ -202,7 +219,11 @@ pub struct Palette {
     pub surface_3: Hsla,
     /// 悬停叠加层。
     pub surface_hover: Hsla,
+    /// 输入框 / 搜索框底色（设计稿 `--field`）。
+    pub field: Hsla,
     pub border: Hsla,
+    /// 轻分隔线（设计稿 `--line-soft`），用于侧栏、顶栏边界等弱分隔。
+    pub line_soft: Hsla,
     /// 强调边框（描边按钮、键帽）。设计稿令牌 `border-strong`。
     pub border_strong: Hsla,
     /// 主文字。
@@ -219,58 +240,70 @@ pub struct Palette {
     pub accent_fg: Hsla,
     /// 强调色的低透明度填充（选中行底色）。
     pub accent_soft: Hsla,
+    /// 强调色描边（搜索框聚焦、选中项描边）。
+    pub accent_line: Hsla,
     /// 危险操作（删除）。
     pub danger: Hsla,
+    /// 危险操作实心按钮上的文字色。
+    pub danger_fg: Hsla,
+    /// 浅色歌单主题色块上的图标/文字色。
+    pub tone_ink: Hsla,
 }
 
 impl Palette {
     /// 按明暗取调色板。
     ///
-    /// 数值直接对应设计稿 `:root[data-theme]` 的变量表。
+    /// 数值对应 `AppUI/sonvel-warm.html` 的 `--bg / --nav / --surface` 等暖色令牌。
     pub fn for_mode(is_dark: bool) -> Self {
         if is_dark {
             Self {
-                bg: hex(0x0B0B0DFF),
-                bg_sunken: hex(0x0E0E10FF),
-                surface: hex(0x141416FF),
-                surface_2: hex(0x1A1A1DFF),
-                surface_3: hex(0x222226FF),
-                // rgba(255,255,255,.055)
-                surface_hover: hex(0xFFFFFF0E),
-                border: hex(0x26262AFF),
-                // 设计稿暗色 border-strong #34343A
-                border_strong: hex(0x34343AFF),
-                text: hex(0xF5F5F7FF),
-                text_2: hex(0x9E9EA8FF),
-                text_3: hex(0x6C6C76FF),
-                text_4: hex(0x4C4C55FF),
-                accent: hex(0xFF6A45FF),
-                accent_fg: hex(0x17110DFF),
-                // rgba(255,106,69,.13)
-                accent_soft: hex(0xFF6A4521),
-                danger: hex(0xFF5F56FF),
+                bg: hex(0x171915FF),
+                bg_sunken: hex(0x1C1F1AFF),
+                top: hex(0x171915FF),
+                surface: hex(0x20241DFF),
+                surface_2: hex(0x272C24FF),
+                surface_3: hex(0x24281FFF),
+                surface_hover: hex(0x272C23FF),
+                field: hex(0x20241DFF),
+                border: hex(0x2E332BFF),
+                line_soft: hex(0x252A22FF),
+                border_strong: hex(0x373E2EFF),
+                text: hex(0xEEEFE3FF),
+                text_2: hex(0x989F91FF),
+                text_3: hex(0x778071FF),
+                text_4: hex(0x8E9783FF),
+                accent: hex(0xD9F273FF),
+                accent_fg: hex(0x202B0DFF),
+                accent_soft: hex(0xD9F2731B),
+                accent_line: hex(0xD9F27347),
+                danger: hex(0xE06C5CFF),
+                danger_fg: hex(0xFFFDF0FF),
+                tone_ink: hex(0x202B0DFF),
             }
         } else {
             Self {
-                bg: hex(0xFFFFFFFF),
-                bg_sunken: hex(0xF6F6F7FF),
-                surface: hex(0xFFFFFFFF),
-                surface_2: hex(0xF4F4F5FF),
-                surface_3: hex(0xEDEDEFFF),
-                // rgba(16,16,18,.045)
-                surface_hover: hex(0x1010120B),
-                border: hex(0xE7E7EAFF),
-                // 设计稿亮色 border-strong #D3D3D9
-                border_strong: hex(0xD3D3D9FF),
-                text: hex(0x101012FF),
-                text_2: hex(0x5F5F68FF),
-                text_3: hex(0x8B8B95FF),
-                text_4: hex(0xB3B3BCFF),
-                accent: hex(0xE14A1BFF),
-                accent_fg: hex(0xFFFFFFFF),
-                // rgba(225,74,27,.09)
-                accent_soft: hex(0xE14A1B17),
-                danger: hex(0xD93025FF),
+                bg: hex(0xF7F5EDFF),
+                bg_sunken: hex(0xEEEDE2FF),
+                top: hex(0xF7F5EDFF),
+                surface: hex(0xFFFEF7FF),
+                surface_2: hex(0xF1EFE3FF),
+                surface_3: hex(0xE8E5D6FF),
+                surface_hover: hex(0xEEEDE0FF),
+                field: hex(0xF0EFE3FF),
+                border: hex(0xD9D7C7FF),
+                line_soft: hex(0xE7E4D7FF),
+                border_strong: hex(0xC9C7B5FF),
+                text: hex(0x20251CFF),
+                text_2: hex(0x687060FF),
+                text_3: hex(0x878E7DFF),
+                text_4: hex(0x707865FF),
+                accent: hex(0x3F5822FF),
+                accent_fg: hex(0xFFFDF0FF),
+                accent_soft: hex(0xE8EFD1FF),
+                accent_line: hex(0xB5C889FF),
+                danger: hex(0xB84432FF),
+                danger_fg: hex(0xFFFDF0FF),
+                tone_ink: hex(0x202B0DFF),
             }
         }
     }

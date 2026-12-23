@@ -9,6 +9,7 @@ pub(crate) mod list_chrome;
 pub(crate) mod lyrics_view;
 pub mod now_playing;
 pub mod player_bar;
+pub(crate) mod playlist_view;
 pub(crate) mod progress_bar;
 pub mod queue_panel;
 pub(crate) mod search_box;

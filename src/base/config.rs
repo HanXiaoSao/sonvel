@@ -117,8 +117,6 @@ pub struct Config {
     pub theme_name: String,
     /// 外观主题：`Dark` / `Light`。
     pub theme: String,
-    pub font_ui: String,
-    pub font_mono: String,
     pub font_scale: f32,
     pub skin_preset: String,
     pub library_paths: Vec<PathBuf>,
@@ -183,8 +181,6 @@ impl Default for Config {
             version: CONFIG_VERSION,
             theme_name: "Ayu Dark".to_owned(),
             theme: "Dark".to_owned(),
-            font_ui: "Microsoft YaHei UI".to_owned(),
-            font_mono: "Cascadia Mono".to_owned(),
             font_scale: 1.0,
             skin_preset: "default".to_owned(),
             library_paths: Vec::new(),

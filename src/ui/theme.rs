@@ -98,24 +98,25 @@ impl SkinPreset {
     pub fn apply(self, theme: &mut AppTheme) {
         match self {
             Self::Default => {
-                theme.list_background = "#17181B".to_owned();
                 theme.control_style = ControlStyle::Rounded;
                 theme.font_scale = 1.0;
-                // 46px：设计稿 `.tr { height:46px }`。34px 封面上下各留 6px，
-                // 一屏能看更多曲目，信息密度更接近专业播放器。
+                // 46px：紧凑列表 / 队列面板的默认行高（设计稿 `.tr { height:46px }`）。
                 theme.row_height = 46.0;
+                // 曲库列表的默认行高对齐暖色原型 `.trow { height:58px }`；
+                // 与 `row_height` 分开，队列面板等紧凑列表仍沿用原高度。
+                theme.list_row_height = 58.0;
             }
             Self::Compact => {
-                theme.list_background = "#17181B".to_owned();
                 theme.control_style = ControlStyle::Minimal;
                 theme.font_scale = 0.9;
                 theme.row_height = 38.0;
+                theme.list_row_height = 46.0;
             }
             Self::HighContrast => {
-                theme.list_background = "#0A0A0C".to_owned();
                 theme.control_style = ControlStyle::Square;
                 theme.font_scale = 1.0;
                 theme.row_height = 46.0;
+                theme.list_row_height = 58.0;
             }
         }
     }
@@ -124,23 +125,23 @@ impl SkinPreset {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppTheme {
-    pub list_background: String,
     pub control_style: ControlStyle,
-    pub font_ui: String,
-    pub font_mono: String,
     pub font_scale: f32,
     pub row_height: f32,
+    /// 曲库列表行高（原型 `.trow { height:58px }`）。
+    ///
+    /// 与 `row_height`（紧凑列表 / 队列面板）分开：暖色原型只把曲目列表
+    /// 行做得更高、更透气，不连带把队列面板也拉高。
+    pub list_row_height: f32,
 }
 
 impl Default for AppTheme {
     fn default() -> Self {
         Self {
-            list_background: "#17181B".to_owned(),
             control_style: ControlStyle::Rounded,
-            font_ui: "Microsoft YaHei UI".to_owned(),
-            font_mono: "Cascadia Mono".to_owned(),
             font_scale: 1.0,
             row_height: 46.0,
+            list_row_height: 58.0,
         }
     }
 }
@@ -221,6 +222,12 @@ pub mod type_scale {
     pub const CAPTION: f32 = 12.0;
     /// 最小文字（分组标签、序号徽章、音质标签）。
     pub const MICRO: f32 = 11.0;
+    /// 微型徽章/分组标题（原型 `.badge` / `.ctx-heading` 8.5px）。
+    pub const BADGE: f32 = 8.5;
+    /// 音乐库页头中文主标题（原型 `.home-title` 34px）。
+    pub const PAGE_TITLE: f32 = 34.0;
+    /// 音乐库页头英文衬线斜体副标题（原型 `.home-title .serif` 45px）。
+    pub const PAGE_SERIF: f32 = 45.0;
 }
 
 /// 按字阶常量算出实际像素尺寸，并乘上用户的字体缩放。
@@ -258,6 +265,10 @@ pub fn apply_theme(cx: &mut App, choice: ThemeChoice) {
 /// 绝不写一个不存在的字体名（那会让整窗文字退化成方框）。
 const PREFERRED_SANS_FONTS: [&str; 3] = ["Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei"];
 const PREFERRED_MONO_FONTS: [&str; 3] = ["JetBrains Mono", "Cascadia Mono", "Consolas"];
+/// 英文衬线展示字体：原型 `--display: Georgia, "Times New Roman", serif`。
+///
+/// 只用于「中文主标题 + 英文衬线斜体副标题」的层级，不替换正文字体。
+const PREFERRED_SERIF_FONTS: [&str; 2] = ["Georgia", "Times New Roman"];
 
 /// 把应用字体写进全局 `Theme`，并返回本次选中的等宽字体名。
 ///
@@ -284,6 +295,10 @@ pub fn install_app_fonts(cx: &mut App) -> Option<&'static str> {
     // 缓存给 `ThemeTokens::tokens()` 用：那里每帧构造 tokens，
     // 不能每次都去枚举系统字体。
     let _ = SELECTED_MONO_FONT.set(mono);
+    // 衬线展示字体只用于英文斜体副标题；探测不到就保留 `None`，
+    // 组件退回默认字体并继续用斜体样式，不会写成不存在的字体名。
+    let serif = pick(&PREFERRED_SERIF_FONTS);
+    let _ = SELECTED_SERIF_FONT.set(serif);
     mono
 }
 
@@ -293,6 +308,14 @@ static SELECTED_MONO_FONT: std::sync::OnceLock<Option<&'static str>> = std::sync
 /// 当前使用的等宽字体名（未探测到则为 `None`，组件退回默认字体）。
 pub fn mono_font_family() -> Option<&'static str> {
     SELECTED_MONO_FONT.get().copied().flatten()
+}
+
+/// 启动时探测到的英文衬线字体名。
+static SELECTED_SERIF_FONT: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+
+/// 当前使用的英文衬线字体名（未探测到则为 `None`，组件退回默认字体）。
+pub fn serif_font_family() -> Option<&'static str> {
+    SELECTED_SERIF_FONT.get().copied().flatten()
 }
 
 /// 两种颜色之间做线性插值。

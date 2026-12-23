@@ -87,3 +87,55 @@ impl AudioOutputPort for RodioAudioOutput {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use rodio::source::Source;
+
+    /// `skip_duration` advances the decoder *before* Sink wraps the source in
+    /// `track_position`. The wrapper's sample counter starts at zero: with a
+    /// 100 Hz mono buffer, pulling 100 samples (one second) after seeking to
+    /// 30 s reports one second, not 31 seconds. The actor must add the target
+    /// offset exactly once. No sound card or real audio decoding is required.
+    #[test]
+    fn track_position_after_skip_starts_at_zero_and_counts_only_elapsed() {
+        let mut source = rodio::buffer::SamplesBuffer::new(1, 100, vec![0.0_f32; 101 * 100])
+            .skip_duration(Duration::from_secs(30))
+            .track_position();
+
+        assert_eq!(source.get_pos(), Duration::ZERO);
+        let pulled = source.by_ref().take(100).count();
+        assert_eq!(pulled, 100);
+        assert_eq!(source.get_pos(), Duration::from_secs(1));
+    }
+
+    /// Same check through the actual Sink wrapper and its local source queue:
+    /// no device, no decoder, just rodio's real `append` + `get_pos` pipeline.
+    #[test]
+    fn sink_after_append_skip_reports_elapsed_not_target_as_position() {
+        let (sink, mut queue) = Sink::new();
+        let samples = vec![0.25_f32; 105_000];
+        let source = rodio::buffer::SamplesBuffer::new(1, 1_000, samples)
+            .skip_duration(Duration::from_secs(30));
+        sink.append(source);
+        // Pull ten seconds of the remaining 75 seconds from the queue. Sink's
+        // periodic access updates its position as samples are consumed.
+        let mut pulled = 0usize;
+        for _ in 0..10_500 {
+            if queue.next().is_some() {
+                pulled += 1;
+            }
+        }
+        assert_eq!(pulled, 10_500);
+        sink.pause();
+        let reported = sink.get_pos();
+        let nearest_second = reported.as_secs();
+        assert_eq!(
+            nearest_second, 10,
+            "Sink must report elapsed 10s, not 30s + 10s, got {reported:?}"
+        );
+    }
+}
