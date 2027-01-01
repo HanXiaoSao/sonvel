@@ -688,6 +688,10 @@ pub enum NavState {
     Artist(String),
     /// 某张专辑的曲目列表（专辑页的下钻层）。
     Album(String),
+    /// 某个流派的曲目列表（流派页的下钻层）。
+    Genre(String),
+    /// 某个文件夹的曲目列表（文件夹页的下钻层）。
+    Folder(String),
     /// 某个歌单的详情页。
     Playlist(PlaylistId),
     Settings(SettingsTab),
@@ -701,65 +705,72 @@ pub enum NavState {
 pub enum BrowseFocus {
     Artist(String),
     Album(String),
+    Genre(String),
+    Folder(String),
 }
 
-/// 聚合查询结果。三类页面共用一个异步任务形状，避免写三个几乎一样的 spawn。
+/// 聚合查询结果。各类页面共用一个异步任务形状，避免写多份几乎一样的 spawn。
 enum BrowseData {
     Artists(Vec<ArtistEntry>),
     Albums(Vec<AlbumEntry>),
+    Genres(Vec<crate::domain::track::GenreEntry>),
+    Folders(Vec<crate::domain::track::FolderEntry>),
     Stats(LibraryStats),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarItem {
     LocalMusic,
-    Artists,
+    Favorites,
     Albums,
-    Recent,
+    Artists,
+    Genres,
+    Folders,
     Statistics,
     Settings,
 }
 
 impl SidebarItem {
-    /// 侧栏「资料库」分组的入口顺序，对齐设计稿 `01-home`：
-    /// 音乐库 → 专辑 → 艺术家 → 最近添加，随后是本项目的收藏与统计。
-    /// 设计稿另有「歌单 / 下载」，前者由侧栏的静态「我的歌单」分组承载，
-    /// 后者暂无真实数据源，不放入口以免做成点不动的空壳。
-    pub const ALL: [Self; 5] = [
+    /// 侧栏主入口顺序（AppUI v1）：发现（首页 / 我的收藏）→ 资料库（专辑 / 歌手 / 流派 / 文件夹 / 统计）；
+    /// 设置固定在底部。
+    pub const ALL: [Self; 7] = [
         Self::LocalMusic,
+        Self::Favorites,
         Self::Albums,
         Self::Artists,
-        Self::Recent,
+        Self::Genres,
+        Self::Folders,
         Self::Statistics,
     ];
 
+    /// 属于「发现」分组的入口，其余主入口归入「资料库」分组。
+    pub fn is_discover(self) -> bool {
+        matches!(self, Self::LocalMusic | Self::Favorites)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::LocalMusic => "音乐库",
-            Self::Artists => "艺术家",
+            Self::LocalMusic => "首页",
+            Self::Favorites => "我的收藏",
+            Self::Artists => "歌手",
             Self::Albums => "专辑",
-            Self::Recent => "最近添加",
+            Self::Genres => "流派",
+            Self::Folders => "文件夹",
             Self::Statistics => "统计",
             Self::Settings => "设置",
         }
     }
 
     /// 侧栏图标（内联 Lucide 路径）。
-    ///
-    /// 用内联 SVG 而不是 `IconName`：设计稿的图标集合与资源库白名单不完全重合，
-    /// 内联能保证每个入口都有对应图形，也不会为几个图标把整套资源塞进二进制。
     pub fn icon(self) -> &'static [u8] {
         use crate::ui::icons;
         match self {
-            // 音乐库：音符
-            Self::LocalMusic => icons::MUSIC,
-            // 歌手：人像
+            Self::LocalMusic => icons::HOME,
+            Self::Favorites => icons::HEART,
             Self::Artists => icons::USER,
-            // 专辑：唱片
             Self::Albums => icons::DISC,
-            // 最近播放：时钟
-            Self::Recent => icons::CLOCK,
-            // 统计：柱状图
+            Self::Genres => icons::GENRE,
+            Self::Folders => icons::FOLDER,
             Self::Statistics => icons::CHART,
             Self::Settings => icons::SETTINGS,
         }
@@ -873,7 +884,9 @@ pub struct UiState {
     /// 歌手聚合结果。为空且未加载过时由 [`Self::load_browse_entries`] 填充。
     pub(crate) artists: Arc<Vec<ArtistEntry>>,
     pub(crate) albums: Arc<Vec<AlbumEntry>>,
-    /// 聚合数据的加载状态：避免每次切回歌手页都重跑 GROUP BY。
+    pub(crate) genres: Arc<Vec<crate::domain::track::GenreEntry>>,
+    pub(crate) folders: Arc<Vec<crate::domain::track::FolderEntry>>,
+    /// 聚合数据的加载状态：避免每次切回入口都重跑聚合查询。
     browse_loaded_for: Option<SidebarItem>,
     /// 统计页数据；`None` 表示还没加载。
     pub(crate) stats: Option<LibraryStats>,
@@ -996,6 +1009,8 @@ impl Default for UiState {
             playlist_service: None,
             artists: Arc::new(Vec::new()),
             albums: Arc::new(Vec::new()),
+            genres: Arc::new(Vec::new()),
+            folders: Arc::new(Vec::new()),
             browse_loaded_for: None,
             stats: None,
             title_index: Arc::new(Vec::new()),
@@ -1660,10 +1675,12 @@ impl UiState {
         match &self.browse_focus {
             Some(BrowseFocus::Artist(name)) => return TrackFilter::Artist(name.clone()),
             Some(BrowseFocus::Album(name)) => return TrackFilter::Album(name.clone()),
+            Some(BrowseFocus::Genre(name)) => return TrackFilter::Genre(name.clone()),
+            Some(BrowseFocus::Folder(path)) => return TrackFilter::Folder(path.clone()),
             None => {}
         }
         match self.sidebar_selection {
-            SidebarItem::Recent => TrackFilter::PlayedOnly,
+            SidebarItem::Favorites => TrackFilter::FavoriteOnly,
             _ => TrackFilter::All,
         }
     }
@@ -1914,6 +1931,8 @@ impl UiState {
         match &self.browse_focus {
             Some(BrowseFocus::Artist(name)) => NavState::Artist(name.clone()),
             Some(BrowseFocus::Album(name)) => NavState::Album(name.clone()),
+            Some(BrowseFocus::Genre(name)) => NavState::Genre(name.clone()),
+            Some(BrowseFocus::Folder(path)) => NavState::Folder(path.clone()),
             None if self.sidebar_selection == SidebarItem::Settings => {
                 NavState::Settings(self.settings_tab)
             }
@@ -1972,7 +1991,7 @@ impl UiState {
                 self.browse_focus = None;
                 self.active_playlist = None;
             }
-            // 下钻到某个歌手 / 专辑：侧栏高亮仍停在入口上，列表按名字过滤。
+            // 下钻到某个歌手 / 专辑 / 流派 / 文件夹：侧栏高亮仍停在入口上，列表按条件过滤。
             NavState::Artist(name) => {
                 self.sidebar_selection = SidebarItem::Artists;
                 self.browse_focus = Some(BrowseFocus::Artist(name.clone()));
@@ -1981,6 +2000,16 @@ impl UiState {
             NavState::Album(name) => {
                 self.sidebar_selection = SidebarItem::Albums;
                 self.browse_focus = Some(BrowseFocus::Album(name.clone()));
+                self.active_playlist = None;
+            }
+            NavState::Genre(name) => {
+                self.sidebar_selection = SidebarItem::Genres;
+                self.browse_focus = Some(BrowseFocus::Genre(name.clone()));
+                self.active_playlist = None;
+            }
+            NavState::Folder(path) => {
+                self.sidebar_selection = SidebarItem::Folders;
+                self.browse_focus = Some(BrowseFocus::Folder(path.clone()));
                 self.active_playlist = None;
             }
             // 歌单页：保留侧栏主入口的选择值，但高亮由 active_playlist 接管。
@@ -2067,6 +2096,52 @@ impl UiState {
         self.navigate(NavState::Album(name), cx);
     }
 
+    /// 进入某个流派的曲目列表。
+    pub(crate) fn open_genre(&mut self, name: String, cx: &mut Context<Self>) {
+        self.navigate(NavState::Genre(name), cx);
+    }
+
+    /// 进入某个文件夹的曲目列表。
+    pub(crate) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        self.navigate(NavState::Folder(path), cx);
+    }
+
+    /// 收藏写入成功后同步内存中的列表 / 歌单副本，只重绘受影响的列表。
+    pub(crate) fn set_local_favorite(
+        &mut self,
+        id: TrackId,
+        favorite: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        for track in Arc::make_mut(&mut self.loaded_tracks).iter_mut() {
+            if track.id == id && track.favorite != favorite {
+                track.favorite = favorite;
+                changed = true;
+            }
+        }
+        for track in Arc::make_mut(&mut self.playlist_tracks).iter_mut() {
+            if track.id == id && track.favorite != favorite {
+                track.favorite = favorite;
+                changed = true;
+            }
+        }
+        for track in self.play_queue.iter_mut().chain(self.temp_queue.iter_mut()) {
+            if track.id == id && track.favorite != favorite {
+                track.favorite = favorite;
+                changed = true;
+            }
+        }
+        if changed {
+            self.pending_toast = Some(if favorite {
+                "已添加到我的收藏".to_owned()
+            } else {
+                "已取消收藏".to_owned()
+            });
+            cx.notify();
+        }
+    }
+
     /// 按当前侧栏入口预取聚合数据（歌手 / 专辑 / 统计）。
     ///
     /// 只在该入口第一次进入时查一次：分组聚合是整表扫描，切来切去反复跑
@@ -2075,8 +2150,10 @@ impl UiState {
         let target = self.sidebar_selection;
         let needs_artists = target == SidebarItem::Artists;
         let needs_albums = target == SidebarItem::Albums;
+        let needs_genres = target == SidebarItem::Genres;
+        let needs_folders = target == SidebarItem::Folders;
         let needs_stats = target == SidebarItem::Statistics;
-        if !needs_artists && !needs_albums && !needs_stats {
+        if !needs_artists && !needs_albums && !needs_genres && !needs_folders && !needs_stats {
             return;
         }
         if self.browse_loaded_for == Some(target) {
@@ -2097,6 +2174,12 @@ impl UiState {
                     }
                     if needs_albums {
                         return library_service.albums().map(BrowseData::Albums);
+                    }
+                    if needs_genres {
+                        return library_service.genres().map(BrowseData::Genres);
+                    }
+                    if needs_folders {
+                        return library_service.folders().map(BrowseData::Folders);
                     }
                     // 播放次数是攒批写的（最多晚一个窗口），统计页前先落盘，
                     // 否则用户刚听的那几首不会计入。
@@ -2126,6 +2209,8 @@ impl UiState {
         match data {
             BrowseData::Artists(artists) => self.artists = Arc::new(artists),
             BrowseData::Albums(albums) => self.albums = Arc::new(albums),
+            BrowseData::Genres(genres) => self.genres = Arc::new(genres),
+            BrowseData::Folders(folders) => self.folders = Arc::new(folders),
             BrowseData::Stats(stats) => self.stats = Some(stats),
         }
     }

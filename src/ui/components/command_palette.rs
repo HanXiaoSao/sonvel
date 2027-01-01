@@ -40,7 +40,7 @@ pub enum PaletteCommand {
     GoLibrary,
     GoAlbums,
     GoArtists,
-    GoRecent,
+    GoFavorites,
     GoStatistics,
     GoSettings,
     // 播放
@@ -91,11 +91,11 @@ const COMMANDS: [CommandSpec; 16] = [
         keywords: "yishujia ysj ysj artist singer",
     },
     CommandSpec {
-        command: PaletteCommand::GoRecent,
+        command: PaletteCommand::GoFavorites,
         group: "导航",
-        label: "前往 最近添加",
-        icon: icons::CLOCK,
-        keywords: "zuijin zj zjtj recent",
+        label: "前往 我的收藏",
+        icon: icons::HEART,
+        keywords: "shoucang sc wdsc favorites",
     },
     CommandSpec {
         command: PaletteCommand::GoStatistics,

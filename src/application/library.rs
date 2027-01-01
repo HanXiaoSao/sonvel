@@ -13,7 +13,7 @@ use crate::base::time::Timestamp;
 use crate::domain::audio_format::QualityTier;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::ports::{IndexedFile, ScanControl, ScanReport, TrackRepository, TrackScanner};
-use crate::domain::track::{AlbumEntry, ArtistEntry, LibraryStats};
+use crate::domain::track::{AlbumEntry, ArtistEntry, FolderEntry, GenreEntry, LibraryStats};
 use crate::domain::track::{
     Track, TrackFilter, TrackQuery, TrackSummary, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
 };
@@ -399,6 +399,14 @@ impl LibraryService {
     /// 曲库里的专辑列表。
     pub fn albums(&self) -> Result<Vec<AlbumEntry>, LibraryError> {
         Ok(self.repository.albums()?)
+    }
+
+    pub fn genres(&self) -> Result<Vec<GenreEntry>, LibraryError> {
+        Ok(self.repository.genres()?)
+    }
+
+    pub fn folders(&self) -> Result<Vec<FolderEntry>, LibraryError> {
+        Ok(self.repository.folders()?)
     }
 
     /// 曲库总览。

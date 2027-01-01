@@ -15,8 +15,8 @@ use crate::domain::audio_format::QualityTier;
 use crate::domain::error::{RepositoryError, ScannerError};
 use crate::domain::playlist::{AddTrackOutcome, Playlist};
 use crate::domain::track::{
-    AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
-    TrackSummary,
+    AlbumEntry, ArtistEntry, FolderEntry, GenreEntry, LibraryStats, Track, TrackFilter,
+    TrackMetadata, TrackQuery, TrackSummary,
 };
 
 /// 一次批量写入的结果，用于扫描完成后回报进度。
@@ -105,6 +105,12 @@ pub trait TrackRepository: Send + Sync {
 
     /// 曲库里出现过的专辑（含曲目数）。
     fn albums(&self) -> Result<Vec<AlbumEntry>, RepositoryError>;
+
+    /// 曲库里出现过的流派（含曲目数与歌手数），按曲目数降序。
+    fn genres(&self) -> Result<Vec<GenreEntry>, RepositoryError>;
+
+    /// 曲库里曲目所在的父目录聚合（含曲目数与总大小），按曲目数降序。
+    fn folders(&self) -> Result<Vec<FolderEntry>, RepositoryError>;
 
     /// 曲库总览。
     fn stats(&self) -> Result<LibraryStats, RepositoryError>;

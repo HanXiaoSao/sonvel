@@ -110,9 +110,14 @@ pub fn sidebar(
         .px(px(SIDEBAR_PAD_X))
         .gap(px(2.0));
 
-    column = column.child(group_label(tokens, "资料库", "你的曲库"));
+    column = column.child(group_label(tokens, "发现", "Discover"));
 
+    let mut showing_library_group = false;
     for item in SidebarItem::ALL {
+        if !item.is_discover() && !showing_library_group {
+            column = column.child(group_label(tokens, "资料库", "Library"));
+            showing_library_group = true;
+        }
         let handler = Rc::clone(&on_select);
         // 歌单页时主入口不高亮（原型 `active` 为空）。
         let is_selected = active_playlist.is_none() && selected == item;
@@ -390,7 +395,8 @@ fn group_label(tokens: ThemeTokens, label: &'static str, hint: &'static str) -> 
         .items_center()
         .justify_between()
         .px(px(12.0))
-        .pb(px(9.0))
+        .pt(px(8.0))
+        .pb(px(6.0))
         .text_size(tokens.font_micro())
         .text_color(tokens.palette.text_3)
         .child(div().child(label))

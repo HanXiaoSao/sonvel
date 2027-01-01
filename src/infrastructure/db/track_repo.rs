@@ -18,8 +18,8 @@ use crate::domain::audio_format::{AudioFormat, QualityTier};
 use crate::domain::error::RepositoryError;
 use crate::domain::ports::{IndexedFile, TrackRepository, UpsertOutcome};
 use crate::domain::track::{
-    AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
-    TrackSort, TrackSummary, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
+    AlbumEntry, ArtistEntry, FolderEntry, GenreEntry, LibraryStats, Track, TrackFilter,
+    TrackMetadata, TrackQuery, TrackSort, TrackSummary, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
 };
 use crate::infrastructure::db::connection::map_sqlite_error;
 
@@ -589,6 +589,80 @@ impl TrackRepository for SqliteTrackRepository {
             .map_err(map_sqlite_error)
     }
 
+    fn genres(&self) -> Result<Vec<GenreEntry>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT genre, COUNT(*), \
+                        COUNT(DISTINCT CASE WHEN artist IS NOT NULL AND artist <> '' THEN artist END) \
+                 FROM tracks \
+                 WHERE genre IS NOT NULL AND genre <> '' \
+                 GROUP BY genre \
+                 ORDER BY COUNT(*) DESC, genre COLLATE NOCASE ASC",
+            )
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(GenreEntry {
+                    name: row.get(0)?,
+                    track_count: row.get::<_, i64>(1)?.max(0) as u32,
+                    artist_count: row.get::<_, i64>(2)?.max(0) as u32,
+                })
+            })
+            .map_err(map_sqlite_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(map_sqlite_error)
+    }
+
+    fn folders(&self) -> Result<Vec<FolderEntry>, RepositoryError> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare("SELECT path, file_size FROM tracks")
+            .map_err(map_sqlite_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(map_sqlite_error)?;
+
+        let mut grouped: HashMap<String, (u32, u64)> = HashMap::new();
+        for row in rows {
+            let (path, file_size) = row.map_err(map_sqlite_error)?;
+            let parent = Path::new(&path).parent().unwrap_or_else(|| Path::new(""));
+            let key = normalize_path(parent);
+            let key = if key.is_empty() { ".".to_owned() } else { key };
+            let entry = grouped.entry(key).or_insert((0, 0));
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = entry
+                .1
+                .saturating_add(u64::try_from(file_size).unwrap_or(0));
+        }
+
+        let mut entries: Vec<FolderEntry> = grouped
+            .into_iter()
+            .map(|(path, (track_count, total_bytes))| {
+                let name = Path::new(&path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| path.clone());
+                FolderEntry {
+                    path,
+                    name,
+                    track_count,
+                    total_bytes,
+                }
+            })
+            .collect();
+        entries.sort_by(|left, right| {
+            right
+                .track_count
+                .cmp(&left.track_count)
+                .then_with(|| left.path.to_lowercase().cmp(&right.path.to_lowercase()))
+        });
+        Ok(entries)
+    }
+
     fn stats(&self) -> Result<LibraryStats, RepositoryError> {
         let connection = self.lock()?;
         let (tracks, duration_ms, favorites, played, plays) = connection
@@ -838,6 +912,19 @@ fn filter_clause(filter: &TrackFilter) -> (String, Vec<Value>) {
             " WHERE album = ?1".to_owned(),
             vec![Value::Text(name.clone())],
         ),
+        TrackFilter::Genre(name) => (
+            " WHERE genre = ?1".to_owned(),
+            vec![Value::Text(name.clone())],
+        ),
+        TrackFilter::Folder(directory) => {
+            let base = directory.trim_end_matches(['\\', '/']);
+            let prefix = format!("{base}\\");
+            let pattern = format!("{}%", escape_like(&prefix));
+            (
+                " WHERE path LIKE ?1 ESCAPE '\\'".to_owned(),
+                vec![Value::Text(pattern)],
+            )
+        }
         TrackFilter::FavoriteOnly => (" WHERE favorite = 1".to_owned(), Vec::new()),
         TrackFilter::PlayedOnly => (" WHERE last_played_at IS NOT NULL".to_owned(), Vec::new()),
     }

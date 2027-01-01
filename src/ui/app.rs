@@ -721,9 +721,9 @@ impl Root {
                     state.select_sidebar(SidebarItem::Artists, cx)
                 });
             }
-            PaletteCommand::GoRecent => {
+            PaletteCommand::GoFavorites => {
                 self.context.ui.update(cx, |state, cx| {
-                    state.select_sidebar(SidebarItem::Recent, cx)
+                    state.select_sidebar(SidebarItem::Favorites, cx)
                 });
             }
             PaletteCommand::GoStatistics => {
@@ -1157,7 +1157,7 @@ impl Root {
                 let ui = self.context.ui.read(cx);
                 let mut counts = vec![(SidebarItem::LocalMusic, ui.total_tracks)];
                 if let Some(stats) = ui.stats {
-                    counts.push((SidebarItem::Recent, stats.played as usize));
+                    counts.push((SidebarItem::Favorites, stats.favorites as usize));
                 }
                 counts
             };
@@ -1218,7 +1218,7 @@ impl Root {
     /// 主内容区：设置页、歌手 / 专辑 / 统计页，或曲目列表。
     fn render_main_content(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         // 先把选择读出来：`read` 的守卫不能在 match 分支里存活，否则下面借不到 `cx`。
-        let (selected, browse_focus, active_playlist, artists, albums, stats) = {
+        let (selected, browse_focus, active_playlist, artists, albums, genres, folders, stats) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.sidebar_selection,
@@ -1226,6 +1226,8 @@ impl Root {
                 ui.active_playlist,
                 ui.artists.clone(),
                 ui.albums.clone(),
+                ui.genres.clone(),
+                ui.folders.clone(),
                 ui.stats,
             )
         };
@@ -1375,8 +1377,43 @@ impl Root {
                 .into_any_element()
             }
 
+            SidebarItem::Genres => {
+                let genre_ui = self.context.ui.clone();
+                crate::ui::components::browse_views::genre_page(
+                    &tokens,
+                    &genres,
+                    move |name, app| {
+                        genre_ui.update(app, |state, cx| state.open_genre(name, cx));
+                    },
+                )
+                .into_any_element()
+            }
+            SidebarItem::Folders => {
+                let folder_ui = self.context.ui.clone();
+                crate::ui::components::browse_views::folder_page(
+                    &tokens,
+                    &folders,
+                    move |path, app| {
+                        folder_ui.update(app, |state, cx| state.open_folder(path, cx));
+                    },
+                )
+                .into_any_element()
+            }
             SidebarItem::Statistics => statistics_view(&tokens, stats).into_any_element(),
             _ => self.render_track_list(tokens, cx),
+        }
+    }
+
+    /// 收藏切换回调：写库成功后只更新内存副本并提示。
+    fn favorite_callback(&self) -> impl Fn(TrackId, bool, &mut App) + 'static {
+        let ui = self.context.ui.clone();
+        let services = self.context.services.clone();
+        move |id, favorite, app| match services.library.set_favorite(id, favorite) {
+            Ok(()) => ui.update(app, |state, cx| state.set_local_favorite(id, favorite, cx)),
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to update favorite");
+                ui.update(app, |state, cx| state.push_toast("更新收藏失败", cx));
+            }
         }
     }
 
@@ -1577,6 +1614,25 @@ impl Root {
                     }),
                 }
             }
+            BrowseFocus::Genre(name) => ListCrumb {
+                back_label: "← 全部流派",
+                title: name.clone(),
+                count: tracks.len(),
+                detail: None,
+            },
+            BrowseFocus::Folder(path) => {
+                let name = path
+                    .rsplit(['\\', '/'])
+                    .find(|part| !part.is_empty())
+                    .unwrap_or(path.as_str())
+                    .to_owned();
+                ListCrumb {
+                    back_label: "← 全部文件夹",
+                    title: name,
+                    count: tracks.len(),
+                    detail: None,
+                }
+            }
         });
         let crumb_ui = self.context.ui.clone();
         let on_crumb_back = move |app: &mut App| {
@@ -1589,8 +1645,8 @@ impl Root {
         // 只在下钻 / 搜索之外显示，避免搜索结果上方出现与内容不符的标题。
         let page_title = if search_query.trim().is_empty() && browse_focus.is_none() {
             match sidebar_selection {
-                SidebarItem::LocalMusic => Some(("全部歌曲", "all songs")),
-                SidebarItem::Recent => Some(("最近添加", "recently added")),
+                SidebarItem::LocalMusic => Some(("发现音乐", "discover")),
+                SidebarItem::Favorites => Some(("我的收藏", "favorites")),
                 _ => None,
             }
         } else {
@@ -1652,6 +1708,7 @@ impl Root {
             self.thumbnail_store.clone(),
             &self.track_scroll,
             on_play_track,
+            self.favorite_callback(),
             {
                 // 菜单尺寸在打开时就按窗口夹好：点列表最底下那首歌也不会弹到窗口外。
                 let on_context: ContextCallback = std::sync::Arc::new(
@@ -1908,6 +1965,7 @@ impl Root {
                 self.thumbnail_store.clone(),
                 &self.playlist_scroll,
                 on_play_track,
+                self.favorite_callback(),
                 {
                     let on_context: ContextCallback = std::sync::Arc::new(
                         move |id: TrackId,

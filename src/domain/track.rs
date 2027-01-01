@@ -81,6 +81,10 @@ pub enum TrackFilter {
     Keyword(String),
     Artist(String),
     Album(String),
+    /// 流派精确匹配（流派详情页）。
+    Genre(String),
+    /// 指定目录（含子目录）下的曲目（文件夹详情页）。
+    Folder(String),
     FavoriteOnly,
     /// 只包含播过的曲目（「最近播放」用，配合 `TrackSort::LastPlayedDesc`）。
     PlayedOnly,
@@ -115,6 +119,26 @@ pub struct ArtistEntry {
     ///
     /// 歌手没有独立头像，用其曲目的内嵌封面充当，与专辑卡片保持一致的取图方式。
     pub cover_track_id: Option<TrackId>,
+}
+
+/// 流派聚合项（流派页用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenreEntry {
+    pub name: String,
+    pub track_count: u32,
+    /// 该流派下出现过的不同歌手数（空歌手不计）。
+    pub artist_count: u32,
+}
+
+/// 文件夹聚合项（文件夹页用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// 规范化后的目录路径。
+    pub path: String,
+    /// 目录显示名（最后一段）。
+    pub name: String,
+    pub track_count: u32,
+    pub total_bytes: u64,
 }
 
 /// 专辑聚合项（浏览页用）。

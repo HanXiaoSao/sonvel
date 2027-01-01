@@ -489,8 +489,8 @@ mod tests {
     use crate::domain::error::RepositoryError;
     use crate::domain::ports::{IndexedFile, TrackRepository, UpsertOutcome};
     use crate::domain::track::{
-        AlbumEntry, ArtistEntry, LibraryStats, Track, TrackFilter, TrackMetadata, TrackQuery,
-        TrackSummary,
+        AlbumEntry, ArtistEntry, FolderEntry, GenreEntry, LibraryStats, Track, TrackFilter,
+        TrackMetadata, TrackQuery, TrackSummary,
     };
     use crate::infrastructure::scanner::FsTrackScanner;
     use gpui_kit::{AppContext as _, TestAppContext};
@@ -568,6 +568,12 @@ mod tests {
         }
         fn albums(&self) -> Result<Vec<AlbumEntry>, RepositoryError> {
             self.inner.albums()
+        }
+        fn genres(&self) -> Result<Vec<GenreEntry>, RepositoryError> {
+            self.inner.genres()
+        }
+        fn folders(&self) -> Result<Vec<FolderEntry>, RepositoryError> {
+            self.inner.folders()
         }
         fn stats(&self) -> Result<LibraryStats, RepositoryError> {
             self.inner.stats()

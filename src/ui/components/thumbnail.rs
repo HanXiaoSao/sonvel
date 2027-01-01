@@ -25,8 +25,9 @@ use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::components::track_list::{
-    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_GAP, COL_INDEX_W, COL_QUALITY_W, PAGE_PAD_X,
-    ROW_COVER_GAP, ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS, row_cover_size,
+    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_FAVORITE_W, COL_GAP, COL_INDEX_W,
+    COL_QUALITY_W, PAGE_PAD_X, ROW_COVER_GAP, ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS,
+    row_cover_size,
 };
 use crate::ui::context::ThemeTokens;
 use crate::ui::format::format_time;
@@ -43,10 +44,14 @@ pub(crate) type ContextCallback = Arc<
         + 'static,
 >;
 
+/// 收藏切换回调：曲目 id + 目标状态（true=收藏）。
+pub(crate) type FavoriteCallback = Arc<dyn Fn(TrackId, bool, &mut App) + 'static>;
+
 /// 一行的交互回调。打包传参，避免 `row_for` 参数继续膨胀。
 #[derive(Clone)]
 pub(crate) struct RowCallbacks {
     pub on_play: PlayCallback,
+    pub on_favorite: FavoriteCallback,
     pub on_context: Option<ContextCallback>,
 }
 
@@ -289,6 +294,7 @@ pub(crate) struct TrackRowView {
     index: usize,
     is_current: bool,
     on_play: PlayCallback,
+    on_favorite: FavoriteCallback,
     on_context: Option<ContextCallback>,
     /// 鼠标是否悬停在本行。行背景直接按它切色，不走动画。
     hovered: bool,
@@ -314,6 +320,7 @@ impl TrackRowView {
             is_current: false,
             tokens,
             on_play: Arc::new(|_, _| {}),
+            on_favorite: Arc::new(|_, _, _| {}),
             on_context: None,
             hovered: false,
             thumbnail,
@@ -344,6 +351,7 @@ impl TrackRowView {
         self.index = index;
         self.is_current = is_current;
         self.on_play = callbacks.on_play;
+        self.on_favorite = callbacks.on_favorite;
         self.on_context = callbacks.on_context;
         if changed {
             cx.notify();
@@ -450,6 +458,59 @@ impl Render for TrackRowView {
                         .child("♪"),
                 ),
             }
+        };
+
+        // 收藏心形按钮：常态弱化，收藏后珊瑚色实心。
+        let favorite_button = {
+            let favorite_callback = Arc::clone(&self.on_favorite);
+            let is_favorite = self.track.favorite;
+            div()
+                .id(SharedString::from(format!(
+                    "track-favorite-{}",
+                    track_id.raw()
+                )))
+                .flex_none()
+                .w(px(COL_FAVORITE_W))
+                .h(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.0))
+                .opacity(if is_favorite || hovered { 1.0 } else { 0.55 })
+                .text_color(if is_favorite {
+                    tokens.palette.coral
+                } else if hovered {
+                    tokens.palette.text_2
+                } else {
+                    tokens.palette.text_3
+                })
+                .cursor_pointer()
+                .hover(move |style| {
+                    style
+                        .bg(tokens.palette.surface_2)
+                        .text_color(tokens.palette.coral)
+                })
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if is_favorite {
+                        "取消收藏"
+                    } else {
+                        "收藏"
+                    })
+                    .build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                    app.stop_propagation();
+                    favorite_callback(track_id, !is_favorite, app);
+                })
+                .child(
+                    Icon::default()
+                        .data(if is_favorite {
+                            icons::HEART_FILLED
+                        } else {
+                            icons::HEART
+                        })
+                        .with_size(px(15.0)),
+                )
         };
 
         // 行尾更多操作按钮：原型 `.more-btn`（28×30、圆角 7、常态透明度 .55、
@@ -607,7 +668,8 @@ impl Render for TrackRowView {
                     .justify_end()
                     .child(quality_badge(tokens, self.track.quality)),
             )
-            // 行尾更多操作列。
+            // 收藏列与行尾更多操作列。
+            .child(favorite_button)
             .child(more_button)
             .on_click(move |_, _, app| on_play(track_id, app))
             .on_mouse_down(MouseButton::Right, move |event, window, app| {

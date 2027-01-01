@@ -26,6 +26,8 @@ pub(crate) const COL_ALBUM_W: f32 = 190.0;
 pub(crate) const COL_DURATION_W: f32 = 58.0;
 /// 音质徽章列（原型 46px）。
 pub(crate) const COL_QUALITY_W: f32 = 46.0;
+/// 收藏列宽度（心形按钮）。
+pub(crate) const COL_FAVORITE_W: f32 = 26.0;
 /// 行尾「更多操作」按钮列（原型 28px）。
 pub(crate) const COL_ACTIONS_W: f32 = 28.0;
 
@@ -129,6 +131,7 @@ fn scrollbar(tokens: &ThemeTokens, scroll: &UniformListScrollHandle) -> impl Int
 }
 
 type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+type FavoriteCallback = Arc<dyn Fn(TrackId, bool, &mut App) + 'static>;
 
 /// 列表层级的上下文条：下钻到某个歌手 / 专辑时显示「← 名字 · N 首」。
 ///
@@ -165,6 +168,7 @@ pub(crate) fn track_list(
     thumbnails: Entity<ThumbnailStore>,
     scroll: &UniformListScrollHandle,
     on_play_track: impl Fn(TrackId, &mut App) + 'static,
+    on_favorite: impl Fn(TrackId, bool, &mut App) + 'static,
     on_context: Option<ContextCallback>,
     crumb: Option<ListCrumb>,
     on_crumb_back: impl Fn(&mut App) + 'static,
@@ -175,6 +179,7 @@ pub(crate) fn track_list(
     let tokens = *tokens;
     let item_count = tracks.len();
     let on_play_track: PlayCallback = Arc::new(on_play_track);
+    let on_favorite: FavoriteCallback = Arc::new(on_favorite);
 
     // `relative` 是给右下角悬浮按钮做定位锚点。
     let mut list = div()
@@ -230,6 +235,7 @@ pub(crate) fn track_list(
     } else {
         let rows_thumbnails = thumbnails.clone();
         let rows_play = Arc::clone(&on_play_track);
+        let rows_favorite = Arc::clone(&on_favorite);
         let rows_context = on_context.clone();
         let rows = uniform_list("library-track-list", item_count, move |range, _, app| {
             range
@@ -243,6 +249,7 @@ pub(crate) fn track_list(
                             current_track_id == Some(tracks[index].id),
                             RowCallbacks {
                                 on_play: Arc::clone(&rows_play),
+                                on_favorite: Arc::clone(&rows_favorite),
                                 on_context: rows_context.clone(),
                             },
                             cx,
@@ -515,7 +522,8 @@ fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoEle
         .child(div().w(px(COL_DURATION_W)).text_right().child("时长"))
         // 音质列：数字徽章，与数据行一样右对齐。
         .child(div().w(px(COL_QUALITY_W)).text_right().child("音质"))
-        // 行尾更多操作列：表头留空占位，与数据行对齐。
+        // 收藏列与行尾更多操作列：表头留空占位，与数据行对齐。
+        .child(div().w(px(COL_FAVORITE_W)).flex_none())
         .child(div().w(px(COL_ACTIONS_W)).flex_none())
 }
 
