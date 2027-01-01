@@ -8,7 +8,265 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use directories::{BaseDirs, UserDirs};
 use serde::{Deserialize, Serialize};
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
+
+/// 歌词对齐方式（AppUI v1 播放页设置：左对齐 / 居中）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsAlign {
+    #[default]
+    Left,
+    Center,
+}
+
+impl LyricsAlign {
+    pub const ALL: [Self; 2] = [Self::Left, Self::Center];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "左对齐",
+            Self::Center => "居中",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("center") {
+            Self::Center
+        } else {
+            Self::Left
+        }
+    }
+}
+
+/// 播放页 / 沉浸页背景模式（外观设置）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundMode {
+    /// 纯色（性能最优，默认）。
+    #[default]
+    Solid,
+    /// 跟随当前封面取色。
+    Cover,
+    /// 静态模糊背景图（缓存一张）。
+    Blur,
+    /// 动态流光（30 fps，可关闭）。
+    Flow,
+}
+
+impl BackgroundMode {
+    pub const ALL: [Self; 4] = [Self::Solid, Self::Cover, Self::Blur, Self::Flow];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "纯色",
+            Self::Cover => "封面取色",
+            Self::Blur => "静态模糊",
+            Self::Flow => "动态流光",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Solid => "最省性能",
+            Self::Cover => "跟随当前曲目",
+            Self::Blur => "缓存一张模糊图",
+            Self::Flow => "30 fps · 可关",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Cover => "cover",
+            Self::Blur => "blur",
+            Self::Flow => "flow",
+        }
+    }
+}
+
+/// 窗口材质（Windows 10 上自动降级为纯色）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMaterial {
+    #[default]
+    Solid,
+    Frosted,
+    Mica,
+}
+
+impl WindowMaterial {
+    pub const ALL: [Self; 3] = [Self::Solid, Self::Frosted, Self::Mica];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "纯色",
+            Self::Frosted => "磨砂",
+            Self::Mica => "Mica",
+        }
+    }
+}
+
+/// 播放底栏封面形状。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverShape {
+    #[default]
+    Square,
+    Circle,
+    Vinyl,
+}
+
+impl CoverShape {
+    pub const ALL: [Self; 3] = [Self::Square, Self::Circle, Self::Vinyl];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => "方形",
+            Self::Circle => "圆形",
+            Self::Vinyl => "黑胶",
+        }
+    }
+}
+
+/// 播放底栏歌曲信息显示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FooterInfoMode {
+    #[default]
+    Full,
+    Title,
+    Hidden,
+}
+
+impl FooterInfoMode {
+    pub const ALL: [Self; 3] = [Self::Full, Self::Title, Self::Hidden];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "歌名 + 歌手",
+            Self::Title => "歌名",
+            Self::Hidden => "隐藏",
+        }
+    }
+}
+
+/// 切歌卡片出现位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SongCardPosition {
+    #[default]
+    BottomRight,
+    TopRight,
+    BottomCenter,
+}
+
+impl SongCardPosition {
+    pub const ALL: [Self; 3] = [Self::BottomRight, Self::TopRight, Self::BottomCenter];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BottomRight => "右下角",
+            Self::TopRight => "右上角",
+            Self::BottomCenter => "底部居中",
+        }
+    }
+}
+
+/// 频谱显示位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpectrumPlace {
+    /// 关闭（默认，性能预算内）。
+    #[default]
+    Off,
+    Footer,
+    Immersive,
+}
+
+impl SpectrumPlace {
+    pub const ALL: [Self; 3] = [Self::Footer, Self::Immersive, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Footer => "底栏",
+            Self::Immersive => "沉浸页",
+            Self::Off => "关闭",
+        }
+    }
+}
+
+/// 音量归一化模式（阶段 C 才真正接入解码链，这里先保存配置）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayGainMode {
+    #[default]
+    Off,
+    Track,
+    Album,
+}
+
+impl ReplayGainMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Track, Self::Album];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::Track => "音轨",
+            Self::Album => "专辑",
+        }
+    }
+}
+
+/// 在线歌词来源（阶段 E 才接入网络栈）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineLyricsSource {
+    #[default]
+    Off,
+    Lrclib,
+    Manual,
+}
+
+impl OnlineLyricsSource {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Lrclib, Self::Manual];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::Lrclib => "LRCLIB",
+            Self::Manual => "手动搜索",
+        }
+    }
+}
+
+/// 歌单 / 重复扫描范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanScope {
+    #[default]
+    Library,
+    Folder,
+    Playlist,
+}
+
+impl ScanScope {
+    pub const ALL: [Self; 3] = [Self::Library, Self::Folder, Self::Playlist];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Library => "整个曲库",
+            Self::Folder => "当前文件夹",
+            Self::Playlist => "选定歌单",
+        }
+    }
+}
 
 /// 歌词显示模式：逐行高亮 / 逐字高亮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -136,6 +394,114 @@ pub struct Config {
     pub lyric_inactive_color: Option<String>,
     /// 歌词内容显示模式，持久化。
     pub lyrics_display_mode: LyricsDisplayMode,
+    // ── AppUI v1 新增：外观 / 播放页 / 设置 13 分区（全部带默认值，旧配置直接兼容） ──
+    /// 强调色预设：lime / amber / sky / violet / rose / custom。
+    pub accent_color: String,
+    /// 自定义强调色 `#RRGGBB`（`accent_color == "custom"` 时生效）。
+    pub custom_accent: Option<String>,
+    /// 歌词字号（px，15–30，默认 20）。
+    pub lyric_font_size: f32,
+    /// 歌词行距倍率（1.0–2.2，默认 1.4）。
+    pub lyric_line_spacing: f32,
+    /// 歌词对齐。
+    pub lyric_align: LyricsAlign,
+    /// 沉浸页封面旋转（默认关闭）。
+    pub lyric_cover_spin: bool,
+    /// 侧栏宽度（200–280，默认 236）。
+    pub sidebar_width: f32,
+    /// 侧栏底部曲库状态卡。
+    pub sidebar_status_card: bool,
+    /// 首页编辑精选 Hero 模块。
+    pub home_hero_enabled: bool,
+    /// 首页「最近添加」模块。
+    pub home_recent_enabled: bool,
+    /// 首页最近添加每行数量（4 / 5 / 6）。
+    pub home_recent_count: u8,
+    /// 播放页背景模式。
+    pub background_mode: BackgroundMode,
+    /// 窗口材质。
+    pub window_material: WindowMaterial,
+    /// 背景模糊度（px）。
+    pub background_blur: f32,
+    /// 背景亮度（百分比，20–80）。
+    pub background_brightness: f32,
+    /// 自定义背景图片路径。
+    pub background_image: Option<String>,
+    /// 界面过渡动画。
+    pub motion_enabled: bool,
+    /// 歌词滚动与逐字动画。
+    pub lyric_animations: bool,
+    // ── 播放底栏 ──
+    pub player_bar_cover_shape: CoverShape,
+    pub player_bar_cover_spin: bool,
+    pub player_bar_info_mode: FooterInfoMode,
+    /// 进度条颜色：accent / amber / sky / white。
+    pub player_bar_progress_color: String,
+    pub player_bar_button_gap: f32,
+    /// 两场景（主窗口 / 沉浸页）保持一致。
+    pub sync_footer_scenes: bool,
+    /// 闲置时隐藏底栏（沉浸页）。
+    pub player_bar_idle_hide: bool,
+    // ── 切歌卡片 ──
+    pub song_card_enabled: bool,
+    pub song_card_preview_next: bool,
+    pub song_card_hover_peek: bool,
+    pub song_card_position: SongCardPosition,
+    pub song_card_background: String,
+    // ── 音频输出 ──
+    /// 输出设备名；`None` = 系统默认。
+    pub audio_device: Option<String>,
+    pub fade_in_out: bool,
+    pub crossfade_seconds: f32,
+    pub track_gap_seconds: f32,
+    pub replay_gain: ReplayGainMode,
+    pub peak_protection: bool,
+    /// 声道平衡 -1.0（左）～ +1.0（右）。
+    pub channel_balance: f32,
+    // ── 均衡器 / 频谱 ──
+    pub equalizer_enabled: bool,
+    pub equalizer_preset: String,
+    /// 10 段增益（dB，-12～+12），对应 31 / 62 / 125 / 250 / 500 / 1k / 2k / 4k / 8k / 16k Hz。
+    pub equalizer_gains: Vec<f32>,
+    pub spectrum_place: SpectrumPlace,
+    pub equalizer_footer_button: bool,
+    // ── 快捷键 / 提示 ──
+    pub app_hotkeys_enabled: bool,
+    pub global_hotkeys_enabled: bool,
+    pub media_keys_enabled: bool,
+    pub toast_on_track_change: bool,
+    pub write_artist_avatar_to_tag: bool,
+    // ── 扫描与归类 ──
+    pub scan_include_subdirs: bool,
+    /// 排除低于该秒数的短音频；0 = 关闭。
+    pub scan_exclude_short_seconds: f32,
+    pub scan_prefer_folder_cover: bool,
+    pub scan_exclude_dirs: Vec<String>,
+    pub artist_split_enabled: bool,
+    pub artist_separators: Vec<String>,
+    // ── 工具箱 ──
+    pub rename_template: String,
+    pub rename_include_subdirs: bool,
+    pub external_music_tag: Option<String>,
+    pub external_lddc: Option<String>,
+    pub dup_match_title_artist: bool,
+    pub dup_match_filename: bool,
+    pub dup_match_hash: bool,
+    pub dup_duration_tolerance: f32,
+    pub dup_scope: ScanScope,
+    // ── 远程与网络 ──
+    pub remote_enabled: bool,
+    pub remote_cache_limit_gb: f32,
+    pub online_lyrics_source: OnlineLyricsSource,
+    pub check_update_on_start: bool,
+}
+
+/// 均衡器 10 段默认增益（dB）。
+pub const EQUALIZER_BAND_FREQS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+/// 默认展开路径（侧栏 / 设置 / 文档共用的显式数据目录）。
+pub fn default_eq_gains() -> Vec<f32> {
+    vec![0.0; EQUALIZER_BAND_FREQS.len()]
 }
 
 /// 应用内默认快捷键。全局快捷键**不再**从这里推导。
@@ -193,6 +559,76 @@ impl Default for Config {
             lyric_active_color: None,
             lyric_inactive_color: None,
             lyrics_display_mode: LyricsDisplayMode::Original,
+            accent_color: "lime".to_owned(),
+            custom_accent: None,
+            lyric_font_size: 20.0,
+            lyric_line_spacing: 1.4,
+            lyric_align: LyricsAlign::Left,
+            lyric_cover_spin: false,
+            sidebar_width: 236.0,
+            sidebar_status_card: true,
+            home_hero_enabled: true,
+            home_recent_enabled: true,
+            home_recent_count: 5,
+            background_mode: BackgroundMode::Solid,
+            window_material: WindowMaterial::Solid,
+            background_blur: 18.0,
+            background_brightness: 46.0,
+            background_image: None,
+            motion_enabled: true,
+            lyric_animations: true,
+            player_bar_cover_shape: CoverShape::Square,
+            player_bar_cover_spin: false,
+            player_bar_info_mode: FooterInfoMode::Full,
+            player_bar_progress_color: "accent".to_owned(),
+            player_bar_button_gap: 6.0,
+            sync_footer_scenes: false,
+            player_bar_idle_hide: false,
+            song_card_enabled: true,
+            song_card_preview_next: true,
+            song_card_hover_peek: true,
+            song_card_position: SongCardPosition::BottomRight,
+            song_card_background: "surface".to_owned(),
+            audio_device: None,
+            fade_in_out: true,
+            crossfade_seconds: 4.0,
+            track_gap_seconds: 0.0,
+            replay_gain: ReplayGainMode::Off,
+            peak_protection: true,
+            channel_balance: 0.0,
+            equalizer_enabled: false,
+            equalizer_preset: "flat".to_owned(),
+            equalizer_gains: default_eq_gains(),
+            spectrum_place: SpectrumPlace::Off,
+            equalizer_footer_button: false,
+            app_hotkeys_enabled: true,
+            global_hotkeys_enabled: true,
+            media_keys_enabled: true,
+            toast_on_track_change: true,
+            write_artist_avatar_to_tag: false,
+            scan_include_subdirs: true,
+            scan_exclude_short_seconds: 0.0,
+            scan_prefer_folder_cover: false,
+            scan_exclude_dirs: vec![
+                "$RECYCLE.BIN".to_owned(),
+                ".git".to_owned(),
+                "@eaDir".to_owned(),
+            ],
+            artist_split_enabled: true,
+            artist_separators: vec!["、".to_owned(), " / ".to_owned(), " & ".to_owned()],
+            rename_template: "{artist} - {title}".to_owned(),
+            rename_include_subdirs: true,
+            external_music_tag: None,
+            external_lddc: None,
+            dup_match_title_artist: true,
+            dup_match_filename: false,
+            dup_match_hash: true,
+            dup_duration_tolerance: 3.0,
+            dup_scope: ScanScope::Library,
+            remote_enabled: false,
+            remote_cache_limit_gb: 8.0,
+            online_lyrics_source: OnlineLyricsSource::Off,
+            check_update_on_start: false,
         }
     }
 }

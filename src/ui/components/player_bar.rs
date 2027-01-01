@@ -579,7 +579,7 @@ pub(crate) fn player_bar(
 
     let immersive_button = icon_button(
         tokens,
-        IconButtonSpec::new_data("player-bar-immersive", icons::MAXIMIZE, "进入沉浸页")
+        IconButtonSpec::new_data("player-bar-immersive", icons::MONITOR_PLAY, "进入沉浸页")
             .hit_size(30.0)
             .icon_size(16.0),
         hover_tracker.state_for("player-bar-immersive"),

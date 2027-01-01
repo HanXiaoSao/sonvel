@@ -649,33 +649,88 @@ impl NowPlayingState {
     }
 }
 
-/// 设置页当前分组。放在领域状态层，供导航栈与设置页共用。
+/// 设置页当前分组（AppUI v1：13 分区）。
+///
+/// 明确不包含桌面歌词与铃动窗分区（D-19 决策：功能不做）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
-    Library,
+    General,
     Appearance,
-    CloseToTray,
+    Interface,
+    PlayerBar,
+    SongCard,
+    Audio,
+    Equalizer,
     Hotkeys,
+    Library,
+    Scan,
+    Tools,
+    Remote,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 5] = [
-        Self::Library,
+    pub const ALL: [Self; 13] = [
+        Self::General,
         Self::Appearance,
-        Self::CloseToTray,
+        Self::Interface,
+        Self::PlayerBar,
+        Self::SongCard,
+        Self::Audio,
+        Self::Equalizer,
         Self::Hotkeys,
+        Self::Library,
+        Self::Scan,
+        Self::Tools,
+        Self::Remote,
         Self::About,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Library => "曲库",
-            Self::Appearance => "个性化",
-            Self::CloseToTray => "启动与关闭",
+            Self::General => "常规",
+            Self::Appearance => "外观",
+            Self::Interface => "界面与导航",
+            Self::PlayerBar => "播放底栏",
+            Self::SongCard => "切歌卡片",
+            Self::Audio => "音频输出",
+            Self::Equalizer => "均衡器",
             Self::Hotkeys => "快捷键",
+            Self::Library => "本地音乐库",
+            Self::Scan => "扫描与归类",
+            Self::Tools => "工具箱",
+            Self::Remote => "远程与网络",
             Self::About => "关于",
+        }
+    }
+
+    /// 侧栏分组标题（基础 / 界面 / 声音 / 曲库）。
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::General | Self::Appearance => "基础",
+            Self::Interface | Self::PlayerBar | Self::SongCard => "界面",
+            Self::Audio | Self::Equalizer | Self::Hotkeys => "声音",
+            Self::Library | Self::Scan | Self::Tools | Self::Remote | Self::About => "曲库",
+        }
+    }
+
+    /// 侧栏导航图标。
+    pub fn icon(self) -> &'static [u8] {
+        match self {
+            Self::General => crate::ui::icons::SETTINGS,
+            Self::Appearance => crate::ui::icons::PALETTE,
+            Self::Interface => crate::ui::icons::LAYOUT,
+            Self::PlayerBar => crate::ui::icons::MONITOR,
+            Self::SongCard => crate::ui::icons::BELL,
+            Self::Audio => crate::ui::icons::HEADPHONES,
+            Self::Equalizer => crate::ui::icons::SLIDERS,
+            Self::Hotkeys => crate::ui::icons::KEYBOARD,
+            Self::Library => crate::ui::icons::DATABASE,
+            Self::Scan => crate::ui::icons::FILTER,
+            Self::Tools => crate::ui::icons::WRENCH,
+            Self::Remote => crate::ui::icons::GLOBE,
+            Self::About => crate::ui::icons::INFO,
         }
     }
 }
@@ -995,7 +1050,7 @@ impl Default for UiState {
             playback_unavailable: None,
             pending_toast: None,
             sidebar_selection: SidebarItem::LocalMusic,
-            settings_tab: SettingsTab::Library,
+            settings_tab: SettingsTab::General,
             nav_history: Vec::new(),
             browse_focus: None,
             playlists: Arc::new(Vec::new()),
@@ -1792,15 +1847,19 @@ impl UiState {
         self.active_sort == sort && &self.active_filter() == filter
     }
 
-    pub(crate) fn scan_library(&mut self, cx: &mut Context<Self>) {
+    /// 扫描多个音乐目录（AppUI v1 多目录支持）：一次入库全部目录。
+    pub(crate) fn scan_directories(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_scanning {
             return;
         }
-
-        let Some(library_path) = self.library_path.clone() else {
+        if paths.is_empty() {
             tracing::warn!("cannot scan library: no music directory has been selected");
             return;
-        };
+        }
 
         let Some(library_service) = self.library_service.clone() else {
             tracing::error!("cannot scan library: LibraryService is not configured");
@@ -1820,9 +1879,7 @@ impl UiState {
         let background_executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = background_executor
-                .spawn(async move {
-                    library_service.scan(&[library_path], &ScanControl::new())
-                })
+                .spawn(async move { library_service.scan(&paths, &ScanControl::new()) })
                 .await;
 
             // 已有扫描在跑（启动扫描未结束）：不是故障，提示用户稍候即可。

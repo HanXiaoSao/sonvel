@@ -3,18 +3,23 @@
 //! 作为 Root 的绝对定位覆盖层铺满整个窗口：背景不透明、事件不穿透。
 //! **播放条不是复制品**：Root 在沉浸态不生成 mini bar，沉浸页渲染同一个
 //! `PlayerBarView` Entity，因此控件位置与功能完全不变，只有背景变成全屏。
-//! 右下角控制簇可切换播放条的显隐，以及打开歌词显示菜单。
+//! 右下角控制簇（AppUI v1）：播放条显隐、队列抽屉、播放页设置列表。
+//! 设置列表含显示布局（双栏 / 仅封面 / 仅歌词）、封面旋转与歌词样式
+//! （字号 / 行距 / 对齐 / 内容模式 / 逐行逐字 / 高亮色 / 重置），全部写入 Config。
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Animation, AnimationExt, App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px, relative,
 };
 
-use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
+use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
@@ -29,6 +34,20 @@ const IMMERSIVE_COVER_ONLY_SIZE: f32 = 420.0;
 const IMMERSIVE_INFO_WIDTH: f32 = 520.0;
 const IMMERSIVE_LYRICS_ONLY_WIDTH: f32 = 600.0;
 const BAR_HEIGHT: f32 = 72.0;
+const MENU_WIDTH: f32 = 306.0;
+/// 歌词字号设置范围（px）。
+const LYRIC_FONT_MIN: f32 = 15.0;
+const LYRIC_FONT_MAX: f32 = 30.0;
+/// 歌词行距倍率范围。
+const LYRIC_SPACING_MIN: f32 = 1.0;
+const LYRIC_SPACING_MAX: f32 = 2.2;
+/// 高亮颜色预设（AppUI v1 播放页设置）：(色值, 名称)。
+const LYRIC_HIGHLIGHT_PRESETS: [(&str, &str); 4] = [
+    ("#D6F26B", "青柠"),
+    ("#FF9A62", "珊瑚"),
+    ("#7DB7FF", "天蓝"),
+    ("#F2C879", "暖金"),
+];
 
 /// 沉浸页显示布局（AppUI v1）：默认专辑 + 歌词双栏，可切换仅封面 / 仅歌词。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,6 +56,13 @@ enum ImmersiveLayout {
     Split,
     CoverOnly,
     LyricsOnly,
+}
+
+/// 设置列表里可拖动的两个滑块。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LyricSlider {
+    FontSize,
+    LineSpacing,
 }
 
 type ViewCallback = Arc<dyn Fn(&mut App) + 'static>;
@@ -48,12 +74,13 @@ pub struct ImmersiveView {
     config: Entity<Config>,
     tokens: ThemeTokens,
     on_exit: ViewCallback,
-    on_toggle_mode: ViewCallback,
-    on_toggle_display: ViewCallback,
+    on_toggle_queue: ViewCallback,
     /// 底部播放条（含进度条）是否显示；会话内状态，不写配置。
     controls_visible: bool,
     menu_open: bool,
     layout: ImmersiveLayout,
+    /// 正在拖动的歌词样式滑块；窗口级鼠标事件靠它判断是否接管。
+    dragging_slider: Option<LyricSlider>,
     /// 按钮的悬停跟踪器，供悬停渐变使用。
     hover_tracker: HoverTracker,
 }
@@ -67,8 +94,7 @@ impl ImmersiveView {
         config: Entity<Config>,
         tokens: ThemeTokens,
         on_exit: impl Fn(&mut App) + 'static,
-        on_toggle_mode: impl Fn(&mut App) + 'static,
-        on_toggle_display: impl Fn(&mut App) + 'static,
+        on_toggle_queue: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -77,11 +103,11 @@ impl ImmersiveView {
             config,
             tokens,
             on_exit: Arc::new(on_exit),
-            on_toggle_mode: Arc::new(on_toggle_mode),
-            on_toggle_display: Arc::new(on_toggle_display),
+            on_toggle_queue: Arc::new(on_toggle_queue),
             controls_visible: true,
             menu_open: false,
             layout: ImmersiveLayout::Split,
+            dragging_slider: None,
             hover_tracker: HoverTracker::default(),
         }
     }
@@ -131,6 +157,59 @@ impl ImmersiveView {
         self.menu_open = false;
         cx.notify();
     }
+
+    /// 修改并保存配置；`Config` 的观察者会驱动 LyricsView 同步刷新。
+    fn mutate_config(&mut self, cx: &mut Context<Self>, mutate: impl FnOnce(&mut Config)) {
+        self.config.update(cx, |config, _| {
+            mutate(config);
+            if let Err(error) = config.save() {
+                tracing::warn!(error = %error, "failed to persist playback page setting");
+            }
+        });
+        cx.notify();
+    }
+
+    fn apply_slider(&mut self, slider: LyricSlider, fraction: f32, cx: &mut Context<Self>) {
+        let fraction = fraction.clamp(0.0, 1.0);
+        match slider {
+            LyricSlider::FontSize => {
+                let value = (LYRIC_FONT_MIN + fraction * (LYRIC_FONT_MAX - LYRIC_FONT_MIN)).round();
+                self.mutate_config(cx, |config| config.lyric_font_size = value);
+            }
+            LyricSlider::LineSpacing => {
+                let value = ((LYRIC_SPACING_MIN
+                    + fraction * (LYRIC_SPACING_MAX - LYRIC_SPACING_MIN))
+                    * 10.0)
+                    .round()
+                    / 10.0;
+                self.mutate_config(cx, |config| config.lyric_line_spacing = value);
+            }
+        }
+    }
+
+    fn reset_lyric_style(&mut self, cx: &mut Context<Self>) {
+        self.mutate_config(cx, |config| {
+            config.lyric_font_size = 20.0;
+            config.lyric_line_spacing = 1.4;
+            config.lyric_align = LyricsAlign::Left;
+            config.lyric_active_color = None;
+            config.lyrics_display_mode = LyricsDisplayMode::Original;
+            config.lyrics_mode = LyricsMode::Line;
+            config.lyric_cover_spin = false;
+        });
+    }
+}
+
+/// 设置列表读取的一份配置快照。
+#[derive(Clone)]
+struct MenuSnapshot {
+    mode: LyricsMode,
+    display: LyricsDisplayMode,
+    font_size: f32,
+    line_spacing: f32,
+    align: LyricsAlign,
+    cover_spin: bool,
+    active_color: Option<String>,
 }
 
 impl Render for ImmersiveView {
@@ -138,13 +217,20 @@ impl Render for ImmersiveView {
         let tokens = self.tokens;
         let viewport_height = f32::from(window.viewport_size().height);
         let this = cx.entity().clone();
-        let toggle_mode = Arc::clone(&self.on_toggle_mode);
-        let toggle_display = Arc::clone(&self.on_toggle_display);
+        let toggle_queue = Arc::clone(&self.on_toggle_queue);
 
         let hover_tracker = self.hover_tracker;
-        let (mode, display) = {
+        let snapshot = {
             let config = self.config.read(cx);
-            (config.lyrics_mode, config.lyrics_display_mode)
+            MenuSnapshot {
+                mode: config.lyrics_mode,
+                display: config.lyrics_display_mode,
+                font_size: config.lyric_font_size,
+                line_spacing: config.lyric_line_spacing,
+                align: config.lyric_align,
+                cover_spin: config.lyric_cover_spin,
+                active_color: config.lyric_active_color.clone(),
+            }
         };
 
         // 顶栏：无分割线；两个图标都走统一的 icon_button（tokens 控色 + hover + tooltip）。
@@ -305,7 +391,7 @@ impl Render for ImmersiveView {
                 .into_any_element(),
         };
 
-        // 右下角控制簇：歌词设置 + 播放条显隐。始终浮在最上层，不受播放条显隐影响。
+        // 右下角控制簇：播放条显隐 + 队列 + 播放页设置。始终浮在最上层，不受播放条显隐影响。
         let cluster_bottom = if self.controls_visible {
             px(BAR_HEIGHT + 12.0)
         } else {
@@ -352,6 +438,32 @@ impl Render for ImmersiveView {
                     move |_, app| {
                         this.update(app, |view, cx| view.toggle_controls(cx));
                     }
+                },
+            ))
+            .child(icon_button(
+                &tokens,
+                IconButtonSpec::new_data("immersive-queue-toggle", icons::QUEUE, "播放队列")
+                    .hit_size(34.0)
+                    .icon_size(18.0),
+                hover_tracker.state_for("immersive-queue-toggle"),
+                {
+                    let this = this.clone();
+                    move |hovered, app| {
+                        this.update(app, |view, cx| {
+                            view.set_hovered_button(
+                                if hovered {
+                                    Some("immersive-queue-toggle")
+                                } else {
+                                    None
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                },
+                {
+                    let toggle = Arc::clone(&toggle_queue);
+                    move |_, app| toggle(app)
                 },
             ))
             .child(icon_button(
@@ -414,91 +526,27 @@ impl Render for ImmersiveView {
         root = root.child(cluster);
 
         if self.menu_open {
-            let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
-
-            for (label, value) in [
-                ("双栏 · 专辑与歌词", ImmersiveLayout::Split),
-                ("仅显示封面", ImmersiveLayout::CoverOnly),
-                ("仅显示歌词", ImmersiveLayout::LyricsOnly),
-            ] {
-                let this = this.clone();
-                let selected = self.layout == value;
-                items.push(
-                    menu_row(&tokens, label, icons::LYRICS_LINE, selected, move |app| {
-                        this.update(app, |view, cx| {
-                            view.layout = value;
-                            view.close_menu(cx);
-                        });
-                    })
-                    .into_any_element(),
-                );
-            }
-            items.push(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .my_1()
-                    .bg(tokens.border)
-                    .into_any_element(),
-            );
-
-            for (label, value) in [
-                ("原文", LyricsDisplayMode::Original),
-                ("双语", LyricsDisplayMode::Bilingual),
-                ("翻译", LyricsDisplayMode::Translation),
-            ] {
-                let this = this.clone();
-                let toggle = Arc::clone(&toggle_display);
-                let selected = display == value;
-                items.push(
-                    menu_row(&tokens, label, icons::TRANSLATE, selected, move |app| {
-                        toggle(app);
-                        this.update(app, |view, cx| view.close_menu(cx));
-                    })
-                    .into_any_element(),
-                );
-            }
-            items.push(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .my_1()
-                    .bg(tokens.border)
-                    .into_any_element(),
-            );
-            for (label, value) in [("逐行", LyricsMode::Line), ("逐字", LyricsMode::Word)] {
-                let this = this.clone();
-                let toggle = Arc::clone(&toggle_mode);
-                let selected = mode == value;
-                let icon = match value {
-                    LyricsMode::Line => icons::LYRICS_LINE,
-                    LyricsMode::Word => icons::LYRICS_WORD,
-                };
-                items.push(
-                    menu_row(&tokens, label, icon, selected, move |app| {
-                        toggle(app);
-                        this.update(app, |view, cx| view.close_menu(cx));
-                    })
-                    .into_any_element(),
-                );
-            }
-
+            let menu = build_menu(&tokens, &this, &snapshot, self.layout);
             root = root.child(
                 div()
                     .absolute()
-                    .bottom(px(BAR_HEIGHT + 56.0))
+                    .bottom(if self.controls_visible {
+                        px(BAR_HEIGHT + 56.0)
+                    } else {
+                        px(64.0)
+                    })
                     .right(px(20.0))
-                    .w(px(210.0))
+                    .w(px(MENU_WIDTH))
                     .occlude()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded(px(10.0))
+                    .gap(px(2.0))
+                    .p(px(10.0))
+                    .rounded(px(12.0))
                     .border(px(1.0))
-                    .border_color(tokens.border)
-                    .bg(tokens.surface)
-                    .children(items),
+                    .border_color(tokens.palette.border)
+                    .bg(tokens.palette.surface)
+                    .child(menu),
             );
         }
 
@@ -522,6 +570,318 @@ impl Render for ImmersiveView {
     }
 }
 
+/// 组装播放页设置列表（显示布局 / 封面旋转 / 歌词样式）。
+fn build_menu(
+    tokens: &ThemeTokens,
+    this: &Entity<ImmersiveView>,
+    snapshot: &MenuSnapshot,
+    current_layout: ImmersiveLayout,
+) -> gpui_kit::AnyElement {
+    let tokens = *tokens;
+    let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
+
+    items.push(menu_title(&tokens, "播放页设置").into_any_element());
+
+    // 显示布局：三选一，选中后自动收起列表（与原型一致）。
+    items.push(menu_caption(&tokens, "显示布局").into_any_element());
+    for (label, icon, layout) in [
+        ("双栏 · 专辑与歌词", icons::LAYOUT, ImmersiveLayout::Split),
+        ("仅显示封面", icons::IMAGE, ImmersiveLayout::CoverOnly),
+        ("仅显示歌词", icons::TYPE, ImmersiveLayout::LyricsOnly),
+    ] {
+        let this = this.clone();
+        let selected = current_layout == layout;
+        items.push(
+            menu_row(&tokens, label, icon, selected, move |app| {
+                this.update(app, |view, cx| {
+                    view.layout = layout;
+                    view.close_menu(cx);
+                });
+            })
+            .into_any_element(),
+        );
+    }
+
+    // 封面旋转开关。
+    items.push(menu_separator(&tokens).into_any_element());
+    items.push(
+        menu_toggle_row(&tokens, "封面旋转", snapshot.cover_spin, {
+            let this = this.clone();
+            move |app| {
+                this.update(app, |view, cx| {
+                    view.mutate_config(cx, |config| {
+                        config.lyric_cover_spin = !config.lyric_cover_spin;
+                    });
+                });
+            }
+        })
+        .into_any_element(),
+    );
+
+    // 歌词样式：标题 + 重置。
+    items.push(menu_separator(&tokens).into_any_element());
+    let reset_this = this.clone();
+    items.push(
+        menu_title_with_reset(&tokens, "歌词样式", move |app| {
+            reset_this.update(app, |view, cx| view.reset_lyric_style(cx));
+        })
+        .into_any_element(),
+    );
+
+    // 字号滑块。
+    let font_fraction = (snapshot.font_size - LYRIC_FONT_MIN) / (LYRIC_FONT_MAX - LYRIC_FONT_MIN);
+    items.push(
+        menu_slider_row(
+            &tokens,
+            "字号",
+            &format!("{} px", snapshot.font_size.round() as i32),
+            this.clone(),
+            LyricSlider::FontSize,
+            "lyric-size-slider",
+            font_fraction,
+        )
+        .into_any_element(),
+    );
+
+    // 行距滑块。
+    let spacing_fraction =
+        (snapshot.line_spacing - LYRIC_SPACING_MIN) / (LYRIC_SPACING_MAX - LYRIC_SPACING_MIN);
+    items.push(
+        menu_slider_row(
+            &tokens,
+            "行距",
+            &format!("{:.1} ×", snapshot.line_spacing),
+            this.clone(),
+            LyricSlider::LineSpacing,
+            "lyric-spacing-slider",
+            spacing_fraction,
+        )
+        .into_any_element(),
+    );
+
+    // 对齐：左对齐 / 居中。
+    items.push(menu_caption(&tokens, "对齐").into_any_element());
+    items.push(
+        menu_segmented(
+            &tokens,
+            "lyric-align",
+            &[
+                ("左对齐", snapshot.align == LyricsAlign::Left),
+                ("居中", snapshot.align == LyricsAlign::Center),
+            ],
+            {
+                let this = this.clone();
+                move |index, app| {
+                    let align = if index == 1 {
+                        LyricsAlign::Center
+                    } else {
+                        LyricsAlign::Left
+                    };
+                    this.update(app, |view, cx| {
+                        view.mutate_config(cx, |config| config.lyric_align = align);
+                    });
+                }
+            },
+        )
+        .into_any_element(),
+    );
+
+    // 歌词内容：原文 / 双语 / 翻译。
+    items.push(menu_caption(&tokens, "内容").into_any_element());
+    items.push(
+        menu_segmented(
+            &tokens,
+            "lyric-content",
+            &[
+                ("原文", snapshot.display == LyricsDisplayMode::Original),
+                ("双语", snapshot.display == LyricsDisplayMode::Bilingual),
+                ("翻译", snapshot.display == LyricsDisplayMode::Translation),
+            ],
+            {
+                let this = this.clone();
+                move |index, app| {
+                    let target = match index {
+                        1 => LyricsDisplayMode::Bilingual,
+                        2 => LyricsDisplayMode::Translation,
+                        _ => LyricsDisplayMode::Original,
+                    };
+                    this.update(app, |view, cx| {
+                        if view.config.read(cx).lyrics_display_mode == target {
+                            return;
+                        }
+                        view.mutate_config(cx, |config| config.lyrics_display_mode = target);
+                    });
+                }
+            },
+        )
+        .into_any_element(),
+    );
+
+    // 逐行 / 逐字。
+    items.push(
+        menu_segmented(
+            &tokens,
+            "lyric-mode",
+            &[
+                ("逐行", snapshot.mode == LyricsMode::Line),
+                ("逐字", snapshot.mode == LyricsMode::Word),
+            ],
+            {
+                let this = this.clone();
+                move |index, app| {
+                    let target = if index == 1 {
+                        LyricsMode::Word
+                    } else {
+                        LyricsMode::Line
+                    };
+                    this.update(app, |view, cx| {
+                        if view.config.read(cx).lyrics_mode == target {
+                            return;
+                        }
+                        view.mutate_config(cx, |config| config.lyrics_mode = target);
+                    });
+                }
+            },
+        )
+        .into_any_element(),
+    );
+
+    // 高亮颜色：跟随主题 + 4 个预设。
+    let swatch_this = this.clone();
+    let active_color = snapshot.active_color.clone();
+    items.push(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt(px(6.0))
+            .pb(px(2.0))
+            .child(
+                div()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.palette.text_2)
+                    .child("高亮颜色"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(highlight_swatch(
+                        &tokens,
+                        "theme",
+                        tokens.palette.accent,
+                        active_color.is_none(),
+                        {
+                            let this = swatch_this.clone();
+                            move |app| {
+                                this.update(app, |view, cx| {
+                                    view.mutate_config(cx, |config| {
+                                        config.lyric_active_color = None;
+                                    });
+                                });
+                            }
+                        },
+                    ))
+                    .children(LYRIC_HIGHLIGHT_PRESETS.iter().map(|(hex, name)| {
+                        let selected = active_color
+                            .as_deref()
+                            .is_some_and(|value| value.eq_ignore_ascii_case(hex));
+                        let value = (*hex).to_owned();
+                        let this = swatch_this.clone();
+                        let color = crate::ui::context::resolve_lyric_color(
+                            Some(hex),
+                            tokens.palette.accent,
+                        );
+                        highlight_swatch(&tokens, name, color, selected, move |app| {
+                            this.update(app, |view, cx| {
+                                view.mutate_config(cx, |config| {
+                                    config.lyric_active_color = Some(value.clone());
+                                });
+                            });
+                        })
+                    })),
+            )
+            .into_any_element(),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .children(items)
+        .into_any_element()
+}
+
+fn menu_title(tokens: &ThemeTokens, label: &'static str) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(6.0))
+        .pt(px(2.0))
+        .pb(px(4.0))
+        .child(
+            div()
+                .text_size(tokens.font_small())
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(tokens.palette.text)
+                .child(label),
+        )
+}
+
+fn menu_title_with_reset(
+    tokens: &ThemeTokens,
+    label: &'static str,
+    on_reset: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(6.0))
+        .pt(px(2.0))
+        .pb(px(4.0))
+        .child(
+            div()
+                .text_size(tokens.font_small())
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(tokens.palette.text)
+                .child(label),
+        )
+        .child(
+            div()
+                .id("immersive-lyric-reset")
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(5.0))
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.accent)
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.hover))
+                .on_click(move |_, _, app| on_reset(app))
+                .child("重置"),
+        )
+}
+
+fn menu_caption(tokens: &ThemeTokens, label: &'static str) -> impl IntoElement {
+    div()
+        .px(px(6.0))
+        .pt(px(4.0))
+        .pb(px(2.0))
+        .text_size(tokens.font_micro())
+        .text_color(tokens.palette.text_3)
+        .child(label)
+}
+
+fn menu_separator(tokens: &ThemeTokens) -> impl IntoElement {
+    div()
+        .h(px(1.0))
+        .w_full()
+        .my(px(5.0))
+        .bg(tokens.palette.border)
+}
+
 fn menu_row(
     tokens: &ThemeTokens,
     label: &'static str,
@@ -537,26 +897,303 @@ fn menu_row(
         .flex()
         .items_center()
         .justify_between()
-        .px_2()
-        .rounded(px(6.0))
+        .px(px(8.0))
+        .rounded(px(7.0))
         .text_size(tokens.font_caption())
         .text_color(if selected {
-            tokens.accent
+            tokens.palette.accent
         } else {
-            tokens.foreground
+            tokens.palette.text
         })
         .cursor_pointer()
-        .hover(move |style| style.bg(tokens.foreground.opacity(0.08)))
+        .hover(move |style| style.bg(tokens.hover))
         .on_click(move |_, _, app| on_click(app))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(Icon::default().data(icon).with_size(px(16.0)))
+                .gap(px(8.0))
+                .child(Icon::default().data(icon).with_size(px(15.0)))
                 .child(label),
         )
         .when(selected, |this| {
-            this.child(Icon::default().data(icons::CHECK).with_size(px(16.0)))
+            this.child(Icon::default().data(icons::CHECK).with_size(px(15.0)))
         })
+}
+
+fn menu_toggle_row(
+    tokens: &ThemeTokens,
+    label: &'static str,
+    on: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .id(SharedString::from(format!("lyrics-menu-toggle-{label}")))
+        .h(px(30.0))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(8.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.hover))
+        .on_click(move |_, _, app| on_click(app))
+        .child(
+            div()
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.text)
+                .child(label),
+        )
+        .child(toggle_switch(&tokens, on))
+}
+
+/// 只读展示用的小开关（点击由外层整行接管）。
+fn toggle_switch(tokens: &ThemeTokens, on: bool) -> impl IntoElement {
+    const TRACK_W: f32 = 34.0;
+    const TRACK_H: f32 = 19.0;
+    const KNOB: f32 = 15.0;
+    div()
+        .flex_none()
+        .w(px(TRACK_W))
+        .h(px(TRACK_H))
+        .relative()
+        .rounded_full()
+        .bg(if on {
+            tokens.palette.accent
+        } else {
+            tokens.palette.text.opacity(0.20)
+        })
+        .child(
+            div()
+                .absolute()
+                .top(px(2.0))
+                .left(px(if on { TRACK_W - KNOB - 2.0 } else { 2.0 }))
+                .size(px(KNOB))
+                .rounded_full()
+                .bg(tokens.palette.bg),
+        )
+}
+
+fn menu_segmented(
+    tokens: &ThemeTokens,
+    id: &'static str,
+    options: &[(&'static str, bool)],
+    on_pick: impl Fn(usize, &mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let on_pick = Rc::new(on_pick);
+    let buttons = options
+        .iter()
+        .enumerate()
+        .map(|(index, (label, selected))| {
+            let on_pick = Rc::clone(&on_pick);
+            let selected = *selected;
+            let label = *label;
+            div()
+                .id(SharedString::from(format!("{id}-{index}")))
+                .flex_1()
+                .h(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.0))
+                .cursor_pointer()
+                .text_size(tokens.font_caption())
+                .when(selected, |this| {
+                    this.bg(tokens.palette.surface_3)
+                        .text_color(tokens.palette.text)
+                })
+                .when(!selected, |this| {
+                    this.text_color(tokens.palette.text_3)
+                        .hover(move |style| style.text_color(tokens.palette.text))
+                })
+                .on_click(move |_, _, app| on_pick(index, app))
+                .child(label)
+        });
+    div()
+        .w_full()
+        .flex()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded(px(10.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .children(buttons)
+}
+
+fn menu_slider_row(
+    tokens: &ThemeTokens,
+    label: &'static str,
+    value_text: &str,
+    view: Entity<ImmersiveView>,
+    slider: LyricSlider,
+    id: &'static str,
+    fraction: f32,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .px(px(6.0))
+        .pt(px(4.0))
+        .pb(px(2.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_2)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                        .text_color(tokens.palette.text)
+                        .child(value_text.to_owned()),
+                ),
+        )
+        .child(style_slider(&tokens, view, slider, id, fraction))
+}
+
+/// 紧凑横向滑块：点击定位 + 按住拖动，窗口级鼠标捕获与音量滑块同一套机制。
+fn style_slider(
+    tokens: &ThemeTokens,
+    view: Entity<ImmersiveView>,
+    slider: LyricSlider,
+    id: &'static str,
+    fraction: f32,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let fraction = fraction.clamp(0.0, 1.0);
+    let bounds = Rc::new(Cell::new((0.0_f32, 1.0_f32)));
+    let prepaint_bounds = Rc::clone(&bounds);
+    let paint_bounds = Rc::clone(&bounds);
+    let down_bounds = Rc::clone(&bounds);
+
+    let move_view = view.clone();
+    let up_view = view.clone();
+    let down_view = view;
+
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .h(px(18.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(7.0))
+                .h(px(4.0))
+                .rounded_full()
+                .bg(tokens.palette.surface_3),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(7.0))
+                .w(relative(fraction))
+                .h(px(4.0))
+                .rounded_full()
+                .bg(tokens.palette.accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(3.0))
+                .left(relative(fraction))
+                .ml(px(-6.0))
+                .size(px(12.0))
+                .rounded_full()
+                .bg(tokens.palette.text)
+                .border(px(1.0))
+                .border_color(tokens.palette.border_strong),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    prepaint_bounds.set((bounds.origin.x.as_f32(), bounds.size.width.as_f32()));
+                },
+                move |_, _, window, _| {
+                    let (left, width) = paint_bounds.get();
+                    let move_view = move_view.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, app| {
+                        if phase != DispatchPhase::Capture || !event.dragging() {
+                            return;
+                        }
+                        if move_view.read(app).dragging_slider != Some(slider) {
+                            return;
+                        }
+                        let fraction = slider_fraction(event.position.x.as_f32(), left, width);
+                        move_view.update(app, |view, cx| view.apply_slider(slider, fraction, cx));
+                    });
+
+                    let up_view = up_view.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, app| {
+                        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                            return;
+                        }
+                        if up_view.read(app).dragging_slider == Some(slider) {
+                            up_view.update(app, |view, cx| {
+                                view.dragging_slider = None;
+                                cx.notify();
+                            });
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .on_mouse_down(MouseButton::Left, move |event, _, app| {
+            let (left, width) = down_bounds.get();
+            let fraction = slider_fraction(event.position.x.as_f32(), left, width);
+            down_view.update(app, |view, cx| {
+                view.dragging_slider = Some(slider);
+                view.apply_slider(slider, fraction, cx);
+            });
+        })
+}
+
+fn slider_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f32 {
+    ((mouse_x - bar_left) / bar_width.max(1.0)).clamp(0.0, 1.0)
+}
+
+fn highlight_swatch(
+    tokens: &ThemeTokens,
+    name: &'static str,
+    color: gpui_kit::Hsla,
+    selected: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .id(SharedString::from(format!("lyric-highlight-{name}")))
+        .size(px(20.0))
+        .rounded_full()
+        .bg(color)
+        .border(px(if selected { 2.0 } else { 1.0 }))
+        .border_color(if selected {
+            tokens.palette.text
+        } else {
+            tokens.palette.border
+        })
+        .cursor_pointer()
+        .hover(move |style| style.border_color(tokens.palette.text.opacity(0.7)))
+        .on_click(move |_, _, app| on_click(app))
 }

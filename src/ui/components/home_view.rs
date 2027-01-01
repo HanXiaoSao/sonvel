@@ -95,6 +95,8 @@ pub(crate) fn home_leading(
     total_tracks: u64,
     recent_albums: &[AlbumEntry],
     recent_covers: &[Option<Entity<Thumbnail>>],
+    show_hero: bool,
+    show_recent: bool,
     on_play_all: impl Fn(&mut App) + 'static,
     on_shuffle: impl Fn(&mut App) + 'static,
     on_open_album: impl Fn(String, &mut App) + 'static,
@@ -309,8 +311,8 @@ pub(crate) fn home_leading(
         .flex_col()
         .gap(px(8.0))
         .px(px(32.0))
-        .child(hero)
-        .when(!recent_albums.is_empty(), |this| {
+        .when(show_hero, |this| this.child(hero))
+        .when(show_recent && !recent_albums.is_empty(), |this| {
             this.child(
                 div()
                     .pt(px(14.0))

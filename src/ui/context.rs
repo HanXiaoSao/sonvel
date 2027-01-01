@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Entity, Hsla};
 
 use crate::application::Services;
-use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
+use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::ui::state::UiState;
 use crate::ui::theme::{AppTheme, ControlStyle};
 
@@ -48,6 +48,18 @@ pub struct ThemeTokens {
     pub lyric_active: Hsla,
     /// 歌词非当前行颜色：配置了就用配置，否则回退主题 muted_foreground。
     pub lyric_inactive: Hsla,
+    /// 歌词字号（px，来自 Config `lyric_font_size`）。
+    pub lyric_font_size: f32,
+    /// 歌词行距倍率（来自 Config `lyric_line_spacing`）。
+    pub lyric_line_spacing: f32,
+    /// 歌词对齐（左对齐 / 居中）。
+    pub lyric_align: LyricsAlign,
+    /// 歌词滚动与逐字动画开关。
+    pub lyric_animations: bool,
+    /// 播放进度条填充色（来自播放底栏设置 `player_bar_progress_color`）。
+    pub progress: Hsla,
+    /// 侧栏宽度（px，200–280，来自 `sidebar_width`）。
+    pub sidebar_width: f32,
     /// 设计稿调色板。新组件应优先用它，而不是上面那些历史字段。
     pub palette: Palette,
     /// 等宽字体族，用于时间码、数字与统计数值。
@@ -158,6 +170,12 @@ impl UiContext {
         // 中性色承担 90% 界面，强调色只用于当前播放 / 选中 / 主操作 / 焦点环。
         // 这里统一从 `palette` 取值，避免各组件再去 `cx.theme()` 里捞色。
         let palette = Palette::for_mode(is_dark);
+        let config = self.config.read(cx);
+        let palette = palette.with_accent(
+            is_dark,
+            &config.accent_color,
+            config.custom_accent.as_deref(),
+        );
         ThemeTokens {
             font_scale: theme.font_scale,
             is_dark,
@@ -180,16 +198,19 @@ impl UiContext {
             surface: palette.surface,
             background: palette.bg,
             input_background: palette.field,
-            lyrics_mode: self.config.read(cx).lyrics_mode,
-            lyrics_display_mode: self.config.read(cx).lyrics_display_mode,
-            lyric_active: resolve_lyric_color(
-                self.config.read(cx).lyric_active_color.as_deref(),
-                palette.accent,
-            ),
+            lyrics_mode: config.lyrics_mode,
+            lyrics_display_mode: config.lyrics_display_mode,
+            lyric_active: resolve_lyric_color(config.lyric_active_color.as_deref(), palette.accent),
             lyric_inactive: resolve_lyric_color(
-                self.config.read(cx).lyric_inactive_color.as_deref(),
+                config.lyric_inactive_color.as_deref(),
                 palette.text_3,
             ),
+            lyric_font_size: config.lyric_font_size,
+            lyric_line_spacing: config.lyric_line_spacing,
+            lyric_align: config.lyric_align,
+            lyric_animations: config.lyric_animations,
+            progress: progress_color(config.player_bar_progress_color.as_str(), palette),
+            sidebar_width: config.sidebar_width.clamp(200.0, 280.0),
             palette,
             font_mono: crate::ui::theme::mono_font_family(),
             font_serif: crate::ui::theme::serif_font_family(),
@@ -320,6 +341,101 @@ impl Palette {
                 violet: hex(0x7152C7FF),
             }
         }
+    }
+
+    /// 应用强调色预设或自定义色（AppUI v1）。
+    ///
+    /// 预设色值与 `AppUI/proto.js` 的 `ACCENTS` 表一致：深色用高亮色 + 深色前景，
+    /// 浅色用低明度色 + 白色前景；自定义色按背景明暗自动选前景色。
+    #[must_use]
+    pub fn with_accent(mut self, is_dark: bool, name: &str, custom: Option<&str>) -> Self {
+        // (深色 accent / 前景 / soft / line, 浅色 accent / 前景 / soft / line)
+        let preset = match name {
+            "amber" => Some((
+                0xFFB35CFF, 0x1E1305FF, 0xFFB35C1F, 0xFFB35C75, 0xB56408FF, 0xFFFFFFFF, 0xB564081F,
+                0xB564087A,
+            )),
+            "sky" => Some((
+                0x74C8FFFF, 0x061521FF, 0x74C8FF1F, 0x74C8FF75, 0x1F6FB2FF, 0xFFFFFFFF, 0x1F6FB21C,
+                0x1F6FB275,
+            )),
+            "violet" => Some((
+                0xB79CFFFF, 0x120A24FF, 0xB79CFF21, 0xB79CFF75, 0x6A49C2FF, 0xFFFFFFFF, 0x6A49C21C,
+                0x6A49C275,
+            )),
+            "rose" => Some((
+                0xFF8FA3FF, 0x210810FF, 0xFF8FA31F, 0xFF8FA375, 0xC23A5CFF, 0xFFFFFFFF, 0xC23A5C1C,
+                0xC23A5C75,
+            )),
+            "custom" => {
+                let fallback = self;
+                let Some(rgb) = parse_hex_rgb(custom) else {
+                    return fallback;
+                };
+                let accent = Hsla::from(gpui_kit::rgb(rgb));
+                let (fg, soft_alpha, line_alpha) = if is_dark {
+                    if accent.l > 0.58 {
+                        (hex(0x13180AFF), 0.115, 0.45)
+                    } else {
+                        (hex(0xF3F5F8FF), 0.16, 0.55)
+                    }
+                } else {
+                    (hex(0xFFFFFFFF), 0.12, 0.5)
+                };
+                self.accent = accent;
+                self.accent_fg = fg;
+                self.accent_soft = accent.opacity(soft_alpha);
+                self.accent_line = accent.opacity(line_alpha);
+                return self;
+            }
+            // "lime" 与任何未知值都回落到默认青柠。
+            _ => None,
+        };
+        if let Some((d_acc, d_fg, d_soft, d_line, l_acc, l_fg, l_soft, l_line)) = preset {
+            let (acc, fg, soft, line) = if is_dark {
+                (d_acc, d_fg, d_soft, d_line)
+            } else {
+                (l_acc, l_fg, l_soft, l_line)
+            };
+            self.accent = hex(acc);
+            self.accent_fg = hex(fg);
+            self.accent_soft = hex(soft);
+            self.accent_line = hex(line);
+        }
+        self
+    }
+}
+
+/// 强调色预设：(配置键, 中文名, 深色色值, 浅色色值)。
+pub(crate) const ACCENT_PRESETS: [(&str, &str, u32, u32); 5] = [
+    ("lime", "青柠", 0xD6F26B, 0x5F8F0F),
+    ("amber", "琥珀", 0xFFB35C, 0xB56408),
+    ("sky", "天青", 0x74C8FF, 0x1F6FB2),
+    ("violet", "雾紫", 0xB79CFF, 0x6A49C2),
+    ("rose", "珊瑚粉", 0xFF8FA3, 0xC23A5C),
+];
+
+/// 解析 `#RRGGBB` / `RRGGBB`；失败返回 `None`。
+pub(crate) fn parse_hex_rgb(value: Option<&str>) -> Option<u32> {
+    let text = value?.trim().trim_start_matches('#');
+    if text.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
+/// `0xRRGGBB` → `Hsla`（不透明）。
+pub(crate) fn hex_rgb_color(rgb: u32) -> Hsla {
+    Hsla::from(gpui_kit::rgb(rgb))
+}
+
+/// 播放底栏进度条填充色：`accent` 跟随主题强调色，其余为固定色。
+fn progress_color(name: &str, palette: Palette) -> Hsla {
+    match name {
+        "amber" => hex(0xFFB35CFF),
+        "sky" => hex(0x74C8FFFF),
+        "white" => hex(0xF3F5F8FF),
+        _ => palette.accent,
     }
 }
 

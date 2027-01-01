@@ -226,7 +226,7 @@ impl ProgressBarState {
                     .w(relative(value))
                     .h(px(track_height))
                     .rounded_full()
-                    .bg(tokens.palette.accent),
+                    .bg(tokens.progress),
             );
 
         if expanded {
@@ -271,7 +271,9 @@ impl ProgressBarView {
     }
 
     pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
-        let changed = self.tokens.border != tokens.border || self.tokens.accent != tokens.accent;
+        let changed = self.tokens.border != tokens.border
+            || self.tokens.accent != tokens.accent
+            || self.tokens.progress != tokens.progress;
         if changed {
             self.tokens = tokens;
             cx.notify();

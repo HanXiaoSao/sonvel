@@ -28,7 +28,9 @@ use crate::ui::components::playlist_view::{playlist_hero, playlist_meta_line};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::queue_panel::{QueueData, queue_panel};
 use crate::ui::components::search_box::SearchBoxState;
-use crate::ui::components::settings_view::{BehaviorSettings, LyricColorSettings, settings_view};
+use crate::ui::components::settings_view::{
+    BehaviorSettings, DirCallback, DirRemoveCallback, EditConfig, ToastCallback, settings_view,
+};
 use crate::ui::components::sidebar::{settings_sidebar, sidebar};
 use crate::ui::components::statistics_view::statistics_view;
 use crate::ui::components::thumbnail::{ContextCallback, ThumbnailStore};
@@ -105,6 +107,8 @@ pub struct Root {
     window_focused: bool,
     /// 窗口激活观察的订阅句柄。**只为保活**：drop 即取消订阅。
     _window_activation: Subscription,
+    /// 配置观察：任何设置写入后触发 Root 重绘（强调色、侧栏宽度等即时生效）。
+    _config_observation: Subscription,
     event_pump_started: bool,
     toast: Option<Toast>,
     /// toast 是否正在淡出。
@@ -202,26 +206,9 @@ impl Root {
         let immersive_view = {
             let immersive_state = now_playing_state.clone();
             let exit_state = context.ui.clone();
+            let queue_state = context.ui.clone();
             let lyrics = lyrics_view.clone();
             let bar = player_bar_view.clone();
-            let menu_config = context.config.clone();
-            let on_toggle_mode = move |app: &mut App| {
-                menu_config.update(app, |config, _| {
-                    config.lyrics_mode = config.lyrics_mode.toggled();
-                    if let Err(error) = config.save() {
-                        tracing::warn!(error = %error, "failed to persist lyrics mode");
-                    }
-                });
-            };
-            let menu_config = context.config.clone();
-            let on_toggle_display = move |app: &mut App| {
-                menu_config.update(app, |config, _| {
-                    config.lyrics_display_mode = config.lyrics_display_mode.next();
-                    if let Err(error) = config.save() {
-                        tracing::warn!(error = %error, "failed to persist lyrics display mode");
-                    }
-                });
-            };
             let config_state = context.config.clone();
             cx.new(|_| {
                 ImmersiveView::new(
@@ -233,8 +220,9 @@ impl Root {
                     move |app| {
                         exit_state.update(app, |state, cx| state.set_immersive(false, cx));
                     },
-                    on_toggle_mode,
-                    on_toggle_display,
+                    move |app| {
+                        queue_state.update(app, |state, cx| state.toggle_queue_drawer(cx));
+                    },
                 )
             })
         };
@@ -407,6 +395,7 @@ impl Root {
             )
         });
         let back_to_top = cx.new(|_| BackToTopState::new(tokens, track_scroll.clone()));
+        let config_observation = cx.observe(&context.config, |_, _, cx| cx.notify());
 
         Self {
             context,
@@ -433,6 +422,7 @@ impl Root {
             window_handle: None,
             window_focused,
             _window_activation: window_activation,
+            _config_observation: config_observation,
             event_pump_started: false,
             toast: None,
             toast_closing: false,
@@ -526,7 +516,7 @@ impl Root {
             AppEvent::LibraryChanged { .. } => {
                 // 启动时的后台扫描入库完成后，界面必须自己重拉第一页：
                 // 首帧渲染时数据库还是空的，之后没有任何地方会再触发加载。
-                // 手动扫描由 `UiState::scan_library` 收尾刷新，这里跳过，
+                // 手动扫描由 `UiState::scan_directories` 收尾刷新，这里跳过，
                 // 否则两条路径会互相推进代次、把对方的加载结果作废。
                 ui_state.update(cx, |state, cx| {
                     if !state.is_scanning {
@@ -1437,29 +1427,67 @@ impl Root {
             let ui = self.context.ui.read(cx);
             (ui.library_path.clone(), ui.is_scanning, ui.settings_tab)
         };
+        let config_snapshot = self.context.config.read(cx).clone();
 
         let config = self.context.config.clone();
         let hotkey_settings = self.hotkey_settings.clone();
         hotkey_settings.update(cx, |state, cx| state.update_tokens(tokens, cx));
 
-        let dir_ui = self.context.ui.clone();
-        let on_select_dir = move |app: &mut App| {
-            prompt_for_library_path(config.clone(), dir_ui.clone(), app);
+        // 设置页唯一的写入口：改字段 → 立即保存 → 通知 Config 观察者（Root / 沉浸页 / 歌词）。
+        let edit_config: EditConfig = {
+            let config = self.context.config.clone();
+            std::sync::Arc::new(move |mutate: Box<dyn FnOnce(&mut Config)>, app: &mut App| {
+                config.update(app, |config, cx| {
+                    mutate(config);
+                    if let Err(error) = config.save() {
+                        tracing::warn!(error = %error, "failed to save settings");
+                    }
+                    cx.notify();
+                });
+            })
         };
+
+        let toast_ui = self.context.ui.clone();
+        let on_toast: ToastCallback = std::sync::Arc::new(move |message, app| {
+            toast_ui.update(app, |state, cx| state.push_toast(message, cx));
+        });
+
+        let dir_ui = self.context.ui.clone();
+        let on_select_dir: DirCallback = std::sync::Arc::new(move |app| {
+            prompt_for_library_path(config.clone(), dir_ui.clone(), app);
+        });
+
+        // 移除目录只改配置与 UiState 的主路径，不删除磁盘文件；缩略图与曲库记录保留到下一次扫描。
+        let remove_config = self.context.config.clone();
+        let remove_ui = self.context.ui.clone();
+        let on_remove_dir: DirRemoveCallback = std::sync::Arc::new(move |index, app| {
+            let remaining = remove_config.update(app, |config, cx| {
+                if index < config.library_paths.len() {
+                    config.library_paths.remove(index);
+                    if let Err(error) = config.save() {
+                        tracing::warn!(error = %error, "failed to save library directories");
+                    }
+                }
+                cx.notify();
+                config.library_paths.clone()
+            });
+            remove_ui.update(app, |state, cx| {
+                state.set_library_path(remaining.first().cloned(), cx)
+            });
+        });
 
         let scan_ui = self.context.ui.clone();
-        let on_scan = move |app: &mut App| {
-            scan_ui.update(app, |state, cx| state.scan_library(cx));
-        };
+        let scan_config = self.context.config.clone();
+        let on_scan: DirCallback = std::sync::Arc::new(move |app| {
+            let paths = scan_config.read(app).library_paths.clone();
+            scan_ui.update(app, |state, cx| state.scan_directories(paths, cx));
+        });
 
-        let (auto_scan, launch_on_startup, minimize_to_tray) = {
-            let config = self.context.config.read(cx);
-            (
-                config.auto_scan_on_startup,
-                config.launch_on_startup,
-                config.minimize_to_tray_on_close,
-            )
-        };
+        let (auto_scan, launch_on_startup, minimize_to_tray) = (
+            config_snapshot.auto_scan_on_startup,
+            config_snapshot.launch_on_startup,
+            config_snapshot.minimize_to_tray_on_close,
+        );
 
         let scan_config = self.context.config.clone();
         let on_auto_scan = std::sync::Arc::new(move |value: bool, app: &mut App| {
@@ -1501,7 +1529,7 @@ impl Root {
             });
         });
 
-        let theme_choice = ThemeChoice::parse(&self.context.config.read(cx).theme);
+        let theme_choice = ThemeChoice::parse(&config_snapshot.theme);
         let theme_config = self.context.config.clone();
         let on_theme_change = move |choice: ThemeChoice, app: &mut App| {
             theme_config.update(app, |config, _| {
@@ -1513,41 +1541,15 @@ impl Root {
             apply_theme(app, choice);
         };
 
-        let lyric_colors = LyricColorSettings {
-            active: self.context.config.read(cx).lyric_active_color.clone(),
-            inactive: self.context.config.read(cx).lyric_inactive_color.clone(),
-            on_active: {
-                let config = self.context.config.clone();
-                std::sync::Arc::new(move |value: Option<String>, app: &mut App| {
-                    config.update(app, |config, _| {
-                        config.lyric_active_color = value.clone();
-                        if let Err(error) = config.save() {
-                            tracing::warn!(error = %error, "failed to save lyric color");
-                        }
-                    });
-                })
-            },
-            on_inactive: {
-                let config = self.context.config.clone();
-                std::sync::Arc::new(move |value: Option<String>, app: &mut App| {
-                    config.update(app, |config, _| {
-                        config.lyric_inactive_color = value.clone();
-                        if let Err(error) = config.save() {
-                            tracing::warn!(error = %error, "failed to save lyric color");
-                        }
-                    });
-                })
-            },
-        };
-
         settings_view(
             &tokens,
+            &config_snapshot,
             library_path.as_deref(),
             is_scanning,
             settings_tab,
             theme_choice,
-            lyric_colors,
             hotkey_settings,
+            edit_config,
             on_theme_change,
             BehaviorSettings {
                 auto_scan,
@@ -1558,7 +1560,9 @@ impl Root {
                 on_minimize_to_tray,
             },
             on_select_dir,
+            on_remove_dir,
             on_scan,
+            on_toast,
         )
         .into_any_element()
     }
@@ -1736,13 +1740,22 @@ impl Root {
             );
         });
 
+        let (show_hero, show_recent, recent_count) = {
+            let config = self.context.config.read(cx);
+            (
+                config.home_hero_enabled,
+                config.home_recent_enabled,
+                usize::from(config.home_recent_count.clamp(4, 6)),
+            )
+        };
         let home_leading = if search_query.trim().is_empty()
             && browse_focus.is_none()
             && sidebar_selection == SidebarItem::LocalMusic
+            && (show_hero || show_recent)
         {
             let mut recent: Vec<_> = albums.iter().cloned().collect();
             recent.sort_by_key(|album| std::cmp::Reverse(album.added_at_ms));
-            recent.truncate(5);
+            recent.truncate(recent_count.max(3));
             let ids: Vec<_> = recent.iter().map(|album| album.cover_track_id).collect();
             let recent_covers = {
                 let store = self.thumbnail_store.clone();
@@ -1779,6 +1792,8 @@ impl Root {
                 total_tracks as u64,
                 &recent,
                 &recent_covers,
+                show_hero,
+                show_recent,
                 on_play,
                 on_shuffle,
                 move |name, app| {
@@ -3547,18 +3562,12 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
-        multiple: false,
-        prompt: Some("选择音乐目录".into()),
+        multiple: true,
+        prompt: Some("选择音乐目录（可多选）".into()),
     });
     cx.spawn(async move |cx| {
-        let path = match paths.await {
-            Ok(Ok(Some(paths))) => match paths.into_iter().next() {
-                Some(path) => path,
-                None => {
-                    tracing::warn!("folder picker returned no selected path");
-                    return;
-                }
-            },
+        let selected = match paths.await {
+            Ok(Ok(Some(paths))) => paths,
             Ok(Ok(None)) => return,
             Ok(Err(error)) => {
                 tracing::error!(error = %error, "failed to open music directory picker");
@@ -3569,20 +3578,29 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
                 return;
             }
         };
+        if selected.is_empty() {
+            tracing::warn!("folder picker returned no selected path");
+            return;
+        }
 
-        let config_snapshot = config.update(cx, |config, _| {
-            config.library_paths = vec![path.clone()];
-            config.clone()
+        // 多目录：保留已有目录，只追加尚未收录的新目录（不重复入库）。
+        let (config_snapshot, primary) = config.update(cx, |config, cx| {
+            for path in &selected {
+                if !config.library_paths.iter().any(|existing| existing == path) {
+                    config.library_paths.push(path.clone());
+                }
+            }
+            let primary = config.library_paths.first().cloned();
+            cx.notify();
+            (config.clone(), primary)
         });
-        ui_state.update(cx, |state, cx| {
-            state.set_library_path(Some(path.clone()), cx)
-        });
+        ui_state.update(cx, |state, cx| state.set_library_path(primary, cx));
 
         let background_executor = cx.background_executor().clone();
         background_executor
             .spawn(async move {
                 if let Err(error) = config_snapshot.save() {
-                    tracing::error!(error = %error, "failed to save selected music directory");
+                    tracing::error!(error = %error, "failed to save selected music directories");
                 }
             })
             .detach();

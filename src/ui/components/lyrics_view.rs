@@ -12,19 +12,22 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window, div, point, px,
+    StatefulInteractiveElement, Styled, TextAlign, Window, div, point, px,
 };
 
-use crate::base::config::{Config, LyricsDisplayMode, LyricsMode};
+use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::domain::lyrics::Lyrics;
 use crate::ui::context::ThemeTokens;
 
-/// 单行模式的行高。
-const LINE_HEIGHT_SINGLE: f32 = 40.0;
-/// 双语模式的行高（主行 + 副行）。
-const LINE_HEIGHT_BILINGUAL: f32 = 56.0;
+/// 单行最低留白：行高 = 字号 × 行距倍率 + 行内边距，默认 20 × 1.4 + 12 = 40。
+/// 保留 12 / 8 的上下留白让歌词行之间不贴在一起，也保证默认字号下行高与旧版一致。
+const LINE_PADDING_SINGLE: f32 = 12.0;
+const LINE_PADDING_BILINGUAL: f32 = 8.0;
+/// 双语副行字号比主行小多少（默认 20 → 15，与旧版 15 + 13 的层次一致）。
+const SUB_FONT_DELTA: f32 = 5.0;
 /// 用户手动滚动后暂停自动居中多久。
 const MANUAL_SCROLL_PAUSE: Duration = Duration::from_secs(2);
 
@@ -55,7 +58,7 @@ impl LyricsView {
             is_loading: false,
             mode: tokens.lyrics_mode,
             display_mode: tokens.lyrics_display_mode,
-            line_height: LINE_HEIGHT_SINGLE,
+            line_height: LINE_PADDING_SINGLE + tokens.lyric_font_size * tokens.lyric_line_spacing,
             line_tops: Vec::new(),
             active_line: None,
             active_word: None,
@@ -72,10 +75,21 @@ impl LyricsView {
             let config = config.read(cx);
             let mode = config.lyrics_mode;
             let display = config.lyrics_display_mode;
-            if view.mode != mode || view.display_mode != display {
+            let style_changed = view.tokens.lyric_font_size != config.lyric_font_size
+                || view.tokens.lyric_line_spacing != config.lyric_line_spacing
+                || view.tokens.lyric_align != config.lyric_align
+                || view.tokens.lyric_animations != config.lyric_animations;
+            if view.mode != mode || view.display_mode != display || style_changed {
                 view.mode = mode;
                 view.display_mode = display;
+                view.tokens.lyric_font_size = config.lyric_font_size;
+                view.tokens.lyric_line_spacing = config.lyric_line_spacing;
+                view.tokens.lyric_align = config.lyric_align;
+                view.tokens.lyric_animations = config.lyric_animations;
                 view.refresh_layout();
+                if style_changed {
+                    view.center_on_active_line();
+                }
                 cx.notify();
             }
         })
@@ -83,14 +97,23 @@ impl LyricsView {
     }
 
     pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
+        let style_changed = self.tokens.lyric_font_size != tokens.lyric_font_size
+            || self.tokens.lyric_line_spacing != tokens.lyric_line_spacing
+            || self.tokens.lyric_align != tokens.lyric_align
+            || self.tokens.lyric_animations != tokens.lyric_animations;
         let changed = self.tokens.accent != tokens.accent
             || self.tokens.lyric_active != tokens.lyric_active
             || self.tokens.lyric_inactive != tokens.lyric_inactive
             || self.tokens.muted_foreground != tokens.muted_foreground
             || self.tokens.foreground != tokens.foreground
-            || self.tokens.font_scale != tokens.font_scale;
+            || self.tokens.font_scale != tokens.font_scale
+            || style_changed;
         if changed {
             self.tokens = tokens;
+            if style_changed {
+                self.refresh_layout();
+                self.center_on_active_line();
+            }
             cx.notify();
         }
     }
@@ -120,9 +143,14 @@ impl LyricsView {
 
     /// 预计算行高与行首偏移：渲染与居中都不再做累加。
     fn refresh_layout(&mut self) {
+        let font_size = self.tokens.lyric_font_size;
+        let spacing = self.tokens.lyric_line_spacing;
         self.line_height = match self.display_mode {
-            LyricsDisplayMode::Bilingual => LINE_HEIGHT_BILINGUAL,
-            _ => LINE_HEIGHT_SINGLE,
+            LyricsDisplayMode::Bilingual => {
+                (font_size + (font_size - SUB_FONT_DELTA).max(11.0)) * spacing
+                    + LINE_PADDING_BILINGUAL
+            }
+            _ => font_size * spacing + LINE_PADDING_SINGLE,
         };
         let count = self.lyrics.as_ref().map_or(0, |lyrics| lyrics.lines.len());
         self.line_tops = (0..count)
@@ -184,8 +212,15 @@ impl Render for LyricsView {
         let tokens = self.tokens;
         let mode = self.mode;
         let display_mode = self.display_mode;
-        let text_size = px(15.0 * tokens.font_scale);
-        let sub_size = px(13.0 * tokens.font_scale);
+        let font_size = tokens.lyric_font_size;
+        let text_size = px(font_size * tokens.font_scale);
+        let sub_size = px((font_size - SUB_FONT_DELTA).max(11.0) * tokens.font_scale);
+        let centered = tokens.lyric_align == LyricsAlign::Center;
+        let text_align = if centered {
+            TextAlign::Center
+        } else {
+            TextAlign::Left
+        };
 
         let empty_text = if self.is_loading {
             "歌词加载中…"
@@ -231,6 +266,8 @@ impl Render for LyricsView {
 
                     let main_element = match (display_mode, mode) {
                         (LyricsDisplayMode::Bilingual, _) | (_, LyricsMode::Line) => div()
+                            .w_full()
+                            .text_align(text_align)
                             .truncate()
                             .text_size(text_size)
                             .text_color(main_color)
@@ -255,8 +292,10 @@ impl Render for LyricsView {
                                     .into_any_element()
                             });
                             div()
+                                .w_full()
                                 .flex()
                                 .flex_nowrap()
+                                .when(centered, |this| this.justify_center())
                                 .truncate()
                                 .children(words)
                                 .into_any_element()
@@ -268,6 +307,8 @@ impl Render for LyricsView {
                         .flatten()
                         .map(|translation| {
                             div()
+                                .w_full()
+                                .text_align(text_align)
                                 .truncate()
                                 .text_size(sub_size)
                                 .text_color(main_color.opacity(0.8))

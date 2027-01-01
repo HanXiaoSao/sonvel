@@ -31,8 +31,7 @@ use crate::ui::context::{ThemeTokens, resolve_lyric_color};
 use crate::ui::format::format_count;
 use crate::ui::state::{SettingsTab, SidebarItem};
 
-/// 侧栏宽度（原型 236px，可调 200–280）。
-const SIDEBAR_WIDTH: f32 = 236.0;
+/// 侧栏宽度默认值（原型 236px）已迁入 `ThemeTokens::sidebar_width`（可调 200–280）。
 /// 导航项高度（原型行高 34）。
 const NAV_ITEM_HEIGHT: f32 = 34.0;
 /// 导航项圆角（原型 10）。
@@ -97,7 +96,7 @@ pub fn sidebar(
     };
 
     let mut column = div()
-        .w(px(SIDEBAR_WIDTH))
+        .w(px(tokens.sidebar_width))
         .h_full()
         .flex_none()
         .flex()
@@ -346,7 +345,7 @@ pub fn settings_sidebar(
     let on_select = Rc::new(on_select);
 
     let mut column = div()
-        .w(px(SIDEBAR_WIDTH))
+        .w(px(tokens.sidebar_width))
         .h_full()
         .flex_none()
         .flex()
@@ -357,14 +356,21 @@ pub fn settings_sidebar(
         .pt(px(SIDEBAR_PAD_TOP))
         .pb(px(SIDEBAR_PAD_BOTTOM))
         .px(px(SIDEBAR_PAD_X))
-        .gap(px(2.0))
-        .child(group_label(tokens, "偏好设置", "Settings"));
+        .gap(px(2.0));
 
+    let mut current_group = "";
     for tab in SettingsTab::ALL {
+        if tab.group() != current_group {
+            if !current_group.is_empty() {
+                column = column.child(div().h(px(4.0)));
+            }
+            current_group = tab.group();
+            column = column.child(group_label(tokens, tab.group(), ""));
+        }
         let handler = Rc::clone(&on_select);
-        column = column.child(plain_item(
+        column = column.child(settings_nav_item(
             tokens,
-            tab.label(),
+            tab,
             selected == tab,
             move |app| handler(tab, app),
         ));
@@ -386,6 +392,51 @@ pub fn settings_sidebar(
             false,
             move |app| on_back(app),
         ))
+}
+
+/// 设置导航项：带图标的 34 高行（AppUI v1 13 分区）。
+fn settings_nav_item(
+    tokens: ThemeTokens,
+    tab: SettingsTab,
+    selected: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("settings-nav-{tab:?}")))
+        .flex_none()
+        .h(px(NAV_ITEM_HEIGHT))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(12.0))
+        .rounded(px(NAV_ITEM_RADIUS))
+        .cursor_pointer()
+        .text_size(tokens.font_small())
+        .when(selected, |this| {
+            this.bg(tokens.palette.accent_soft)
+                .text_color(tokens.palette.accent)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |this| {
+            this.text_color(tokens.palette.text_2).hover(move |style| {
+                style
+                    .bg(tokens.palette.surface_hover)
+                    .text_color(tokens.palette.text)
+            })
+        })
+        .on_click(move |_, _, app| on_click(app))
+        .child(
+            Icon::default()
+                .data(tab.icon())
+                .with_size(px(17.0))
+                .text_color(if selected {
+                    tokens.palette.accent
+                } else {
+                    tokens.palette.text_2
+                }),
+        )
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(tab.label()))
 }
 
 /// 分组小标题：主标签 + 右侧弱化副标签（原型 `.side-label`）。
