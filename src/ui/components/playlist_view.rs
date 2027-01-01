@@ -343,6 +343,212 @@ fn text_action(
         .child(label)
 }
 
+/// 歌单批量管理面板：逐行勾选 + 全选 / 取消全选 / 移除所选 / 完成。
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::arc_with_non_send_sync
+)]
+pub(crate) fn playlist_batch_panel(
+    tokens: &ThemeTokens,
+    tracks: &[crate::domain::track::TrackSummary],
+    selected: &std::collections::HashSet<crate::base::id::TrackId>,
+    on_toggle: std::sync::Arc<dyn Fn(crate::base::id::TrackId, &mut App) + 'static>,
+    on_select_all: std::sync::Arc<dyn Fn(&[crate::base::id::TrackId], bool, &mut App) + 'static>,
+    on_remove: std::sync::Arc<dyn Fn(&mut App) + 'static>,
+    on_exit: std::sync::Arc<dyn Fn(&mut App) + 'static>,
+) -> gpui_kit::AnyElement {
+    let tokens = *tokens;
+    let selected_count = selected.len();
+    let action = |id: &'static str,
+                  label: &'static str,
+                  primary: bool,
+                  danger: bool,
+                  cb: std::sync::Arc<dyn Fn(&mut App) + 'static>| {
+        div()
+            .id(id)
+            .h(px(32.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .rounded(px(9.0))
+            .border(px(1.0))
+            .border_color(if primary {
+                tokens.palette.accent_line
+            } else {
+                tokens.palette.border
+            })
+            .bg(if primary {
+                tokens.palette.accent_soft
+            } else {
+                tokens.palette.surface_2
+            })
+            .text_size(tokens.font_caption())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if danger {
+                tokens.palette.danger
+            } else if primary {
+                tokens.palette.accent
+            } else {
+                tokens.palette.text
+            })
+            .cursor_pointer()
+            .on_click(move |_, _, app| cb(app))
+            .child(label)
+    };
+    let rows = tracks.iter().map(|track| {
+        let is_selected = selected.contains(&track.id);
+        let cb = std::sync::Arc::clone(&on_toggle);
+        let id = track.id;
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "playlist-batch-row-{}",
+                id.raw()
+            )))
+            .w_full()
+            .h(px(48.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(10.0))
+            .rounded(px(10.0))
+            .cursor_pointer()
+            .when(is_selected, |this| this.bg(tokens.palette.accent_soft))
+            .when(!is_selected, |this| {
+                this.hover(move |style| style.bg(tokens.palette.surface_hover))
+            })
+            .on_click(move |_, _, app| cb(id, app))
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .border(px(1.5))
+                    .border_color(if is_selected {
+                        tokens.palette.accent
+                    } else {
+                        tokens.palette.border_strong
+                    })
+                    .bg(if is_selected {
+                        tokens.palette.accent
+                    } else {
+                        tokens.palette.surface
+                    })
+                    .text_color(tokens.palette.accent_fg)
+                    .when(is_selected, |this| {
+                        this.child(Icon::default().data(icons::CHECK).with_size(px(11.0)))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(tokens.font_small())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.palette.text)
+                            .child(track.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(tokens.font_caption())
+                            .text_color(tokens.palette.text_3)
+                            .child(track.artist.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.palette.text_3)
+                    .child(crate::ui::format::format_time(track.duration)),
+            )
+    });
+    let all_ids: Vec<_> = tracks.iter().map(|track| track.id).collect();
+    let ids_for_select = std::sync::Arc::new(all_ids);
+    div()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .px(px(PAGE_PAD_X))
+        .pt(px(12.0))
+        .pb(px(16.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(tokens.font_small())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.palette.text)
+                        .child(format!(
+                            "批量管理 · 已选 {selected_count} / {} 首",
+                            tracks.len()
+                        )),
+                )
+                .child(action("playlist-batch-all", "全选", false, false, {
+                    let cb = std::sync::Arc::clone(&on_select_all);
+                    let ids = std::sync::Arc::clone(&ids_for_select);
+                    std::sync::Arc::new(move |app: &mut App| cb(&ids, true, app))
+                }))
+                .child(action(
+                    "playlist-batch-none",
+                    "取消全选",
+                    false,
+                    false,
+                    {
+                        let cb = std::sync::Arc::clone(&on_select_all);
+                        let ids = std::sync::Arc::clone(&ids_for_select);
+                        std::sync::Arc::new(move |app: &mut App| cb(&ids, false, app))
+                    },
+                ))
+                .child(action(
+                    "playlist-batch-remove",
+                    "移除所选",
+                    false,
+                    selected_count > 0,
+                    on_remove,
+                ))
+                .child(action("playlist-batch-exit", "完成", true, false, on_exit)),
+        )
+        .child(
+            div()
+                .id("playlist-batch-scroll")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_3)
+                        .pb(px(4.0))
+                        .child("点击歌曲行勾选 / 取消勾选；全选作用于当前筛选结果。"),
+                )
+                .children(rows),
+        )
+        .into_any_element()
+}
+
 pub(crate) fn playlist_meta_line(
     tokens: &ThemeTokens,
     track_count: usize,

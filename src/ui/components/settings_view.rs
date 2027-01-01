@@ -73,6 +73,7 @@ pub fn settings_view(
     on_remove_dir: DirRemoveCallback,
     on_scan: DirCallback,
     on_toast: ToastCallback,
+    on_pick_background: Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let on_theme_change: ThemeChangeCallback = Arc::new(on_theme_change);
@@ -86,6 +87,7 @@ pub fn settings_view(
             theme_choice,
             &on_theme_change,
             &on_toast,
+            &on_pick_background,
         ),
         SettingsTab::Interface => interface_panel(&tokens, config, &edit_config),
         SettingsTab::PlayerBar => player_bar_panel(&tokens, config, &edit_config),
@@ -337,7 +339,8 @@ fn appearance_panel(
     edit_config: &EditConfig,
     theme_choice: ThemeChoice,
     on_theme_change: &ThemeChangeCallback,
-    on_toast: &ToastCallback,
+    _on_toast: &ToastCallback,
+    on_pick_background: &Arc<dyn Fn(&mut App) + 'static>,
 ) -> gpui_kit::AnyElement {
     let tokens = *tokens;
     let mut column = div().w_full().flex().flex_col().gap(px(14.0));
@@ -512,21 +515,25 @@ fn appearance_panel(
             divider(tokens),
             {
                 let edit = Arc::clone(edit_config);
-                let toast = Arc::clone(on_toast);
+                let pick = Arc::clone(on_pick_background);
                 let has_image = config.background_image.is_some();
                 setting_row(
                     tokens,
                     "自定义背景图片",
-                    "支持 PNG / JPG / WebP；只用于沉浸页与标题栏留白区域（选择文件在阶段 C 接入）。",
+                    "支持 PNG / JPG / WebP；只用于沉浸页与标题栏留白区域。",
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
                         .child(
                             Button::new("pick-background-image")
-                                .label(if has_image { "更换图片…" } else { "选择图片…" })
+                                .label(if has_image {
+                                    "更换图片…"
+                                } else {
+                                    "选择图片…"
+                                })
                                 .on_click(move |_, _, app| {
-                                    toast("背景图片选择将在阶段 C 接入", app);
+                                    pick(app);
                                 }),
                         )
                         .child(

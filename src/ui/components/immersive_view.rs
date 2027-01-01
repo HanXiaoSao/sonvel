@@ -80,6 +80,9 @@ pub struct ImmersiveView {
     layout: ImmersiveLayout,
     dragging_slider: Option<LyricSlider>,
     hover_tracker: HoverTracker,
+    /// 沉浸页闲置 5 秒后隐藏底部提示与停靠按钮；鼠标移动唤回。
+    idle_hidden: bool,
+    idle_seq: u64,
 }
 
 impl ImmersiveView {
@@ -123,13 +126,42 @@ impl ImmersiveView {
             layout: ImmersiveLayout::Split,
             dragging_slider: None,
             hover_tracker: HoverTracker::default(),
+            idle_hidden: false,
+            idle_seq: 0,
         }
     }
 
     pub(crate) fn watch_config(&mut self, cx: &mut Context<Self>) {
-        cx.observe(&self.config, |_, _, cx| cx.notify()).detach();
+        cx.observe(&self.config, |view, _, cx| {
+            view.reset_idle_timer(cx);
+        })
+        .detach();
         // 播放进度 / 状态变化时刷新沉浸页时间码与播放图标。
         cx.observe(&self.bar_state, |_, _, cx| cx.notify()).detach();
+        self.reset_idle_timer(cx);
+    }
+
+    /// 重置闲置计时：开启「闲置时隐藏底栏」时 5 秒无操作隐藏底部停靠区。
+    fn reset_idle_timer(&mut self, cx: &mut Context<Self>) {
+        self.idle_hidden = false;
+        self.idle_seq = self.idle_seq.wrapping_add(1);
+        let seq = self.idle_seq;
+        if !self.config.read(cx).player_bar_idle_hide {
+            cx.notify();
+            return;
+        }
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            executor.timer(std::time::Duration::from_secs(5)).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.idle_seq == seq && view.config.read(cx).player_bar_idle_hide {
+                    view.idle_hidden = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
@@ -530,7 +562,9 @@ impl Render for ImmersiveView {
             format!("{artist} · 专辑《{album}》")
         };
 
-        let cover = cover_art_with_radius(&tokens, self.state.read(cx), cover_size, 30.0);
+        let cover_spin = self.config.read(cx).lyric_cover_spin;
+        let cover_radius = if cover_spin { cover_size / 2.0 } else { 30.0 };
+        let cover = cover_art_with_radius(&tokens, self.state.read(cx), cover_size, cover_radius);
         let art_wrap = div()
             .relative()
             .flex_none()
@@ -929,8 +963,12 @@ impl Render for ImmersiveView {
             .child(background)
             .child(header)
             .child(body)
-            .child(hint)
-            .child(dock);
+            .when(!self.idle_hidden, |this| this.child(hint).child(dock))
+            .on_mouse_move(cx.listener(|view, _: &MouseMoveEvent, _, cx| {
+                if view.config.read(cx).player_bar_idle_hide || view.idle_hidden {
+                    view.reset_idle_timer(cx);
+                }
+            }));
 
         if self.menu_open {
             let menu = build_menu(&tokens, &this, &snapshot, self.layout);

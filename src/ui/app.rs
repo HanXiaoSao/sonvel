@@ -24,7 +24,9 @@ use crate::ui::components::immersive_view::ImmersiveView;
 use crate::ui::components::list_chrome::{BackToTopState, IndexBarState};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
-use crate::ui::components::playlist_view::{playlist_chip_bar, playlist_hero, playlist_meta_line};
+use crate::ui::components::playlist_view::{
+    playlist_batch_panel, playlist_chip_bar, playlist_hero, playlist_meta_line,
+};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::queue_panel::{QueueData, queue_panel};
 use crate::ui::components::search_box::SearchBoxState;
@@ -1637,6 +1639,39 @@ impl Root {
             toast_ui.update(app, |state, cx| state.push_toast(message, cx));
         });
 
+        let bg_config = self.context.config.clone();
+        let bg_ui = self.context.ui.clone();
+        let on_pick_background: std::sync::Arc<dyn Fn(&mut App) + 'static> =
+            std::sync::Arc::new(move |app: &mut App| {
+                let paths = app.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("选择背景图片".into()),
+                });
+                let bg_config = bg_config.clone();
+                let bg_ui = bg_ui.clone();
+                app.spawn(async move |cx| {
+                    let path = match paths.await {
+                        Ok(Ok(Some(mut paths))) => paths.pop(),
+                        _ => None,
+                    };
+                    let Some(path) = path else {
+                        return;
+                    };
+                    let text = path.to_string_lossy().into_owned();
+                    bg_config.update(cx, |config, cx| {
+                        config.background_image = Some(text);
+                        if let Err(error) = config.save() {
+                            tracing::warn!(error = %error, "failed to save background image");
+                        }
+                        cx.notify();
+                    });
+                    bg_ui.update(cx, |state, cx| state.push_toast("已设置背景图片", cx));
+                })
+                .detach();
+            });
+
         let dir_ui = self.context.ui.clone();
         let on_select_dir: DirCallback = std::sync::Arc::new(move |app| {
             prompt_for_library_path(config.clone(), dir_ui.clone(), app);
@@ -1748,6 +1783,7 @@ impl Root {
             on_remove_dir,
             on_scan,
             on_toast,
+            on_pick_background,
         )
         .into_any_element()
     }
@@ -2358,6 +2394,37 @@ impl Root {
             },
         );
 
+        let selected = self.context.ui.read(cx).playlist_selected.clone();
+        let batch_panel: Option<AnyElement> = if batch {
+            let toggle_ui = self.context.ui.clone();
+            let select_ui = self.context.ui.clone();
+            let remove_ui = self.context.ui.clone();
+            let exit_ui = self.context.ui.clone();
+            Some(playlist_batch_panel(
+                &tokens,
+                &visible,
+                &selected,
+                std::sync::Arc::new(move |id, app| {
+                    toggle_ui.update(app, |state, cx| state.toggle_playlist_select(id, cx));
+                }),
+                std::sync::Arc::new(move |ids, on, app| {
+                    select_ui.update(app, |state, cx| {
+                        state.set_playlist_selection(ids, on);
+                        cx.notify();
+                    });
+                }),
+                std::sync::Arc::new(move |app| {
+                    remove_ui.update(app, |state, cx| {
+                        state.remove_selected_playlist_tracks(playlist_id, cx)
+                    });
+                }),
+                std::sync::Arc::new(move |app| {
+                    exit_ui.update(app, |state, cx| state.toggle_playlist_batch(cx));
+                }),
+            ))
+        } else {
+            None
+        };
         let body: AnyElement = if visible.is_empty() {
             let empty_ui = self.context.ui.clone();
             let (title, description) = if total_count == 0 {
@@ -2479,7 +2546,7 @@ impl Root {
             ))
             .child(chip_bar)
             .child(meta_line)
-            .child(body)
+            .child(batch_panel.unwrap_or(body))
             .into_any_element()
     }
 }

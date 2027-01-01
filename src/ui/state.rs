@@ -1004,6 +1004,8 @@ pub struct UiState {
     pub(crate) playlist_batch: bool,
     /// 导入 / 同步外部歌单弹窗是否打开。
     pub(crate) playlist_import_open: bool,
+    /// 批量管理模式下已勾选的曲目。
+    pub(crate) playlist_selected: std::collections::HashSet<TrackId>,
     /// 当前播放队列是否由某个歌单生成；用于切歌时继续沿用该歌单顺序。
     queue_playlist: Option<PlaylistId>,
     playlist_generation: u64,
@@ -1140,6 +1142,7 @@ impl Default for UiState {
             playlist_chip: PlaylistChip::All,
             playlist_batch: false,
             playlist_import_open: false,
+            playlist_selected: std::collections::HashSet::new(),
             queue_playlist: None,
             playlist_generation: 0,
             playlist_dialog: None,
@@ -2405,8 +2408,47 @@ impl UiState {
         }
     }
 
+    pub(crate) fn toggle_playlist_select(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        if !self.playlist_selected.remove(&id) {
+            self.playlist_selected.insert(id);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_playlist_selection(&mut self, ids: &[TrackId], selected: bool) {
+        if selected {
+            self.playlist_selected.extend(ids.iter().copied());
+        } else {
+            for id in ids {
+                self.playlist_selected.remove(id);
+            }
+        }
+    }
+
+    pub(crate) fn remove_selected_playlist_tracks(
+        &mut self,
+        playlist_id: PlaylistId,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<TrackId> = self.playlist_selected.drain().collect();
+        if ids.is_empty() {
+            self.pending_toast = Some("请先勾选要移除的歌曲".to_owned());
+            cx.notify();
+            return;
+        }
+        let count = ids.len();
+        for id in ids {
+            self.remove_track_from_playlist(playlist_id, id, cx);
+        }
+        self.pending_toast = Some(format!("已从歌单移除 {count} 首歌曲"));
+        cx.notify();
+    }
+
     pub(crate) fn toggle_playlist_batch(&mut self, cx: &mut Context<Self>) {
         self.playlist_batch = !self.playlist_batch;
+        if !self.playlist_batch {
+            self.playlist_selected.clear();
+        }
         self.pending_toast = Some(if self.playlist_batch {
             "已进入批量管理：对当前筛选结果生效".to_owned()
         } else {
