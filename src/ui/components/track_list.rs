@@ -200,6 +200,39 @@ pub(crate) fn track_list(
     if let Some(leading) = leading {
         list = list.child(leading);
     }
+    if let Some((title, _)) = page_title {
+        let section_title = if title == "发现音乐" {
+            "全部歌曲"
+        } else if title == "我的收藏" {
+            "收藏的歌曲"
+        } else {
+            title
+        };
+        list = list.child(
+            div()
+                .w_full()
+                .flex_none()
+                .px(px(PAGE_PAD_X))
+                .pt(px(12.0))
+                .pb(px(8.0))
+                .flex()
+                .items_baseline()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_h2())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child(section_title),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_3)
+                        .child(format!("{} 首", item_count)),
+                ),
+        );
+    }
 
     if let Some(crumb) = crumb {
         match crumb.detail.clone() {
