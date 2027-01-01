@@ -192,6 +192,7 @@ impl ImmersiveView {
             config.lyric_font_size = 20.0;
             config.lyric_line_spacing = 1.4;
             config.lyric_align = LyricsAlign::Left;
+            config.lyric_offset_ms = 0;
             config.lyric_active_color = None;
             config.lyrics_display_mode = LyricsDisplayMode::Original;
             config.lyrics_mode = LyricsMode::Line;
@@ -208,6 +209,7 @@ struct MenuSnapshot {
     font_size: f32,
     line_spacing: f32,
     align: LyricsAlign,
+    offset_ms: i32,
     cover_spin: bool,
     active_color: Option<String>,
 }
@@ -228,6 +230,7 @@ impl Render for ImmersiveView {
                 font_size: config.lyric_font_size,
                 line_spacing: config.lyric_line_spacing,
                 align: config.lyric_align,
+                offset_ms: config.lyric_offset_ms,
                 cover_spin: config.lyric_cover_spin,
                 active_color: config.lyric_active_color.clone(),
             }
@@ -657,6 +660,73 @@ fn build_menu(
             spacing_fraction,
         )
         .into_any_element(),
+    );
+
+    // 歌词偏移：步进 100 ms（正数延后、负数提前）。
+    let minus_this = this.clone();
+    let plus_this = this.clone();
+    let offset_label = if snapshot.offset_ms == 0 {
+        "0 ms".to_owned()
+    } else {
+        format!("{:+} ms", snapshot.offset_ms)
+    };
+    items.push(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(6.0))
+            .pt(px(4.0))
+            .pb(px(2.0))
+            .child(
+                div()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.palette.text_2)
+                    .child("歌词偏移"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(offset_step_button(
+                        &tokens,
+                        "lyric-offset-minus",
+                        "-",
+                        move |app| {
+                            minus_this.update(app, |view, cx| {
+                                view.mutate_config(cx, |config| {
+                                    config.lyric_offset_ms =
+                                        (config.lyric_offset_ms - 100).clamp(-5000, 5000);
+                                });
+                            });
+                        },
+                    ))
+                    .child(
+                        div()
+                            .w(px(58.0))
+                            .flex()
+                            .justify_center()
+                            .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                            .text_size(tokens.font_caption())
+                            .text_color(tokens.palette.text)
+                            .child(offset_label),
+                    )
+                    .child(offset_step_button(
+                        &tokens,
+                        "lyric-offset-plus",
+                        "+",
+                        move |app| {
+                            plus_this.update(app, |view, cx| {
+                                view.mutate_config(cx, |config| {
+                                    config.lyric_offset_ms =
+                                        (config.lyric_offset_ms + 100).clamp(-5000, 5000);
+                                });
+                            });
+                        },
+                    )),
+            )
+            .into_any_element(),
     );
 
     // 对齐：左对齐 / 居中。
@@ -1172,6 +1242,35 @@ fn style_slider(
 
 fn slider_fraction(mouse_x: f32, bar_left: f32, bar_width: f32) -> f32 {
     ((mouse_x - bar_left) / bar_width.max(1.0)).clamp(0.0, 1.0)
+}
+
+fn offset_step_button(
+    tokens: &ThemeTokens,
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .id(id)
+        .size(px(22.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .text_size(tokens.font_caption())
+        .text_color(tokens.palette.text_2)
+        .cursor_pointer()
+        .hover(move |style| {
+            style
+                .border_color(tokens.palette.border_strong)
+                .text_color(tokens.palette.text)
+        })
+        .on_click(move |_, _, app| on_click(app))
+        .child(label)
 }
 
 fn highlight_swatch(

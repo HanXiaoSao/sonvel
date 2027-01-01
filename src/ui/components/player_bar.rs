@@ -13,11 +13,12 @@ use gpui_kit::{
 };
 
 use crate::base::bus::{PlaybackSessionId, PlaybackSnapshot, PlaybackStatus};
+use crate::base::config::FooterInfoMode;
 use crate::base::id::TrackId;
 use crate::domain::audio_format::QualityTier;
 use crate::domain::track::TrackSummary;
 use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
-use crate::ui::components::now_playing::cover_art;
+use crate::ui::components::now_playing::cover_art_with_radius;
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
 use crate::ui::format::format_time;
@@ -397,8 +398,13 @@ impl Render for PlayerBarView {
         };
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
-        // 50px：播放底栏 88px 高，封面与原型一致。
-        let cover = cover_art(&self.tokens, now_playing, 50.0);
+        // 50px：播放底栏 88px 高，封面与原型一致；圆形封面按设置取正圆半径。
+        let cover_radius = if self.tokens.player_cover_circle {
+            25.0
+        } else {
+            (50.0_f32 * 0.05).clamp(8.0, 20.0)
+        };
+        let cover = cover_art_with_radius(&self.tokens, now_playing, 50.0, cover_radius);
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
@@ -465,6 +471,7 @@ pub(crate) fn player_bar(
     on_toggle_queue: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens_value = *tokens;
+    let info_mode = tokens_value.footer_info_mode;
     let text_size = px(13.0 * tokens.font_scale);
     let sub_size = px(12.0 * tokens.font_scale);
     let total_duration = current_track
@@ -515,45 +522,49 @@ pub(crate) fn player_bar(
         .hover(move |style| style.bg(tokens_value.hover))
         .on_click(move |_, _, app| immersive_for_entry(app))
         .child(cover)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    div()
-                        .text_size(text_size)
-                        .text_color(tokens.foreground)
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
+        .when(info_mode != FooterInfoMode::Hidden, |this| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .text_size(text_size)
+                            .text_color(tokens.foreground)
+                            .truncate()
+                            .child(title),
+                    )
+                    .when(info_mode == FooterInfoMode::Full, |this| {
+                        this.child(
                             div()
-                                .text_size(sub_size)
-                                .text_color(tokens.muted_foreground)
-                                .truncate()
-                                .child(artist),
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_size(sub_size)
+                                        .text_color(tokens.muted_foreground)
+                                        .truncate()
+                                        .child(artist),
+                                )
+                                // 音质标签：没有结果（无曲目或查询未完成）时不渲染、不占位。
+                                .children(current_quality.map(|tier| {
+                                    div()
+                                        .flex_none()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .border(px(1.0))
+                                        .border_color(tokens.accent.opacity(0.35))
+                                        .text_size(tokens.font_micro())
+                                        .text_color(tokens.accent)
+                                        .child(tier.label())
+                                })),
                         )
-                        // 音质标签：没有结果（无曲目或查询未完成）时不渲染、不占位。
-                        .children(current_quality.map(|tier| {
-                            div()
-                                .flex_none()
-                                .px(px(4.0))
-                                .rounded(px(3.0))
-                                .border(px(1.0))
-                                .border_color(tokens.accent.opacity(0.35))
-                                .text_size(tokens.font_micro())
-                                .text_color(tokens.accent)
-                                .child(tier.label())
-                        })),
-                ),
-        );
+                    }),
+            )
+        });
 
     let queue_button = icon_button(
         tokens,

@@ -195,7 +195,89 @@ pub(crate) fn track_list(
         .bg(tokens.background);
 
     if let Some((title, subtitle)) = page_title {
-        list = list.child(page_heading(tokens, title, subtitle));
+        let description = if title == "发现音乐" {
+            "从本地曲库发现你的音乐：最近入库、全部歌曲与收藏都在这里。"
+        } else if title == "我的收藏" {
+            "你标记喜欢的歌曲会集中在这里，随时可以取消收藏。"
+        } else {
+            "本地曲库中的歌曲。"
+        };
+        let actions = {
+            let first_id = tracks.first().map(|track| track.id);
+            let play_all = Arc::clone(&on_play_track);
+            let shuffle_tracks = Arc::clone(&tracks);
+            let shuffle_play = Arc::clone(&on_play_track);
+            let play_count = item_count;
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("page-head-play-all")
+                            .h(px(36.0))
+                            .px(px(15.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .rounded(px(11.0))
+                            .bg(tokens.palette.accent)
+                            .text_color(tokens.palette.accent_fg)
+                            .text_size(tokens.font_caption())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .when(play_count == 0, |this| this.opacity(0.5))
+                            .hover(move |style| style.bg(tokens.palette.accent.opacity(0.88)))
+                            .on_click(move |_, _, app| {
+                                if let Some(id) = first_id {
+                                    play_all(id, app);
+                                }
+                            })
+                            .child(
+                                Icon::default()
+                                    .data(crate::ui::icons::PLAY)
+                                    .with_size(px(13.0)),
+                            )
+                            .child("播放全部"),
+                    )
+                    .child(
+                        div()
+                            .id("page-head-shuffle")
+                            .h(px(36.0))
+                            .px(px(15.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .rounded(px(11.0))
+                            .border(px(1.0))
+                            .border_color(tokens.palette.border)
+                            .bg(tokens.palette.surface_2)
+                            .text_color(tokens.palette.text)
+                            .text_size(tokens.font_caption())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(tokens.palette.surface_3))
+                            .on_click(move |_, _, app| {
+                                if shuffle_tracks.is_empty() {
+                                    return;
+                                }
+                                let index = rand::random_range(0..shuffle_tracks.len());
+                                if let Some(track) = shuffle_tracks.get(index) {
+                                    shuffle_play(track.id, app);
+                                }
+                            })
+                            .child(
+                                Icon::default()
+                                    .data(crate::ui::icons::SHUFFLE)
+                                    .with_size(px(13.0)),
+                            )
+                            .child("随机播放"),
+                    )
+                    .into_any_element(),
+            )
+        };
+        list = list.child(page_heading(tokens, title, subtitle, description, actions));
     }
     if let Some(leading) = leading {
         list = list.child(leading);
@@ -245,6 +327,17 @@ pub(crate) fn track_list(
                 let cover = crumb.cover.clone();
                 let on_back = std::sync::Arc::new(on_crumb_back);
                 let back_for_header = std::sync::Arc::clone(&on_back);
+                let shuffle_tracks = std::sync::Arc::clone(&tracks);
+                let shuffle_play = std::sync::Arc::clone(&on_play_track);
+                let on_shuffle = move |app: &mut App| {
+                    if shuffle_tracks.is_empty() {
+                        return;
+                    }
+                    let index = rand::random_range(0..shuffle_tracks.len());
+                    if let Some(track) = shuffle_tracks.get(index) {
+                        shuffle_play(track.id, app);
+                    }
+                };
                 list = list.child(crate::ui::components::detail_header::detail_header(
                     &tokens,
                     detail,
@@ -255,6 +348,7 @@ pub(crate) fn track_list(
                             on_play(id, app);
                         }
                     },
+                    on_shuffle,
                     move |app| back_for_header(app),
                 ));
             }
@@ -443,31 +537,48 @@ fn page_heading(
     tokens: ThemeTokens,
     title: &'static str,
     eyebrow: &'static str,
+    description: &'static str,
+    actions: Option<gpui_kit::AnyElement>,
 ) -> impl IntoElement {
     div()
         .w_full()
         .flex_none()
         .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(6.0))
+        .items_end()
+        .justify_between()
+        .gap(px(16.0))
         .px(px(PAGE_PAD_X))
         .pt(px(26.0))
         .pb(px(20.0))
         .child(
             div()
-                .text_size(tokens.font_micro())
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.palette.accent)
-                .child(eyebrow.to_uppercase()),
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(6.0))
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_micro())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.accent)
+                        .child(eyebrow.to_uppercase()),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_page_title())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_2)
+                        .child(description),
+                ),
         )
-        .child(
-            div()
-                .text_size(tokens.font_page_title())
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.palette.text)
-                .child(title),
-        )
+        .children(actions)
 }
 
 fn crumb_bar(

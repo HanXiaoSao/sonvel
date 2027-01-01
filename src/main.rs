@@ -55,8 +55,19 @@ fn main() {
     let mut theme_overlay = theme::load_overlay();
     SkinPreset::parse(&config.skin_preset).apply(&mut theme_overlay);
 
+    // 快捷键开关在启动时读取：关闭后不注册对应轨道，配置仍保留。
+    let app_hotkeys = if config.app_hotkeys_enabled {
+        config.app_hotkeys.clone()
+    } else {
+        std::collections::HashMap::new()
+    };
+    let global_hotkeys = if config.global_hotkeys_enabled {
+        config.global_hotkeys.clone()
+    } else {
+        std::collections::HashMap::new()
+    };
     let (services, player_actor, event_sender, hotkey_runtime) =
-        match build_services(config.app_hotkeys.clone(), config.global_hotkeys.clone()) {
+        match build_services(app_hotkeys, global_hotkeys) {
             Ok(services) => services,
             Err(error) => {
                 tracing::error!(

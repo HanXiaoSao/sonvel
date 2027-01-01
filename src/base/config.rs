@@ -405,6 +405,8 @@ pub struct Config {
     pub lyric_line_spacing: f32,
     /// 歌词对齐。
     pub lyric_align: LyricsAlign,
+    /// 歌词偏移（毫秒，正数表示歌词延后；-5000～5000，步进 100）。
+    pub lyric_offset_ms: i32,
     /// 沉浸页封面旋转（默认关闭）。
     pub lyric_cover_spin: bool,
     /// 侧栏宽度（200–280，默认 236）。
@@ -564,6 +566,7 @@ impl Default for Config {
             lyric_font_size: 20.0,
             lyric_line_spacing: 1.4,
             lyric_align: LyricsAlign::Left,
+            lyric_offset_ms: 0,
             lyric_cover_spin: false,
             sidebar_width: 236.0,
             sidebar_status_card: true,

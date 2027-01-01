@@ -107,6 +107,16 @@ const COVER_GLYPH_RATIO: f32 = 0.26;
 /// 有封面渲染真实图片，无封面渲染暗色渐变占位。
 pub(crate) fn cover_art(tokens: &ThemeTokens, state: &NowPlayingState, size: f32) -> AnyElement {
     let radius = (size * 0.05).clamp(8.0, 20.0);
+    cover_art_with_radius(tokens, state, size, radius)
+}
+
+/// 指定圆角半径的封面（播放底栏「圆形封面」设置用；`size / 2` 即正圆）。
+pub(crate) fn cover_art_with_radius(
+    tokens: &ThemeTokens,
+    state: &NowPlayingState,
+    size: f32,
+    radius: f32,
+) -> AnyElement {
     let frame = div()
         .w(px(size))
         .h(px(size))

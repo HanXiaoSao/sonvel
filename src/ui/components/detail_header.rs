@@ -57,10 +57,12 @@ pub(crate) fn detail_header(
     title: &str,
     cover: Option<Entity<Thumbnail>>,
     on_play: impl Fn(&mut App) + 'static,
+    on_shuffle: impl Fn(&mut App) + 'static,
     on_back: impl Fn(&mut App) + 'static,
 ) -> gpui_kit::AnyElement {
     let tokens = *tokens;
     let on_back: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_back);
+    let on_shuffle: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_shuffle);
     if matches!(kind, DetailKind::Genre { .. } | DetailKind::Folder { .. }) {
         return browse_entity_hero(&tokens, &kind, title, on_play, on_back).into_any_element();
     }
@@ -181,6 +183,7 @@ pub(crate) fn detail_header(
                 )
                 .child({
                     let on_play = Arc::clone(&on_play);
+                    let on_shuffle = Arc::clone(&on_shuffle);
                     div()
                         .mt(px(4.0))
                         .flex()
@@ -205,6 +208,28 @@ pub(crate) fn detail_header(
                                 .on_click(move |_, _, app| on_play(app))
                                 .child(Icon::default().data(PLAY_FILLED).with_size(px(16.0)))
                                 .child("播放全部"),
+                        )
+                        .child(
+                            div()
+                                .id("detail-shuffle")
+                                .h(px(40.0))
+                                .px(px(18.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .rounded(px(12.0))
+                                .border(px(1.0))
+                                .border_color(tokens.palette.border)
+                                .bg(tokens.palette.surface_2)
+                                .text_color(tokens.palette.text)
+                                .text_size(tokens.font_small())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(tokens.palette.surface_3))
+                                .on_click(move |_, _, app| on_shuffle(app))
+                                .child(Icon::default().data(icons::SHUFFLE).with_size(px(15.0)))
+                                .child("随机播放"),
                         )
                         .child(
                             div()

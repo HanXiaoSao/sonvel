@@ -107,6 +107,7 @@ impl LyricsView {
             || self.tokens.muted_foreground != tokens.muted_foreground
             || self.tokens.foreground != tokens.foreground
             || self.tokens.font_scale != tokens.font_scale
+            || self.tokens.lyric_offset_ms != tokens.lyric_offset_ms
             || style_changed;
         if changed {
             self.tokens = tokens;
@@ -159,12 +160,20 @@ impl LyricsView {
     }
 
     /// 播放进度更新：只在索引变化时重绘，并让当前行保持居中。
+    ///
+    /// 先应用配置里的歌词偏移（正数表示歌词延后显示），再查当前行 / 当前词。
     pub(crate) fn set_position(&mut self, position: Duration, cx: &mut Context<Self>) {
         let Some(lyrics) = &self.lyrics else {
             return;
         };
-        let line = lyrics.index_at(position);
-        let word = line.and_then(|index| lyrics.word_index_at(index, position));
+        let offset_ms = i64::from(self.tokens.lyric_offset_ms);
+        let adjusted = if offset_ms >= 0 {
+            position + Duration::from_millis(offset_ms.unsigned_abs())
+        } else {
+            position.saturating_sub(Duration::from_millis(offset_ms.unsigned_abs()))
+        };
+        let line = lyrics.index_at(adjusted);
+        let word = line.and_then(|index| lyrics.word_index_at(index, adjusted));
 
         if line == self.active_line && word == self.active_word {
             return;

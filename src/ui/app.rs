@@ -657,7 +657,11 @@ impl Root {
         {
             return None;
         }
-        let bindings = self.context.config.read(app).app_hotkeys.clone();
+        let config = self.context.config.read(app);
+        if !config.app_hotkeys_enabled {
+            return None;
+        }
+        let bindings = config.app_hotkeys.clone();
         app_action_for_keystroke(&bindings, keystroke)
     }
 

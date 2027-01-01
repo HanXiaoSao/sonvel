@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Entity, Hsla};
 
 use crate::application::Services;
-use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
+use crate::base::config::{Config, FooterInfoMode, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::ui::state::UiState;
 use crate::ui::theme::{AppTheme, ControlStyle};
 
@@ -56,8 +56,14 @@ pub struct ThemeTokens {
     pub lyric_align: LyricsAlign,
     /// 歌词滚动与逐字动画开关。
     pub lyric_animations: bool,
+    /// 歌词偏移（毫秒，正数表示歌词延后显示）。
+    pub lyric_offset_ms: i32,
     /// 播放进度条填充色（来自播放底栏设置 `player_bar_progress_color`）。
     pub progress: Hsla,
+    /// 播放底栏封面是否圆形（`player_bar_cover_shape != Square`）。
+    pub player_cover_circle: bool,
+    /// 播放底栏歌曲信息显示模式。
+    pub footer_info_mode: FooterInfoMode,
     /// 侧栏宽度（px，200–280，来自 `sidebar_width`）。
     pub sidebar_width: f32,
     /// 设计稿调色板。新组件应优先用它，而不是上面那些历史字段。
@@ -209,7 +215,13 @@ impl UiContext {
             lyric_line_spacing: config.lyric_line_spacing,
             lyric_align: config.lyric_align,
             lyric_animations: config.lyric_animations,
+            lyric_offset_ms: config.lyric_offset_ms.clamp(-5000, 5000),
             progress: progress_color(config.player_bar_progress_color.as_str(), palette),
+            player_cover_circle: !matches!(
+                config.player_bar_cover_shape,
+                crate::base::config::CoverShape::Square
+            ),
+            footer_info_mode: config.player_bar_info_mode,
             sidebar_width: config.sidebar_width.clamp(200.0, 280.0),
             palette,
             font_mono: crate::ui::theme::mono_font_family(),
