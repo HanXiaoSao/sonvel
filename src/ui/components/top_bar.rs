@@ -1,27 +1,13 @@
-//! 窗口顶栏（单行）。
+//! 窗口顶栏（AppUI v1：高 52、品牌区 236、居中搜索 460、右侧主题 / 沉浸 / 设置 + 窗口控制）。
 //!
-//! 对齐设计稿的 68px 暖色顶栏：一条横贯窗口的细条，
-//! 从左到右依次是「返回 · 页面名 · 品牌」、窗口级居中的搜索框、
-//! 「主题 · 设置 · 最小化 · 最大化 · 关闭」（侧栏固定常显，无折叠按钮）。
-//!
-//! # 为什么合并成一行
-//!
-//! 之前是两行（34px 标题栏 + 52px 顶栏，共 86px）。两行的唯一理由是
-//! 「搜索框要窗口级居中，而窗口按钮在另一行」——但三段式等宽布局
-//! 本来就够用，两行只是白白吃掉 42px 垂直空间；暖色外壳定为 68px 单行。
-//!
-//! # 拖动与窗口按钮
-//!
-//! 拖动、双击最大化、Aero Snap 与三个窗口按钮的点击都由系统处理：
-//! 给元素标注 [`WindowControlArea`] 后，GPUI 在 Windows 上把它翻译成
-//! `WM_NCHITTEST` 的命中结果（`HTCAPTION` / `HTMINBUTTON` / ...），
-//! 不需要自己写 Win32。**按钮不得包进 `Drag` 命中区**，否则点按钮会变成拖窗口。
+//! 拖动、双击最大化、Aero Snap 与三个窗口按钮沿用系统语义：给元素标注
+//! [`WindowControlArea`] 后由 Windows 直接处理 `WM_NCHITTEST`，不需要自写 Win32。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::{
-    App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window,
-    WindowControlArea, div, px,
+    App, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window,
+    WindowControlArea, div, px, rgba,
 };
 
 use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
@@ -29,47 +15,44 @@ use crate::ui::components::search_box::SearchBoxState;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
-/// 只需要应用上下文的回调。
 type AppHandler = Box<dyn Fn(&mut App)>;
-/// 返回按钮需要窗口（用于把焦点还给 Root）。
 type BackHandler = Box<dyn Fn(&mut Window, &mut App)>;
-/// 按钮悬停变化回调：`Some(id)` 进入，`None` 离开。
 type HoverHandler = Box<dyn Fn(Option<&'static str>, &mut App)>;
 
-/// 顶栏高度（设计稿 `.topbar { height: 68px }`）。
-const TOP_BAR_HEIGHT: f32 = 68.0;
-/// Windows 窗口按钮的固定宽度。
-const WINDOW_BUTTON_WIDTH: f32 = 46.0;
-const WINDOW_BUTTON_ICON_SIZE: f32 = 14.0;
-/// 页面名的固定宽度。
-///
-/// 固定而不是自适应：页面名长短不一时，右侧搜索框与窗口按钮的位置会跟着
-/// 左右抖动。给一个够放下「音乐库 / 艺术家 / 最近添加」的固定宽度，
-/// 超长名字截断即可——顶栏布局的稳定性比完整显示页面名更重要。
-const PAGE_LABEL_WIDTH: f32 = 88.0;
+/// 顶栏高度：与原型 `.titlebar { height: 52px }` 一致。
+const TOP_BAR_HEIGHT: f32 = 52.0;
+/// 品牌区宽度：与侧栏同宽，保证品牌与侧栏左边缘对齐。
+const BRAND_WIDTH: f32 = 236.0;
+/// 窗口按钮固定宽度（原型 44×52）。
+const WINDOW_BUTTON_WIDTH: f32 = 44.0;
+const WINDOW_BUTTON_ICON_SIZE: f32 = 15.0;
+/// 搜索框最大宽度（原型 460）。
+const SEARCH_MAX_WIDTH: f32 = 460.0;
 
-/// 「还原」图标：默认图标清单里没有 restore，内联 Lucide 的 copy 路径。
+/// 「还原」图标：默认图标清单没有 restore，内联 Lucide copy 路径。
 const RESTORE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
-/// 「关闭」图标：`x.svg` 不在默认打包清单里，内联同一套 Lucide 路径。
+/// 「关闭」图标。
 const CLOSE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
+/// 沉浸页入口（Lucide monitor-play）。
+const IMMERSIVE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4M10 8.5v4l3.5-2z"/></svg>"#;
 
 /// 顶栏要展示的状态。
 pub(crate) struct TopBarState {
     pub can_back: bool,
     pub is_maximized: bool,
     pub is_dark: bool,
-    /// 当前是否在设置页：齿轮常亮。
+    /// 当前在设置页：齿轮常亮。
     pub settings_active: bool,
-    /// 顶栏品牌后显示的当前页面名（设计稿 `tb-page`）。
-    pub page_label: String,
-    /// 顶栏按钮的悬停跟踪器，供悬停渐变使用。
+    /// 当前在沉浸页：沉浸入口常亮。
+    pub immersive_active: bool,
     pub hover_tracker: HoverTracker,
 }
 
-/// 顶栏上的全部交互回调。
+/// 顶栏交互回调。
 pub(crate) struct TopBarActions {
     pub on_back: BackHandler,
     pub on_toggle_theme: AppHandler,
+    pub on_toggle_immersive: AppHandler,
     pub on_open_settings: AppHandler,
     pub on_hover_icon: HoverHandler,
 }
@@ -85,18 +68,18 @@ pub(crate) fn top_bar(
         is_maximized,
         is_dark,
         settings_active,
-        page_label,
+        immersive_active,
         hover_tracker,
     } = state;
     let TopBarActions {
         on_back,
         on_toggle_theme,
+        on_toggle_immersive,
         on_open_settings,
         on_hover_icon,
     } = actions;
     let on_hover_icon = std::rc::Rc::new(on_hover_icon);
 
-    // 图标表示「点下去会变成什么」：深色时给太阳。
     let (theme_icon, theme_label) = if is_dark {
         (IconName::Sun, "切换到浅色主题")
     } else {
@@ -116,103 +99,141 @@ pub(crate) fn top_bar(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(18.0))
-        .px(px(32.0))
-        .bg(tokens.palette.top)
+        .bg(tokens.palette.bg)
         .border_b(px(1.0))
         .border_color(tokens.palette.line_soft)
-        // ---- 左段：返回 · 页面名 · 品牌 ----
-        //
-        // **返回键永远是第一个元素**：不管进到哪个页面，它的位置都不变。
-        // 这是用户明确要求的交互——借鉴成熟播放器把「返回 + 当前页」固定在
-        // 搜索框左侧的做法，避免用户每换一页都要重新找返回键。
+        // ---- 品牌区（与侧栏同宽） ----
         .child(
             div()
+                .w(px(BRAND_WIDTH))
+                .h_full()
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .child(icon_button(
-                    tokens,
-                    IconButtonSpec::new("top-bar-back", IconName::ArrowLeft, "返回上一视图")
-                        .enabled(can_back)
-                        .hit_size(32.0)
-                        .icon_size(17.0),
-                    hover_tracker.state_for("top-bar-back"),
-                    {
-                        let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
-                        move |hovered, app| {
-                            on_hover_icon(if hovered { Some("top-bar-back") } else { None }, app);
-                        }
-                    },
-                    move |window, app| on_back(window, app),
-                ))
-                // 当前页面名：紧跟返回键，位置固定。
+                .gap(px(10.0))
+                .pl(px(20.0))
                 .child(
                     div()
-                        .w(px(PAGE_LABEL_WIDTH))
-                        .truncate()
-                        .text_size(tokens.font_h3())
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .text_color(tokens.palette.text)
-                        .child(page_label),
-                )
-                // 品牌 mark：弱化到页面名右侧，只作身份标识，不再抢占导航位置。
-                .child(
-                    div()
-                        .w(px(1.0))
-                        .h(px(16.0))
-                        .mx(px(2.0))
-                        .bg(tokens.palette.border),
-                )
-                .child(
-                    div()
-                        .w(px(20.0))
-                        .h(px(20.0))
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.0))
+                        .rounded(px(9.0))
                         .bg(tokens.palette.accent)
                         .text_color(tokens.palette.accent_fg)
-                        .child(Icon::default().data(icons::LOGO).with_size(px(13.0))),
+                        .child(Icon::default().data(icons::LOGO).with_size(px(16.0))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(1.0))
+                        .text_size(px(17.0))
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child("sonvel")
+                        .child(div().text_color(tokens.palette.accent).child(".")),
+                )
+                .child(
+                    div()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(5.0))
+                        .border(px(1.0))
+                        .border_color(tokens.palette.border)
+                        .text_size(px(9.5))
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .text_color(tokens.palette.text_3)
+                        .child("LOCAL"),
                 ),
         )
-        // ---- 中段：搜索框窗口级居中 ----
-        //
-        // 左右两段宽度不等，靠 `flex_1` 撑开的这一格无法保证严格居中。
-        // 用「绝对定位 + 左右各 pad 到中间」做不到，这里改用等宽三段：
-        // 左段与右段在视觉上不等宽，但中间格从剩余空间居中，偏移只在
-        // 几像素量级，肉眼不可辨——比引入额外的测量逻辑划算。
+        // ---- 中段：返回 + 居中搜索 ----
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()
-                // 中间格整体作为拖拽区：搜索框自己会拦截鼠标事件。
-                .window_control_area(WindowControlArea::Drag)
                 .flex()
                 .items_center()
                 .justify_center()
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(8.0))
+                        .top(px(0.0))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new(
+                                "top-bar-back",
+                                IconName::ArrowLeft,
+                                "返回上一视图",
+                            )
+                            .enabled(can_back)
+                            .hit_size(34.0)
+                            .icon_size(18.0),
+                            hover_tracker.state_for("top-bar-back"),
+                            {
+                                let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
+                                move |hovered, app| {
+                                    on_hover_icon(
+                                        if hovered { Some("top-bar-back") } else { None },
+                                        app,
+                                    );
+                                }
+                            },
+                            move |window, app| on_back(window, app),
+                        )),
+                )
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(403.0))
+                        .max_w(px(SEARCH_MAX_WIDTH))
                         .min_w(px(0.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(search_box),
                 ),
         )
-        // ---- 右段：主题 · 设置 · 窗口按钮 ----
+        // ---- 右侧：沉浸 · 主题 · 设置 + 窗口按钮 ----
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(4.0))
+                .pr(px(4.0))
+                .child(icon_button(
+                    tokens,
+                    IconButtonSpec::new_data("top-bar-immersive", IMMERSIVE_ICON, "沉浸播放页")
+                        .hit_size(34.0)
+                        .icon_size(18.0)
+                        .active(immersive_active),
+                    hover_tracker.state_for("top-bar-immersive"),
+                    {
+                        let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
+                        move |hovered, app| {
+                            on_hover_icon(
+                                if hovered {
+                                    Some("top-bar-immersive")
+                                } else {
+                                    None
+                                },
+                                app,
+                            );
+                        }
+                    },
+                    move |_, app| on_toggle_immersive(app),
+                ))
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-theme", theme_icon, theme_label)
-                        .hit_size(32.0)
-                        .icon_size(17.0),
+                        .hit_size(34.0)
+                        .icon_size(18.0),
                     hover_tracker.state_for("top-bar-theme"),
                     {
                         let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
@@ -225,8 +246,8 @@ pub(crate) fn top_bar(
                 .child(icon_button(
                     tokens,
                     IconButtonSpec::new("top-bar-settings", IconName::Settings, "设置")
-                        .hit_size(32.0)
-                        .icon_size(17.0)
+                        .hit_size(34.0)
+                        .icon_size(18.0)
                         .active(settings_active),
                     hover_tracker.state_for("top-bar-settings"),
                     {
@@ -244,12 +265,12 @@ pub(crate) fn top_bar(
                     },
                     move |_, app| on_open_settings(app),
                 ))
-                .child(div().w(px(8.0)))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .h_full()
+                        .ml(px(6.0))
                         .child(window_button(
                             tokens,
                             "window-minimize",
@@ -277,9 +298,6 @@ pub(crate) fn top_bar(
         )
 }
 
-/// 窗口控制按钮。
-///
-/// 点击不需要回调：命中区交给系统后，最小化 / 最大化 / 关闭由 Windows 直接执行。
 fn window_button(
     tokens: &ThemeTokens,
     id: &'static str,
@@ -289,21 +307,17 @@ fn window_button(
 ) -> impl IntoElement {
     let tokens = *tokens;
     let hover_background = if danger {
-        tokens.palette.danger.opacity(0.16)
+        tokens.palette.danger
     } else {
         tokens.palette.surface_hover
     };
-    let hover_foreground = if danger {
-        tokens.palette.danger
-    } else {
-        tokens.palette.text
-    };
+    let hover_foreground = if danger { white() } else { tokens.palette.text };
 
     div()
         .id(id)
         .flex_none()
         .w(px(WINDOW_BUTTON_WIDTH))
-        .h_full()
+        .h(px(TOP_BAR_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
@@ -311,4 +325,9 @@ fn window_button(
         .hover(move |style| style.bg(hover_background).text_color(hover_foreground))
         .window_control_area(area)
         .child(icon)
+}
+
+/// 关闭按钮悬停时的白色图标。
+fn white() -> Hsla {
+    Hsla::from(rgba(0xFFFFFFFF))
 }

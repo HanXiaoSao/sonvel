@@ -52,7 +52,7 @@ const MAX_EVENTS_PER_FRAME: usize = 64;
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// 主内容区最大宽度：宽屏下居中留白，窄窗口下自然铺满。
-const MAIN_CONTENT_MAX_WIDTH: f32 = 1240.0;
+const MAIN_CONTENT_MAX_WIDTH: f32 = 1340.0;
 
 /// toast 自动消失时间。
 const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
@@ -1019,29 +1019,17 @@ impl Root {
             .update(cx, |state, cx| state.update_tokens(tokens, cx));
     }
 
-    /// 窗口顶栏（单行 68px）：返回 · 页面名 · 品牌 | 搜索 | 主题 · 设置 · 窗口按钮。
+    /// 窗口顶栏（AppUI v1：高 52，品牌区 236 | 返回 + 居中搜索 | 沉浸 · 主题 · 设置 + 窗口按钮）。
     ///
     /// 侧栏固定常显、扫描入口放在设置页，顶栏不再有折叠与刷新按钮。
     fn render_top_bar(&self, tokens: &ThemeTokens, window: &Window, cx: &App) -> impl IntoElement {
-        let (settings_active, can_back, hover_tracker, page_label) = {
+        let (settings_active, can_back, hover_tracker, immersive_active) = {
             let ui = self.context.ui.read(cx);
-            // 下钻到歌手 / 专辑时顶栏显示具体名字，与「返回」按钮呼应；
-            // 歌单详情页显示页面类型名「歌单」。
-            let page_label = if ui.active_playlist.is_some() {
-                "歌单".to_owned()
-            } else {
-                match &ui.browse_focus {
-                    Some(BrowseFocus::Artist(name)) | Some(BrowseFocus::Album(name)) => {
-                        name.clone()
-                    }
-                    None => ui.sidebar_selection.label().to_owned(),
-                }
-            };
             (
                 ui.sidebar_selection == SidebarItem::Settings,
                 ui.can_go_back(),
                 ui.hover_tracker,
-                page_label,
+                ui.is_immersive,
             )
         };
 
@@ -1091,6 +1079,11 @@ impl Root {
             apply_theme(app, next);
         };
 
+        let immersive_ui = self.context.ui.clone();
+        let on_toggle_immersive = move |app: &mut App| {
+            immersive_ui.update(app, |state, cx| state.toggle_immersive(cx));
+        };
+
         top_bar(
             tokens,
             TopBarState {
@@ -1098,12 +1091,13 @@ impl Root {
                 is_maximized: window.is_maximized(),
                 is_dark: tokens.is_dark,
                 settings_active,
-                page_label,
+                immersive_active,
                 hover_tracker,
             },
             TopBarActions {
                 on_back: Box::new(on_back),
                 on_toggle_theme: Box::new(on_toggle_theme),
+                on_toggle_immersive: Box::new(on_toggle_immersive),
                 on_open_settings: Box::new(on_open_settings),
                 on_hover_icon: Box::new(on_hover_icon),
             },

@@ -545,9 +545,9 @@ impl PlayMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::LoopAll => "列表循环",
+            Self::LoopAll => "顺序循环",
             Self::LoopOne => "单曲循环",
-            Self::Shuffle => "随机",
+            Self::Shuffle => "随机播放",
         }
     }
 }

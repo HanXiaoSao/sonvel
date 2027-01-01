@@ -31,16 +31,16 @@ use crate::ui::context::{ThemeTokens, resolve_lyric_color};
 use crate::ui::format::format_count;
 use crate::ui::state::{SettingsTab, SidebarItem};
 
-/// 侧栏宽度（原型 `.side { width: 216px }`）。
-const SIDEBAR_WIDTH: f32 = 216.0;
-/// 导航项高度（原型 `.nav-item { height: 40px }`）。
-const NAV_ITEM_HEIGHT: f32 = 40.0;
-/// 导航项圆角（原型 `.nav-item { border-radius: 9px }`）。
-const NAV_ITEM_RADIUS: f32 = 9.0;
-/// 侧栏内边距（原型 `.side { padding: 24px 14px 17px }`）。
-const SIDEBAR_PAD_TOP: f32 = 24.0;
-const SIDEBAR_PAD_X: f32 = 14.0;
-const SIDEBAR_PAD_BOTTOM: f32 = 17.0;
+/// 侧栏宽度（原型 236px，可调 200–280）。
+const SIDEBAR_WIDTH: f32 = 236.0;
+/// 导航项高度（原型行高 34）。
+const NAV_ITEM_HEIGHT: f32 = 34.0;
+/// 导航项圆角（原型 10）。
+const NAV_ITEM_RADIUS: f32 = 10.0;
+/// 侧栏内边距（原型 `.sidebar { padding: 12px 10px 10px }`）。
+const SIDEBAR_PAD_TOP: f32 = 12.0;
+const SIDEBAR_PAD_X: f32 = 10.0;
+const SIDEBAR_PAD_BOTTOM: f32 = 10.0;
 
 /// 一个导航项需要的展示数据。
 pub struct NavEntry {
@@ -423,21 +423,10 @@ fn nav_item(
         .px(px(12.0))
         .rounded(px(NAV_ITEM_RADIUS))
         .cursor_pointer()
-        // 选中态：accent-wash 底 + 左侧 2px 强调竖条，图标与计数用强调色，
-        // 文字保持主文字色（原型 `.nav-item.active`）。
+        // 选中态：accent-soft 胶囊底；图标、文字与计数使用强调色（原型 `.nav-item.active`）。
         .when(selected, |this| {
             this.bg(tokens.palette.accent_soft)
-                .text_color(tokens.palette.text)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(13.0))
-                        .w(px(2.0))
-                        .h(px(14.0))
-                        .rounded(px(3.0))
-                        .bg(tokens.palette.accent),
-                )
+                .text_color(tokens.palette.accent)
         })
         .when(!selected, |this| {
             this.text_color(tokens.palette.text_2).hover(move |style| {
@@ -465,8 +454,9 @@ fn nav_item(
                 .text_size(tokens.font_small())
                 .when(selected, |this| {
                     this.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(tokens.palette.accent)
                 })
-                .text_color(tokens.palette.text)
+                .when(!selected, |this| this.text_color(tokens.palette.text_2))
                 .child(item.label()),
         )
         .children(count.map(|count| {

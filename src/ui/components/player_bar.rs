@@ -26,10 +26,8 @@ use crate::ui::state::{NowPlayingState, PlayMode};
 type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
 type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
 
-/// 播放条高度。进度层叠在顶部，不占布局高度。
-///
-/// 87px 对齐暖色设计稿的 `.player { height: 87px }`。
-const PLAYER_BAR_HEIGHT: f32 = 87.0;
+/// 88px，对齐 AppUI v1 播放底栏高度。
+const PLAYER_BAR_HEIGHT: f32 = 88.0;
 
 pub(crate) struct PlayerBarState {
     current_track: Option<TrackSummary>,
@@ -398,7 +396,7 @@ impl Render for PlayerBarView {
         };
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
-        // 48px：播放条 87px 高，封面略过一半，与设计稿的比例一致。
+        // 48px：播放条 88px 高，封面略过一半，与原型比例一致。
         let cover = cover_art(&self.tokens, now_playing, 48.0);
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
@@ -719,9 +717,9 @@ pub(crate) fn player_bar(
         .relative()
         .h(px(PLAYER_BAR_HEIGHT))
         .w_full()
-        .bg(tokens.palette.top)
+        .bg(tokens.palette.surface)
         .border_t(px(1.0))
-        .border_color(tokens.palette.line_soft)
+        .border_color(tokens.palette.border)
         .child(
             div()
                 .h_full()

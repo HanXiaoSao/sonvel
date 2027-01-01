@@ -34,15 +34,15 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "深色（Dark）",
-            Self::Light => "浅色（Light）",
+            Self::Dark => "深色 · Ink",
+            Self::Light => "浅色 · Paper",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Dark => "默认暗色外观，适合夜间与长时间使用。",
-            Self::Light => "浅色外观，适合明亮环境与日间使用。",
+            Self::Dark => "默认 Ink 深色主题，适合夜间与长时间使用。",
+            Self::Light => "Paper 浅色主题，适合明亮环境与日间使用。",
         }
     }
 
@@ -207,15 +207,15 @@ pub fn init_kit_theme(cx: &mut App, choice: ThemeChoice) {
 /// Body 14/20/400 · Small 13/18/400 · Caption 12/16/400 · Micro 11/14/600。
 pub mod type_scale {
     /// 页面主标题。
-    pub const DISPLAY: f32 = 28.0;
+    pub const DISPLAY: f32 = 32.0;
     /// 详情页标题。
-    pub const H1: f32 = 22.0;
+    pub const H1: f32 = 24.0;
     /// 区块标题。
-    pub const H2: f32 = 17.0;
+    pub const H2: f32 = 18.5;
     /// 卡片标题。
     pub const H3: f32 = 15.0;
     /// 正文（列表主文本、按钮）。
-    pub const BODY: f32 = 14.0;
+    pub const BODY: f32 = 13.0;
     /// 次要文本（列表歌名、导航项）。
     pub const SMALL: f32 = 13.0;
     /// 辅助说明（专辑名、徽章）。
@@ -223,9 +223,9 @@ pub mod type_scale {
     /// 最小文字（分组标签、序号徽章、音质标签）。
     pub const MICRO: f32 = 11.0;
     /// 微型徽章/分组标题（原型 `.badge` / `.ctx-heading` 8.5px）。
-    pub const BADGE: f32 = 8.5;
+    pub const BADGE: f32 = 10.5;
     /// 音乐库页头中文主标题（原型 `.home-title` 34px）。
-    pub const PAGE_TITLE: f32 = 34.0;
+    pub const PAGE_TITLE: f32 = 32.0;
     /// 音乐库页头英文衬线斜体副标题（原型 `.home-title .serif` 45px）。
     pub const PAGE_SERIF: f32 = 45.0;
 }
@@ -263,8 +263,14 @@ pub fn apply_theme(cx: &mut App, choice: ThemeChoice) {
 /// GPUI 的 `font_family` 是**单个字体名**而不是 CSS 那样的回退列表，所以这里
 /// 先探测实际安装了哪一个，再用那一个。探测失败时保留 GPUI 默认，
 /// 绝不写一个不存在的字体名（那会让整窗文字退化成方框）。
-const PREFERRED_SANS_FONTS: [&str; 3] = ["Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei"];
-const PREFERRED_MONO_FONTS: [&str; 3] = ["JetBrains Mono", "Cascadia Mono", "Consolas"];
+const PREFERRED_SANS_FONTS: [&str; 5] = [
+    "Segoe UI Variable Text",
+    "Segoe UI Variable Display",
+    "Segoe UI",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+];
+const PREFERRED_MONO_FONTS: [&str; 3] = ["Cascadia Mono", "Consolas", "JetBrains Mono"];
 /// 英文衬线展示字体：原型 `--display: Georgia, "Times New Roman", serif`。
 ///
 /// 只用于「中文主标题 + 英文衬线斜体副标题」的层级，不替换正文字体。
