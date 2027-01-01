@@ -904,6 +904,25 @@ pub(crate) const PLAYLIST_MENU_HEIGHT: f32 = 190.0;
 pub(crate) const PLAYLIST_SUBMENU_WIDTH: f32 = 170.0;
 const MENU_MARGIN: f32 = 8.0;
 
+/// 歌单页筛选胶囊。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PlaylistChip {
+    #[default]
+    All,
+    Unmatched,
+    Recent,
+}
+
+impl PlaylistChip {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Unmatched => "未匹配",
+            Self::Recent => "最近添加",
+        }
+    }
+}
+
 /// 首页 / 我的收藏歌曲表的筛选胶囊。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum HomeFilter {
@@ -979,6 +998,12 @@ pub struct UiState {
     pub(crate) playlist_tracks: Arc<Vec<TrackSummary>>,
     /// 歌单页的页内筛选词（原型「筛选这个歌单」）。
     pub(crate) playlist_filter: String,
+    /// 歌单页筛选胶囊（全部 / 未匹配 / 最近添加）。
+    pub(crate) playlist_chip: PlaylistChip,
+    /// 歌单页批量管理开关。
+    pub(crate) playlist_batch: bool,
+    /// 导入 / 同步外部歌单弹窗是否打开。
+    pub(crate) playlist_import_open: bool,
     /// 当前播放队列是否由某个歌单生成；用于切歌时继续沿用该歌单顺序。
     queue_playlist: Option<PlaylistId>,
     playlist_generation: u64,
@@ -1112,6 +1137,9 @@ impl Default for UiState {
             active_playlist: None,
             playlist_tracks: Arc::new(Vec::new()),
             playlist_filter: String::new(),
+            playlist_chip: PlaylistChip::All,
+            playlist_batch: false,
+            playlist_import_open: false,
             queue_playlist: None,
             playlist_generation: 0,
             playlist_dialog: None,
@@ -2366,6 +2394,29 @@ impl UiState {
                 *index = self.play_queue.len().saturating_sub(1);
             }
         }
+        cx.notify();
+    }
+
+    pub(crate) fn set_playlist_chip(&mut self, chip: PlaylistChip, cx: &mut Context<Self>) {
+        if self.playlist_chip != chip {
+            self.playlist_chip = chip;
+            self.pending_toast = Some(format!("筛选：{}", chip.label()));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_playlist_batch(&mut self, cx: &mut Context<Self>) {
+        self.playlist_batch = !self.playlist_batch;
+        self.pending_toast = Some(if self.playlist_batch {
+            "已进入批量管理：对当前筛选结果生效".to_owned()
+        } else {
+            "已退出批量管理".to_owned()
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn set_playlist_import_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.playlist_import_open = open;
         cx.notify();
     }
 

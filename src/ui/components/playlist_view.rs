@@ -218,6 +218,131 @@ fn playlist_button(
 }
 
 /// 歌单信息行：「N 首曲目 · 约 M 分钟」+ 右侧「筛选歌单」输入框与清除按钮。
+/// 歌单工具栏：筛选胶囊（全部 / 未匹配 / 最近添加）+ 批量管理 + 导入 / 同步。
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn playlist_chip_bar(
+    tokens: &ThemeTokens,
+    count: usize,
+    minutes: u64,
+    chip: crate::ui::state::PlaylistChip,
+    batch: bool,
+    on_chip: std::sync::Arc<dyn Fn(crate::ui::state::PlaylistChip, &mut App) + 'static>,
+    on_batch: std::sync::Arc<dyn Fn(&mut App) + 'static>,
+    on_import: std::sync::Arc<dyn Fn(&mut App) + 'static>,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let chips = [
+        (crate::ui::state::PlaylistChip::All, "全部"),
+        (crate::ui::state::PlaylistChip::Unmatched, "未匹配"),
+        (crate::ui::state::PlaylistChip::Recent, "最近添加"),
+    ]
+    .into_iter()
+    .map(|(value, label)| {
+        let active = chip == value;
+        let cb = std::sync::Arc::clone(&on_chip);
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "playlist-chip-{label}"
+            )))
+            .h(px(28.0))
+            .px(px(11.0))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border(px(1.0))
+            .border_color(if active {
+                tokens.palette.accent_line
+            } else {
+                tokens.palette.border
+            })
+            .bg(if active {
+                tokens.palette.accent_soft
+            } else {
+                tokens.palette.surface_2
+            })
+            .text_size(tokens.font_caption())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if active {
+                tokens.palette.accent
+            } else {
+                tokens.palette.text_2
+            })
+            .cursor_pointer()
+            .on_click(move |_, _, app| cb(value, app))
+            .child(label)
+    });
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(PAGE_PAD_X))
+        .pt(px(10.0))
+        .pb(px(4.0))
+        .child(div().flex().items_center().gap(px(8.0)).children(chips))
+        .child(
+            div()
+                .flex_1()
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.text_3)
+                .child(format!("{count} 首 · {minutes} 分钟")),
+        )
+        .child({
+            let cb = std::sync::Arc::clone(&on_import);
+            text_action(
+                &tokens,
+                "playlist-import-open",
+                icons::PLUS,
+                "导入 / 同步",
+                cb,
+            )
+        })
+        .child({
+            let cb = std::sync::Arc::clone(&on_batch);
+            text_action(
+                &tokens,
+                "playlist-batch-toggle",
+                icons::CHECK,
+                if batch {
+                    "退出批量"
+                } else {
+                    "批量管理"
+                },
+                cb,
+            )
+        })
+}
+
+fn text_action(
+    tokens: &ThemeTokens,
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    on_click: std::sync::Arc<dyn Fn(&mut App) + 'static>,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .id(id)
+        .h(px(30.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(9.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .text_size(tokens.font_caption())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens.palette.text)
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.palette.surface_3))
+        .on_click(move |_, _, app| on_click(app))
+        .child(Icon::default().data(icon).with_size(px(13.0)))
+        .child(label)
+}
+
 pub(crate) fn playlist_meta_line(
     tokens: &ThemeTokens,
     track_count: usize,

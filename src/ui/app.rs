@@ -24,7 +24,7 @@ use crate::ui::components::immersive_view::ImmersiveView;
 use crate::ui::components::list_chrome::{BackToTopState, IndexBarState};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::player_bar::{PlayerBarState, PlayerBarView};
-use crate::ui::components::playlist_view::{playlist_hero, playlist_meta_line};
+use crate::ui::components::playlist_view::{playlist_chip_bar, playlist_hero, playlist_meta_line};
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::components::queue_panel::{QueueData, queue_panel};
 use crate::ui::components::search_box::SearchBoxState;
@@ -2204,7 +2204,7 @@ impl Root {
         playlist_id: PlaylistId,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (playlist, all_tracks, filter, current_track_id) = {
+        let (playlist, all_tracks, filter, chip, batch, current_track_id) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.playlists
@@ -2213,6 +2213,8 @@ impl Root {
                     .cloned(),
                 ui.playlist_tracks.clone(),
                 ui.playlist_filter.clone(),
+                ui.playlist_chip,
+                ui.playlist_batch,
                 ui.current_track_id,
             )
         };
@@ -2265,20 +2267,24 @@ impl Root {
             .round() as u64;
         let total_count = all_tracks.len();
         let needle = filter.trim().to_lowercase();
-        let visible: std::sync::Arc<Vec<_>> = if needle.is_empty() {
-            all_tracks.clone()
-        } else {
-            std::sync::Arc::new(
-                all_tracks
+        let visible: std::sync::Arc<Vec<_>> = match chip {
+            crate::ui::state::PlaylistChip::Unmatched => std::sync::Arc::new(Vec::new()),
+            chip => {
+                let mut list: Vec<_> = all_tracks
                     .iter()
                     .filter(|track| {
-                        track.title.to_lowercase().contains(&needle)
+                        needle.is_empty()
+                            || track.title.to_lowercase().contains(&needle)
                             || track.artist.to_lowercase().contains(&needle)
                             || track.album.to_lowercase().contains(&needle)
                     })
                     .cloned()
-                    .collect(),
-            )
+                    .collect();
+                if chip == crate::ui::state::PlaylistChip::Recent {
+                    list.sort_by_key(|track| std::cmp::Reverse(track.id.raw()));
+                }
+                std::sync::Arc::new(list)
+            }
         };
 
         // 头部四个操作：播放 / 随机播放 / 重命名 / 删除。
@@ -2322,6 +2328,25 @@ impl Root {
         };
 
         let clear_filter_ui = self.context.ui.clone();
+        let chip_ui = self.context.ui.clone();
+        let batch_ui = self.context.ui.clone();
+        let import_ui = self.context.ui.clone();
+        let chip_bar = playlist_chip_bar(
+            &tokens,
+            visible.len(),
+            minutes,
+            chip,
+            batch,
+            std::sync::Arc::new(move |chip, app| {
+                chip_ui.update(app, |state, cx| state.set_playlist_chip(chip, cx));
+            }),
+            std::sync::Arc::new(move |app| {
+                batch_ui.update(app, |state, cx| state.toggle_playlist_batch(cx));
+            }),
+            std::sync::Arc::new(move |app| {
+                import_ui.update(app, |state, cx| state.set_playlist_import_open(true, cx));
+            }),
+        );
         let meta_line = playlist_meta_line(
             &tokens,
             total_count,
@@ -2452,6 +2477,7 @@ impl Root {
                 on_rename,
                 on_delete,
             ))
+            .child(chip_bar)
             .child(meta_line)
             .child(body)
             .into_any_element()
@@ -2543,6 +2569,125 @@ impl Root {
                     move |delta| ease(delta)
                 }),
                 move |el, delta| el.opacity(delta),
+            )
+    }
+
+    /// 导入 / 同步外部歌单弹窗（M3U / M3U8 / TXT / CSV / JSON）。
+    fn render_playlist_import_dialog(
+        &self,
+        tokens: &ThemeTokens,
+        _cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tokens = *tokens;
+        let mask_ui = self.context.ui.clone();
+        let cancel_ui = self.context.ui.clone();
+        let confirm_ui = self.context.ui.clone();
+        let formats = ["M3U", "M3U8", "TXT", "CSV", "JSON"]
+            .into_iter()
+            .map(|label| {
+                div()
+                    .h(px(28.0))
+                    .px(px(11.0))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .border(px(1.0))
+                    .border_color(tokens.palette.border)
+                    .bg(tokens.palette.surface_2)
+                    .text_size(tokens.font_caption())
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(tokens.palette.text)
+                    .child(label)
+            });
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::black().opacity(0.46))
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                mask_ui.update(app, |state, cx| state.set_playlist_import_open(false, cx));
+            })
+            .child(
+                div()
+                    .w(px(520.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .p(px(22.0))
+                    .rounded(px(18.0))
+                    .border(px(1.0))
+                    .border_color(tokens.palette.border)
+                    .bg(tokens.palette.surface)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(tokens.font_h2())
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(tokens.palette.text)
+                            .child("导入 / 同步外部歌单"),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens.font_caption())
+                            .text_color(tokens.palette.text_2)
+                            .child("支持从 M3U / M3U8 / TXT / CSV / JSON 歌单文件导入曲目并按路径、标签匹配本地曲库；外部歌单解析与源文件同步将在阶段 D 接入。"),
+                    )
+                    .child(div().flex().items_center().gap(px(6.0)).children(formats))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .pt(px(4.0))
+                            .child(
+                                div()
+                                    .id("playlist-import-cancel")
+                                    .h(px(34.0))
+                                    .px(px(14.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(10.0))
+                                    .text_size(tokens.font_small())
+                                    .text_color(tokens.palette.text_2)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(tokens.palette.surface_hover))
+                                    .on_click(move |_, _, app| {
+                                        cancel_ui.update(app, |state, cx| {
+                                            state.set_playlist_import_open(false, cx)
+                                        });
+                                    })
+                                    .child("取消"),
+                            )
+                            .child(
+                                div()
+                                    .id("playlist-import-confirm")
+                                    .h(px(34.0))
+                                    .px(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(10.0))
+                                    .bg(tokens.palette.accent)
+                                    .text_color(tokens.palette.accent_fg)
+                                    .text_size(tokens.font_small())
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, app| {
+                                        confirm_ui.update(app, |state, cx| {
+                                            state.set_playlist_import_open(false, cx);
+                                            state.push_toast(
+                                                "外部歌单导入将在阶段 D 接入，已关闭弹窗",
+                                                cx,
+                                            );
+                                        });
+                                    })
+                                    .child("开始导入"),
+                            ),
+                    ),
             )
     }
 
@@ -3733,6 +3878,7 @@ impl Render for Root {
         let context_menu = self.context.ui.read(cx).context_menu;
         let playlist_menu = self.context.ui.read(cx).playlist_menu;
         let playlist_dialog = self.context.ui.read(cx).playlist_dialog.clone();
+        let playlist_import_open = self.context.ui.read(cx).playlist_import_open;
         let sort_menu_open = self.context.ui.read(cx).album_sort_menu.is_some();
         let queue_open = self.context.ui.read(cx).show_right_panel;
         self.sync_playlist_inputs(window, cx);
@@ -3827,6 +3973,9 @@ impl Render for Root {
         // 歌单对话框盖在菜单之上。
         if let Some(dialog) = playlist_dialog.as_ref() {
             root = root.child(self.render_playlist_dialog(&tokens, dialog, cx));
+        }
+        if playlist_import_open {
+            root = root.child(self.render_playlist_import_dialog(&tokens, cx));
         }
         // 命令面板放在最后：它要盖住所有其他浮层。
         if let Some(palette) = self.command_palette.clone() {
