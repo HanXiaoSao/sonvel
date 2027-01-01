@@ -1,37 +1,19 @@
-//! 下钻详情页头部（专辑 / 艺术家）。
+//! 专辑 / 歌手详情页头部（AppUI v1）。
 //!
-//! 严格对齐设计稿 `04-artist` / `03-album-detail` 的实测 CSS：
-//!
-//! ```css
-//! .artist-hero  { display:flex; gap:24px; align-items:flex-end; }
-//! .artist-hero .cover--artist { width:132px; height:132px; }
-//! .artist-stats { display:flex; gap:24px; margin-top:12px; }
-//! .stat-v { font-size:15px; font-weight:700; }
-//! .stat-k { font-size:12px; color:text-2; margin-top:1px; }
-//! .badge  { display:inline-flex; height:20px; padding:0 7px; }
-//! .btn--lg{ height:42px; padding:0 20px; font-size:15px; }
-//! ```
-//!
-//! # 易错点（上一版就是错在这里）
-//!
-//! 1. 右侧信息列必须 `items_start`——否则 flex 列会把徽章、按钮**拉满整行**，
-//!    设计稿里它们是内容宽度。
-//! 2. hero 是 `align-items:flex-end`（底部对齐），不是垂直居中。
-//! 3. 详情页**不需要额外的面包屑**：hero 自己的返回箭头就是导航。
+//! 与原型对齐：200px 封面（歌手为 176 圆形）、`Album · 专辑` / `Artist · 歌手`
+//! 徽章、40px 粗体标题、艺人/曲目数副标题与「播放全部」accent 按钮；真实封面
+//! 由组合根通过 `ThumbnailStore::cover_for` 传入，缺失时退回首字占位。
+
+use std::sync::Arc;
 
 use gpui_kit::component::{Icon, Sizable};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::ui::components::thumbnail::Thumbnail;
 use crate::ui::context::ThemeTokens;
-
-/// 封面边长（设计稿 `.artist-hero .cover--artist { width:132px }`）。
-const COVER_SIZE: f32 = 132.0;
-/// 大按钮高度（设计稿 `.btn--lg { height:42px }`）。
-const BTN_LG_HEIGHT: f32 = 42.0;
 
 /// 详情页类型与展示数据。
 #[derive(Debug, Clone)]
@@ -45,8 +27,8 @@ pub(crate) enum DetailKind {
 impl DetailKind {
     fn label(&self) -> &'static str {
         match self {
-            Self::Album { .. } => "专辑",
-            Self::Artist { .. } => "艺术家",
+            Self::Album { .. } => "Album · 专辑",
+            Self::Artist { .. } => "Artist · 歌手",
         }
     }
 
@@ -57,69 +39,73 @@ impl DetailKind {
     }
 }
 
-/// 渲染详情页头部。
+/// 渲染详情页头部 +「曲目」区块标题。
 pub(crate) fn detail_header(
     tokens: &ThemeTokens,
     kind: DetailKind,
     title: &str,
+    cover: Option<Entity<Thumbnail>>,
     on_play: impl Fn(&mut App) + 'static,
-    on_back: impl Fn(&mut App) + 'static,
+    _on_back: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let label = kind.label();
     let track_count = kind.track_count();
     let is_artist = matches!(kind, DetailKind::Artist { .. });
-    let artist = match kind {
-        DetailKind::Album { artist, .. } => artist,
+    let artist = match &kind {
+        DetailKind::Album { artist, .. } => artist.clone(),
         DetailKind::Artist { .. } => String::new(),
     };
-    let on_play = std::rc::Rc::new(on_play);
-    let on_back = std::rc::Rc::new(on_back);
+    let on_play: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_play);
     let initial: SharedString = title.chars().next().unwrap_or('?').to_string().into();
     let title_owned = title.to_owned();
 
-    // 副标题：专辑显示「艺人 · N 首曲目」，艺术家显示「N 首曲目」。
+    let cover_size = if is_artist { 176.0 } else { 200.0 };
+    let cover_radius = if is_artist { px(999.0) } else { px(22.0) };
+    let cover_body = match cover {
+        Some(entity) => entity.into_any_element(),
+        None => div()
+            .text_size(px(cover_size * 0.45))
+            .font_weight(FontWeight::BOLD)
+            .text_color(tokens.palette.accent)
+            .child(initial)
+            .into_any_element(),
+    };
+
     let subtitle = if artist.is_empty() {
         format!("{track_count} 首曲目")
     } else {
         format!("{artist} · {track_count} 首曲目")
     };
-
-    // 返回键统一由顶栏左侧提供（所有页面都有，位置固定）。
-    // 详情页不再自带一个，否则窗口左上角会出现两个并排的返回箭头。
-    let _ = &on_back;
+    let kicker_meta = if is_artist {
+        "本地曲库聚合".to_owned()
+    } else {
+        format!("{track_count} 首 · 本地曲库")
+    };
 
     let hero = div()
         .id("detail-hero")
         .w_full()
         .flex_none()
-        // 设计稿 `.pad` 的左右留白。
         .px(px(32.0))
-        .pt(px(24.0))
-        .pb(px(20.0))
+        .pt(px(26.0))
+        .pb(px(18.0))
         .flex()
-        // 设计稿 `align-items:flex-end`：封面与右侧信息底部对齐。
         .items_end()
-        .gap(px(24.0))
-        // 封面占位：圆形（艺术家）或方形（专辑）。设计稿是抽象渐变封面，
-        // 本项目用 accent-soft 底 + 首字，不假装有真实封面图。
+        .gap(px(26.0))
         .child(
             div()
-                .w(px(COVER_SIZE))
-                .h(px(COVER_SIZE))
+                .w(px(cover_size))
+                .h(px(cover_size))
                 .flex_none()
+                .rounded(cover_radius)
+                .overflow_hidden()
+                .bg(tokens.palette.surface_2)
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(is_artist, |this| this.rounded_full())
-                .when(!is_artist, |this| this.rounded(px(14.0)))
-                .bg(tokens.palette.accent_soft)
-                .text_color(tokens.accent)
-                .text_size(tokens.font_page_title())
-                .font_weight(FontWeight::BOLD)
-                .child(initial),
+                .child(cover_body),
         )
-        // 右侧信息列。关键：`items_start` —— 否则子元素会被拉满整行。
         .child(
             div()
                 .flex_1()
@@ -128,91 +114,113 @@ pub(crate) fn detail_header(
                 .flex_col()
                 .items_start()
                 .gap(px(10.0))
-                // 类型徽章：inline，内容宽度。
                 .child(
                     div()
-                        .flex_none()
-                        .h(px(20.0))
-                        .px(px(7.0))
                         .flex()
                         .items_center()
-                        .rounded(px(5.0))
-                        .bg(tokens.palette.accent_soft)
-                        .text_size(tokens.font_micro())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens.accent)
-                        .child(label),
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .h(px(20.0))
+                                .px(px(7.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.0))
+                                .bg(tokens.palette.accent_soft)
+                                .text_size(tokens.font_badge())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tokens.palette.accent)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text_3)
+                                .child(kicker_meta),
+                        ),
                 )
-                // 标题：统一使用页头主标题 34px（原型艺术家 36 / 专辑 34，
-                // GPUI 侧按字阶体系统一，避免两套相邻字号）。
                 .child(
                     div()
                         .truncate()
-                        .text_size(tokens.font_page_title())
+                        .text_size(px(40.0 * tokens.font_scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(tokens.palette.text)
                         .child(title_owned),
                 )
-                // 副标题：艺人 · 曲目数。
                 .child(
                     div()
-                        .text_size(tokens.font_body())
+                        .text_size(tokens.font_small())
                         .text_color(tokens.palette.text_2)
                         .child(subtitle),
                 )
-                // 操作行：只有播放（用户要求去掉随机播放）。
-                .child({
-                    let on_play = std::rc::Rc::clone(&on_play);
+                .child(
                     div()
-                        .mt(px(8.0))
+                        .max_w(px(620.0))
+                        .text_size(tokens.font_small())
+                        .text_color(tokens.palette.text_2)
+                        .child(if is_artist {
+                            "来自本地曲库的歌手：汇总其全部曲目，可按标题或专辑继续筛选。"
+                        } else {
+                            "来自本地曲库的专辑：以下曲目按专辑标签聚合，可按标题或艺人筛选。"
+                        }),
+                )
+                .child({
+                    let on_play = Arc::clone(&on_play);
+                    div()
+                        .mt(px(4.0))
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        // 主按钮：accent 实心，内容宽度（不拉伸）。
                         .child(
                             div()
                                 .id("detail-play")
-                                .h(px(BTN_LG_HEIGHT))
+                                .h(px(40.0))
                                 .px(px(20.0))
                                 .flex_none()
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .rounded(px(6.0))
-                                .bg(tokens.accent)
+                                .rounded(px(12.0))
+                                .bg(tokens.palette.accent)
                                 .text_color(tokens.palette.accent_fg)
-                                .text_size(tokens.font_h3())
+                                .text_size(tokens.font_small())
                                 .font_weight(FontWeight::BOLD)
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(tokens.accent.opacity(0.85)))
+                                .hover(move |style| style.bg(tokens.palette.accent.opacity(0.86)))
                                 .on_click(move |_, _, app| on_play(app))
                                 .child(Icon::default().data(PLAY_FILLED).with_size(px(16.0)))
-                                .child("播放"),
+                                .child("播放全部"),
+                        )
+                        .child(
+                            div()
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text_3)
+                                .child("列表支持按标题 / 歌手筛选与收藏"),
                         )
                 }),
         );
 
-    // Tab 栏（设计稿 `.tabs`）：下方 1px 分隔线，选中项 2px accent 下划线。
-    // 当前只有「曲目」有真实内容，其余 Tab 不提供点击，避免做成点不动的假控件。
-    let tabs = div()
-        .id("detail-tabs")
+    let section = div()
         .w_full()
         .flex_none()
         .px(px(32.0))
+        .pt(px(6.0))
+        .pb(px(10.0))
         .flex()
-        .items_center()
-        .gap(px(20.0))
-        .border_b(px(1.0))
-        .border_color(tokens.palette.border)
+        .items_baseline()
+        .gap(px(10.0))
         .child(
             div()
-                .pb(px(12.0))
-                .text_size(tokens.font_body())
+                .text_size(tokens.font_h2())
                 .font_weight(FontWeight::BOLD)
                 .text_color(tokens.palette.text)
-                .border_b(px(2.0))
-                .border_color(tokens.accent)
-                .child(format!("曲目 {track_count}")),
+                .child("曲目"),
+        )
+        .child(
+            div()
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.text_3)
+                .child(format!("{track_count} 首")),
         );
 
     div()
@@ -221,8 +229,8 @@ pub(crate) fn detail_header(
         .flex()
         .flex_col()
         .child(hero)
-        .child(tabs)
+        .child(section)
 }
 
-/// 播放图标（实心三角）。设计稿 `.tp-play .ico { fill:currentColor; stroke:none }`。
+/// 播放图标（实心三角）。
 pub(crate) const PLAY_FILLED: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l12-7.5Z"/></svg>"#;

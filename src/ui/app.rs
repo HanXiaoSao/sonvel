@@ -1151,16 +1151,8 @@ impl Root {
             )
             .into_any_element()
         } else {
-            // 数量徽章只显示能真实算出的项：曲库总数、播过的曲目数。
-            // 歌手 / 专辑要等聚合查询回来，没有数据时宁可留空也不编数字。
-            let counts = {
-                let ui = self.context.ui.read(cx);
-                let mut counts = vec![(SidebarItem::LocalMusic, ui.total_tracks)];
-                if let Some(stats) = ui.stats {
-                    counts.push((SidebarItem::Favorites, stats.favorites as usize));
-                }
-                counts
-            };
+            // AppUI v1 侧栏导航不显示数字徽章（数量只在统计 / 状态卡出现）。
+            let counts = Vec::new();
             let open_playlist_ui = self.context.ui.clone();
             let on_open_playlist = move |id: PlaylistId, app: &mut App| {
                 open_playlist_ui.update(app, |state, cx| state.open_playlist(id, cx));
@@ -1584,26 +1576,29 @@ impl Root {
             request_track_play(&wiring, id, true, app);
         };
 
-        // 下钻层（某个歌手 / 专辑）在列表顶部显示一条上下文，返回键不必去顶栏找。
-        // 同时带上详情页类型，让 track_list 渲染封面 + 元信息 + 播放头部。
+        // 下钻层（某个歌手 / 专辑）在列表顶部渲染详情 Hero，并加载真实封面。
+        let crumb_store = self.thumbnail_store.clone();
         let crumb = browse_focus.as_ref().map(|focus| match focus {
             BrowseFocus::Artist(name) => {
                 use crate::ui::components::detail_header::DetailKind;
-                let track_count = artists
-                    .iter()
-                    .find(|entry| entry.name == *name)
-                    .map_or(tracks.len() as u32, |entry| entry.track_count);
+                let entry = artists.iter().find(|entry| entry.name == *name);
+                let track_count = entry.map_or(tracks.len() as u32, |entry| entry.track_count);
+                let cover_id = entry.and_then(|entry| entry.cover_track_id);
+                let cover = crumb_store.update(cx, |store, cx| store.cover_for(cover_id, cx));
                 ListCrumb {
                     back_label: "← 全部歌手",
                     title: name.clone(),
                     count: tracks.len(),
                     detail: Some(DetailKind::Artist { track_count }),
+                    cover,
                 }
             }
             BrowseFocus::Album(name) => {
                 use crate::ui::components::detail_header::DetailKind;
                 let entry = albums.iter().find(|entry| entry.name == *name);
                 let track_count = entry.map_or(tracks.len() as u32, |entry| entry.track_count);
+                let cover_id = entry.and_then(|entry| entry.cover_track_id);
+                let cover = crumb_store.update(cx, |store, cx| store.cover_for(cover_id, cx));
                 let artist =
                     entry.map_or_else(|| "未知艺人".to_owned(), |entry| entry.artist.clone());
                 ListCrumb {
@@ -1614,6 +1609,7 @@ impl Root {
                         artist,
                         track_count,
                     }),
+                    cover,
                 }
             }
             BrowseFocus::Genre(name) => ListCrumb {
@@ -1621,6 +1617,7 @@ impl Root {
                 title: name.clone(),
                 count: tracks.len(),
                 detail: None,
+                cover: None,
             },
             BrowseFocus::Folder(path) => {
                 let name = path
@@ -1633,6 +1630,7 @@ impl Root {
                     title: name,
                     count: tracks.len(),
                     detail: None,
+                    cover: None,
                 }
             }
         });

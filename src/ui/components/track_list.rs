@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::base::id::TrackId;
 use crate::domain::track::TrackSummary;
-use crate::ui::components::thumbnail::{ContextCallback, RowCallbacks, ThumbnailStore};
+use crate::ui::components::thumbnail::{ContextCallback, RowCallbacks, Thumbnail, ThumbnailStore};
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 
@@ -144,6 +144,8 @@ pub(crate) struct ListCrumb {
     /// 详情页类型。`Some` 时在面包屑与表头之间渲染大头部（封面 + 元信息 + 播放）。
     /// `None` 表示只是普通的过滤列表（例如搜索结果）。
     pub detail: Option<crate::ui::components::detail_header::DetailKind>,
+    /// 详情页真实封面实体（专辑 / 歌手组内代表曲目的封面）。
+    pub cover: Option<Entity<Thumbnail>>,
 }
 
 /// 列表外壳（A-Z 索引条）需要的句柄与回调。
@@ -207,12 +209,14 @@ pub(crate) fn track_list(
                 let first_id = tracks.first().map(|track| track.id);
                 let on_play = std::sync::Arc::clone(&on_play_track);
                 let title = crumb.title.clone();
+                let cover = crumb.cover.clone();
                 let on_back = std::sync::Arc::new(on_crumb_back);
                 let back_for_header = std::sync::Arc::clone(&on_back);
                 list = list.child(crate::ui::components::detail_header::detail_header(
                     &tokens,
                     detail,
                     &title,
+                    cover,
                     move |app| {
                         if let Some(id) = first_id {
                             on_play(id, app);
