@@ -2,7 +2,7 @@
 
 > 原型依据：`AppUI/`（`index.html`、`library.html`、`album.html`、`artist.html`、`genre.html`、`folder.html`、`playlist.html`、`now-playing.html`、`settings.html`、`spec.html`），规范依据：[UI_SPEC.md](UI_SPEC.md)、[TECH_SPEC.md](TECH_SPEC.md)、[DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)。
 >
-> 当前状态：**原型 v1 已定稿；A1 核心令牌 + A2 外壳两刀已落盘（2027-01-01）。** 第一刀：`Palette` Ink / Paper、语义色字段、基础字阶与字体回退、标题栏 52 高（品牌 236 + 居中搜索 460 + 沉浸 / 主题 / 设置 + 44×52 窗口按钮）、侧栏 236 / 行高 34 / accent-soft 激活态、主内容最大宽 1340。第二刀：播放底栏三栏布局与居中内嵌进度条（accent 填充、时间码、悬停/拖动旋钮）、accent 圆形播放键、底栏 88 高。`cargo fmt / clippy -D warnings / check --all-targets` 通过（真实窗口与测试由项目负责人验收）。
+> 当前状态：**原型 v1 已定稿；A1 核心令牌 + A2 外壳两刀已落盘（2027-01-01）。** 第一刀：`Palette` Ink / Paper、语义色字段、基础字阶与字体回退、标题栏 52 高（品牌 236 + 居中搜索 460 + 沉浸 / 主题 / 设置 + 44×52 窗口按钮）、侧栏 236 / 行高 34 / accent-soft 激活态、主内容最大宽 1340。第二刀：播放底栏三栏布局与居中内嵌进度条（accent 填充、时间码、悬停/拖动旋钮）、accent 圆形播放键、底栏 88 高。自测：`cargo fmt / clippy -D warnings / check --all-targets` 通过；全量测试 132 通过 + 1 ignored 通过（修复 playlist 导航测试夹具顺序）；Release/debug 窗口成功启动并截图核对浅色主题新增外壳（标题栏 52 / 侧栏 236 / 三栏底栏显示正常，顶部品牌与 Ctrl K 搜索构图符合预期）。
 > 说明：旧版「暖色 `AppUI/sonvel-warm.html`」已删除，不再作为依据；旧 A-1/A-2 已落盘的代码资产（列表虚拟化、队列抽屉、歌单、播放/扫描/DB 逻辑）应保留并复用，只替换视觉与页面结构。
 
 ---

@@ -173,7 +173,7 @@
 ### 7.3 当前验证基线（2026-12-23 代码收口，12-23 AI 复核）
 
 - `cargo fmt --all --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 warning；`cargo check --all-targets` 通过。
-- 全量测试沿用 12-17 基线（115 通过 + 1 ignored），测试总数 133；后续修改需按 §7.1 重跑。
+- 全量测试（2027-01-01 自测）：`cargo test --all-targets` 通过——132 个通过 + 1 个 `#[ignore]`（共 133 个）；修复了 `ui::state::tests::playlist_nav_uses_playlist_source_and_clears_on_sidebar` 的测试夹具顺序（`apply_nav` 会先清旧歌单缓存，测试应在导航后再注入模拟加载结果，与真实异步流程一致）。
 - 历史性能参考：Release、323 首曲库：启动约 19.3 MB、播放约 28.3 MB、满列表滚动峰值约 35.4 MB、搜索约 45.9 MB（新原型未复测）。
 
 ---
@@ -211,6 +211,7 @@
 
 ## 10. 变更记录（压缩）
 
+- **2027-01-01（自测）**：启动 `cargo run` 成功（DirectX 11 / AMD RX 5700，扫描 323 首曲库，浅色 Paper 主题）；截取真实窗口核对 52 标题栏、236 侧栏、三栏 88 底栏显示正常。全量 `cargo test --all-targets` 132 通过 + 1 ignored 通过（共 133；修复 playlist 导航夹具在 `apply_nav` 之前注入歌单曲目的旧顺序问题）。
 - **2027-01-01（代码第二刀）**：播放底栏改为三栏布局（左 30% 封面 50 + 信息；中 1fr 单按钮模式 + 上一首 / accent 圆形播放键 / 下一首 + 内嵌 3px 进度条与时间码；右 30% 沉浸页 / 队列 / 音量）；`ProgressBarState::render` 改为 20px 居中轨道 + accent 填充、悬停或拖动显示 11px 旋钮，交互与测试约束不变。`cargo fmt / clippy -D warnings / check --all-targets` 通过。
 - **2027-01-01（代码首刀）**：落地原型 A1/A2 基础切片——`Palette` 切换 Ink / Paper + 语义色（coral / blue / gold / violet）、基础字阶与 Segoe UI 回退链、标题栏 52 高（品牌 236 + 返回 + 居中搜索 460 + 沉浸 / 主题 / 设置 + 44×52 窗口按钮）、侧栏 236 / 行高 34 / accent-soft 激活态、播放底栏 88 高与单按钮模式文案「顺序循环 / 单曲循环 / 随机播放」、主内容最大宽 1340。`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --all-targets` 通过（真实窗口验收与测试由项目负责人执行）。其余阶段见 `UI_REDESIGN_TODO.md`。
 - **2027-01-01**：AppUI 原型 v1 定稿并按最新决策修订（移除问候语 / 最近播放入口 / 桌面歌词 / 铃动窗；单按钮播放模式；沉浸页双栏默认 + 仅封面 / 仅歌词 + 右下角设置列表；设置 13 分区；采纳性能预算）。全部文档重写：`README.md`、`DEVELOPMENT_GUIDE.md`、新增 `TECH_SPEC.md` 与 `UI_SPEC.md`、重写 `UI_REDESIGN_TODO.md` 与 `AGENT_REUSE_MAP.md`。

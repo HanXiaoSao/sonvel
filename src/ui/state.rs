@@ -478,8 +478,9 @@ mod tests {
         state.current_offset = 0;
         state.has_total_tracks = false;
         let playlist_id = crate::base::id::PlaylistId::from_raw(9);
-        state.playlist_tracks = Arc::new(vec![track(3), track(1)]);
         state.apply_nav(&NavState::Playlist(playlist_id));
+        // 模拟异步加载完成后的歌单曲目（apply_nav 会先清掉旧歌单的缓存）。
+        state.playlist_tracks = Arc::new(vec![track(3), track(1)]);
 
         assert_eq!(state.current_nav(), NavState::Playlist(playlist_id));
         assert_eq!(state.source_tracks().len(), 2);
