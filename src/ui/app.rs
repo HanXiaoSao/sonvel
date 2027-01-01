@@ -209,7 +209,18 @@ impl Root {
             let queue_state = context.ui.clone();
             let lyrics = lyrics_view.clone();
             let progress = progress_bar_view.clone();
+            let immersive_bar_state = player_bar_state.clone();
             let config_state = context.config.clone();
+            let play_wiring = wiring.clone();
+            let prev_wiring = wiring.clone();
+            let next_wiring = wiring.clone();
+            let mode_ui = context.ui.clone();
+            let on_immersive_toggle_play = move |app: &mut App| toggle_playback(&play_wiring, app);
+            let on_immersive_previous = move |app: &mut App| previous_track(&prev_wiring, app);
+            let on_immersive_next = move |app: &mut App| next_track(&next_wiring, app);
+            let on_immersive_mode = move |app: &mut App| {
+                mode_ui.update(app, |state, cx| state.cycle_play_mode(cx));
+            };
             let theme_config = context.config.clone();
             let on_immersive_theme = move |app: &mut App| {
                 let next = match ThemeChoice::parse(&theme_config.read(app).theme) {
@@ -229,6 +240,7 @@ impl Root {
                     immersive_state,
                     lyrics,
                     progress,
+                    immersive_bar_state,
                     config_state,
                     tokens,
                     move |app| {
@@ -238,6 +250,10 @@ impl Root {
                         queue_state.update(app, |state, cx| state.toggle_queue_drawer(cx));
                     },
                     on_immersive_theme,
+                    on_immersive_toggle_play,
+                    on_immersive_previous,
+                    on_immersive_next,
+                    on_immersive_mode,
                 )
             })
         };
@@ -1240,7 +1256,17 @@ impl Root {
     /// 主内容区：设置页、歌手 / 专辑 / 统计页，或曲目列表。
     fn render_main_content(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         // 先把选择读出来：`read` 的守卫不能在 match 分支里存活，否则下面借不到 `cx`。
-        let (selected, browse_focus, active_playlist, artists, albums, genres, folders, stats) = {
+        let (
+            selected,
+            browse_focus,
+            active_playlist,
+            artists,
+            albums,
+            genres,
+            folders,
+            stats,
+            total_tracks,
+        ) = {
             let ui = self.context.ui.read(cx);
             (
                 ui.sidebar_selection,
@@ -1251,8 +1277,11 @@ impl Root {
                 ui.genres.clone(),
                 ui.folders.clone(),
                 ui.stats,
+                ui.total_tracks,
             )
         };
+        let (album_count, artist_count, folder_count) =
+            (albums.len(), artists.len(), folders.len());
 
         // 歌单详情页是独立视图（头部 + 信息行 + 复用 track_list）。
         if let Some(playlist_id) = active_playlist {
@@ -1429,12 +1458,32 @@ impl Root {
             SidebarItem::Albums | SidebarItem::Artists | SidebarItem::Genres | SidebarItem::Folders
         ) {
             let tabs_ui = self.context.ui.clone();
+            let import_config = self.context.config.clone();
+            let import_ui = self.context.ui.clone();
+            let on_import = move |app: &mut App| {
+                prompt_for_library_path(import_config.clone(), import_ui.clone(), app);
+            };
+            let scan_ui = self.context.ui.clone();
+            let scan_paths = self.context.config.read(cx).library_paths.clone();
+            let on_scan = move |app: &mut App| {
+                let paths = scan_paths.clone();
+                scan_ui.update(app, |state, cx| state.scan_directories(paths, cx));
+            };
             return div()
                 .w_full()
                 .h_full()
                 .flex()
                 .flex_col()
                 .bg(tokens.palette.bg)
+                .child(crate::ui::components::browse_views::library_page_head(
+                    &tokens,
+                    total_tracks as u64,
+                    album_count,
+                    artist_count,
+                    folder_count,
+                    on_import,
+                    on_scan,
+                ))
                 .child(crate::ui::components::browse_views::library_tabs(
                     &tokens,
                     selected,
@@ -2261,6 +2310,8 @@ impl Root {
         };
         let wiring = self.wiring();
         let close_ui = self.context.ui.clone();
+        let clear_ui = self.context.ui.clone();
+        let remove_ui = self.context.ui.clone();
         let data = QueueData {
             tracks,
             current,
@@ -2270,8 +2321,13 @@ impl Root {
             on_close: std::sync::Arc::new(move |app| {
                 close_ui.update(app, |state, cx| state.close_queue_drawer(cx));
             }),
-            on_clear: std::sync::Arc::new(|_app| {}),
+            on_clear: std::sync::Arc::new(move |app| {
+                clear_ui.update(app, |state, cx| state.clear_play_queue(cx));
+            }),
             on_save: std::sync::Arc::new(|_app| {}),
+            on_remove: std::sync::Arc::new(move |id, app| {
+                remove_ui.update(app, |state, cx| state.remove_queue_track(id, cx));
+            }),
         };
 
         let mask_ui = self.context.ui.clone();

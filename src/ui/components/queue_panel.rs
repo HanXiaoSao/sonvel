@@ -32,6 +32,7 @@ pub struct QueueData {
     pub on_close: AppCallback,
     pub on_clear: AppCallback,
     pub on_save: AppCallback,
+    pub on_remove: QueuePlayCallback,
 }
 
 pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElement {
@@ -120,9 +121,11 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
         );
 
     // ---- 列表 ----
+    let remove_callback = Arc::clone(&data.on_remove);
     let rows = data.tracks.iter().enumerate().map(|(index, track)| {
         let is_current = data.current == Some(track.id);
         let on_play = Arc::clone(&data.on_play);
+        let on_remove_row = Arc::clone(&remove_callback);
         let id = track.id;
         let name_color = if is_current {
             palette.accent
@@ -213,6 +216,9 @@ pub fn queue_panel(tokens: &ThemeTokens, data: QueueData) -> gpui_kit::AnyElemen
                     .hover(move |style| style.bg(palette.surface_2).text_color(palette.text))
                     .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, app| {
                         app.stop_propagation();
+                    })
+                    .on_click(move |_, _, app| {
+                        on_remove_row(id, app);
                     })
                     .child(Icon::default().data(icons::X).with_size(px(12.0))),
             )

@@ -25,36 +25,8 @@ pub(crate) fn page_head(
     title: &'static str,
     subtitle: String,
 ) -> impl IntoElement {
-    let tokens = *tokens;
+    let _ = (tokens, eyebrow, title, subtitle);
     div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(6.0))
-        .pt(px(26.0))
-        .pb(px(20.0))
-        .px(px(32.0))
-        .child(
-            div()
-                .text_size(tokens.font_micro())
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.palette.accent)
-                .child(eyebrow),
-        )
-        .child(
-            div()
-                .text_size(tokens.font_display())
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.palette.text)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(tokens.font_small())
-                .text_color(tokens.palette.text_2)
-                .child(subtitle),
-        )
 }
 
 fn genre_tone(tokens: &ThemeTokens, index: usize) -> Hsla {
@@ -326,7 +298,117 @@ pub(crate) fn folder_page(
         .child(div().flex_1().min_h(px(0.0)).child(body))
 }
 
-/// 资料库四视图标签（专辑 / 歌手 / 流派 / 文件夹），位于各视图页头上方。
+/// 资料库统一页头（原型 `.page-head`）：Library · 资料库 / 资料库 / 统计 + 导入文件夹 + 重新扫描。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn library_page_head(
+    tokens: &ThemeTokens,
+    total_tracks: u64,
+    album_count: usize,
+    artist_count: usize,
+    folder_count: usize,
+    on_import: impl Fn(&mut App) + 'static,
+    on_scan: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let subtitle = format!(
+        "{} 首歌曲 · {} 张专辑 · {} 位艺人 · {} 个文件夹",
+        format_count(total_tracks),
+        format_count(album_count as u64),
+        format_count(artist_count as u64),
+        format_count(folder_count as u64)
+    );
+    let primary = div()
+        .id("library-rescan")
+        .h(px(36.0))
+        .px(px(15.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(11.0))
+        .bg(tokens.palette.accent)
+        .text_color(tokens.palette.accent_fg)
+        .text_size(tokens.font_small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.palette.accent.opacity(0.88)))
+        .on_click(move |_, _, app| on_scan(app))
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icons::REFRESH)
+                .with_size(px(15.0)),
+        )
+        .child("重新扫描");
+    let secondary = div()
+        .id("library-import-folder")
+        .h(px(36.0))
+        .px(px(15.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(11.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .text_color(tokens.palette.text)
+        .text_size(tokens.font_small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.palette.surface_3))
+        .on_click(move |_, _, app| on_import(app))
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icons::FOLDER)
+                .with_size(px(15.0)),
+        )
+        .child("导入文件夹");
+    div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(20.0))
+        .px(px(32.0))
+        .pt(px(26.0))
+        .pb(px(16.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_micro())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.accent)
+                        .child("Library · 资料库"),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_page_title())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child("资料库"),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_2)
+                        .child(subtitle),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(secondary)
+                .child(primary),
+        )
+}
+
+/// 资料库四视图标签（专辑 / 歌手 / 流派 / 文件夹），位于统一页头下方。
 /// 选中项使用  底与主文字，与 AppUI v1 分段控件一致。
 pub(crate) fn library_tabs(
     tokens: &ThemeTokens,

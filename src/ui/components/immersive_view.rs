@@ -23,8 +23,10 @@ use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::lyrics_view::LyricsView;
 use crate::ui::components::now_playing::cover_art_with_radius;
+use crate::ui::components::player_bar::PlayerBarState;
 use crate::ui::components::progress_bar::ProgressBarView;
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_time;
 use crate::ui::icons;
 use crate::ui::state::NowPlayingState;
 use crate::ui::theme::cubic_bezier;
@@ -61,11 +63,16 @@ pub struct ImmersiveView {
     state: Entity<NowPlayingState>,
     lyrics: Entity<LyricsView>,
     progress_bar: Entity<ProgressBarView>,
+    bar_state: Entity<PlayerBarState>,
     config: Entity<Config>,
     tokens: ThemeTokens,
     on_exit: ViewCallback,
     on_toggle_queue: ViewCallback,
     on_toggle_theme: ViewCallback,
+    on_toggle_play: ViewCallback,
+    on_previous: ViewCallback,
+    on_next: ViewCallback,
+    on_cycle_mode: ViewCallback,
     menu_open: bool,
     layout: ImmersiveLayout,
     dragging_slider: Option<LyricSlider>,
@@ -78,21 +85,31 @@ impl ImmersiveView {
         state: Entity<NowPlayingState>,
         lyrics: Entity<LyricsView>,
         progress_bar: Entity<ProgressBarView>,
+        bar_state: Entity<PlayerBarState>,
         config: Entity<Config>,
         tokens: ThemeTokens,
         on_exit: impl Fn(&mut App) + 'static,
         on_toggle_queue: impl Fn(&mut App) + 'static,
         on_toggle_theme: impl Fn(&mut App) + 'static,
+        on_toggle_play: impl Fn(&mut App) + 'static,
+        on_previous: impl Fn(&mut App) + 'static,
+        on_next: impl Fn(&mut App) + 'static,
+        on_cycle_mode: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
             lyrics,
             progress_bar,
+            bar_state,
             config,
             tokens,
             on_exit: Arc::new(on_exit),
             on_toggle_queue: Arc::new(on_toggle_queue),
             on_toggle_theme: Arc::new(on_toggle_theme),
+            on_toggle_play: Arc::new(on_toggle_play),
+            on_previous: Arc::new(on_previous),
+            on_next: Arc::new(on_next),
+            on_cycle_mode: Arc::new(on_cycle_mode),
             menu_open: false,
             layout: ImmersiveLayout::Split,
             dragging_slider: None,
@@ -102,6 +119,8 @@ impl ImmersiveView {
 
     pub(crate) fn watch_config(&mut self, cx: &mut Context<Self>) {
         cx.observe(&self.config, |_, _, cx| cx.notify()).detach();
+        // 播放进度 / 状态变化时刷新沉浸页时间码与播放图标。
+        cx.observe(&self.bar_state, |_, _, cx| cx.notify()).detach();
     }
 
     pub(crate) fn update_tokens(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
@@ -548,6 +567,7 @@ impl Render for ImmersiveView {
                 false,
             ));
 
+        let (position, total, is_playing) = self.bar_state.read(cx).immersive_progress();
         let progress = div()
             .w_full()
             .max_w(px(520.0))
@@ -563,10 +583,14 @@ impl Render for ImmersiveView {
                     .text_size(px(11.0 * tokens.font_scale))
                     .text_color(np_text_3)
                     .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
-                    .child("0:00")
-                    .child("0:00"),
+                    .child(format_time(position))
+                    .child(format_time(total)),
             );
 
+        let on_previous = Arc::clone(&self.on_previous);
+        let on_next = Arc::clone(&self.on_next);
+        let on_toggle_play = Arc::clone(&self.on_toggle_play);
+        let on_cycle_mode = Arc::clone(&self.on_cycle_mode);
         let controls = div()
             .flex()
             .items_center()
@@ -579,6 +603,7 @@ impl Render for ImmersiveView {
                 20.0,
                 np_text_2,
                 np_hover,
+                move |app| on_previous(app),
             ))
             .child(
                 div()
@@ -600,7 +625,15 @@ impl Render for ImmersiveView {
                         gpui_kit::Hsla::from(rgba(0xFFFFFFFF))
                     })
                     .cursor_pointer()
-                    .child(Icon::new(IconName::Pause).with_size(px(23.0))),
+                    .on_click(move |_, _, app| on_toggle_play(app))
+                    .child(
+                        Icon::new(if is_playing {
+                            IconName::Pause
+                        } else {
+                            IconName::Play
+                        })
+                        .with_size(px(23.0)),
+                    ),
             )
             .child(round_control(
                 tokens,
@@ -610,6 +643,7 @@ impl Render for ImmersiveView {
                 20.0,
                 np_text_2,
                 np_hover,
+                move |app| on_next(app),
             ))
             .child(round_control(
                 tokens,
@@ -619,6 +653,7 @@ impl Render for ImmersiveView {
                 18.0,
                 np_text_2,
                 np_hover,
+                move |app| on_cycle_mode(app),
             ));
 
         let secondary = div()
@@ -962,6 +997,7 @@ fn np_badge(
         .child(label)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn round_control(
     tokens: ThemeTokens,
     id: &'static str,
@@ -970,6 +1006,7 @@ fn round_control(
     icon_size: f32,
     idle: gpui_kit::Hsla,
     hover: gpui_kit::Hsla,
+    on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
@@ -981,6 +1018,7 @@ fn round_control(
         .text_color(idle)
         .cursor_pointer()
         .hover(move |style| style.bg(hover).text_color(tokens.palette.text))
+        .on_click(move |_, _, app| on_click(app))
         .child(Icon::default().data(icon).with_size(px(icon_size)))
 }
 

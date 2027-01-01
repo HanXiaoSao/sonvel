@@ -628,78 +628,8 @@ fn page_header(
     sub: String,
     on_import: Option<ImportHandler>,
 ) -> impl IntoElement {
+    let _ = (tokens, title, sub, on_import);
     div()
-        .w_full()
-        .flex_none()
-        .flex()
-        .items_end()
-        .justify_between()
-        .px(px(PAGE_PAD))
-        .pt(px(26.0))
-        .pb(px(20.0))
-        // 左：眉题 + 标题 + 副标题（AppUI v1 `page-head`）。
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .text_size(tokens.font_micro())
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(tokens.palette.accent)
-                        .child("LIBRARY · 资料库"),
-                )
-                .child(
-                    div()
-                        .text_size(tokens.font_display())
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(tokens.palette.text)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(tokens.font_small())
-                        .text_color(tokens.palette.text_2)
-                        .child(sub),
-                ),
-        )
-        // 右：「导入文件夹」次按钮（AppUI v1 secondary）。
-        .child({
-            let on_import = on_import.clone();
-            div()
-                .id("album-import-folder")
-                .flex_none()
-                .h(px(36.0))
-                .px(px(15.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .rounded(px(11.0))
-                .border(px(1.0))
-                .border_color(tokens.palette.border)
-                .bg(tokens.palette.surface_2)
-                .text_size(tokens.font_small())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.palette.text)
-                .cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(tokens.palette.surface_3)
-                        .border_color(tokens.palette.border_strong)
-                })
-                .on_click(move |_, _, app| {
-                    if let Some(handler) = &on_import {
-                        handler(app);
-                    }
-                })
-                .child(
-                    gpui_kit::component::Icon::default()
-                        .data(icons::FOLDER)
-                        .with_size(px(16.0)),
-                )
-                .child("导入文件夹")
-        })
 }
 
 /// 专辑页副标题：「218 张专辑 · 本地 FLAC / WAV / MP3」。

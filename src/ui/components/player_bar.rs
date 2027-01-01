@@ -276,6 +276,18 @@ impl PlayerBarState {
         Duration::from_secs_f64(total.as_secs_f64() * self.progress.read(cx).value_for_test())
     }
 
+    /// 沉浸页读取的播放进度快照：(当前位置, 总时长, 是否正在播放)。
+    pub(crate) fn immersive_progress(&self) -> (Duration, Duration, bool) {
+        let total = self.current_track_duration();
+        let position = if total.is_zero() {
+            Duration::ZERO
+        } else {
+            self.snapshot.position.min(total)
+        };
+        let playing = matches!(self.snapshot.status, PlaybackStatus::Playing);
+        (position, total, playing)
+    }
+
     pub(crate) fn current_track_duration(&self) -> Duration {
         self.current_track
             .as_ref()

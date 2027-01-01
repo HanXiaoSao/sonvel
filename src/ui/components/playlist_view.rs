@@ -14,8 +14,8 @@ use gpui_kit::{
 use crate::ui::context::{ThemeTokens, resolve_lyric_color};
 use crate::ui::icons;
 
-/// 歌单封面块边长（原型 `.playlist-sleeve { 166px }`）。
-const SLEEVE_SIZE: f32 = 166.0;
+/// 歌单封面块边长（原型 `.pl-cover { 196px }`）。
+const SLEEVE_SIZE: f32 = 196.0;
 /// 歌单页左右留白（与曲目列表的页面留白一致）。
 const PAGE_PAD_X: f32 = 32.0;
 
@@ -49,23 +49,24 @@ pub(crate) fn playlist_hero(
                 .w(px(SLEEVE_SIZE))
                 .h(px(SLEEVE_SIZE))
                 .flex_none()
-                .rounded(px(15.0))
-                .p(px(4.0))
+                .rounded(px(22.0))
+                .p(px(3.0))
                 .bg(tokens.palette.surface_2)
                 .child(
                     div()
                         .w_full()
                         .h_full()
-                        .rounded(px(12.0))
+                        .rounded(px(19.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .bg(tone_color.opacity(0.88))
                         .text_color(tokens.palette.tone_ink)
                         .child(
-                            Icon::default()
-                                .data(icons::MUSIC)
-                                .with_size(px(55.0)),
+                            div()
+                                .text_size(px(104.0))
+                                .font_weight(FontWeight::BOLD)
+                                .child(name.chars().next().unwrap_or('歌').to_string()),
                         ),
                 ),
         )
@@ -79,70 +80,46 @@ pub(crate) fn playlist_hero(
                 .items_start()
                 .gap(px(8.0))
                 .child(
-                    // 眉题：细线 + PLAYLIST + 衬线斜体中文（原型 `.eyebrow`）。
+                    // 眉题：Playlist + 由你创建徽章（原型 `.pl-kicker`）。
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .w(px(18.0))
-                                .h(px(1.0))
-                                .flex_none()
-                                .bg(tokens.palette.border),
-                        )
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .text_size(tokens.font_badge())
-                                .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tokens.palette.text_3)
-                                .child("PLAYLIST"),
+                                .child("Playlist"),
                         )
                         .child(
                             div()
+                                .h(px(20.0))
+                                .px(px(7.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.0))
+                                .bg(tokens.palette.surface_2)
                                 .text_size(tokens.font_badge())
-                                .when_some(tokens.font_serif, |this, family| {
-                                    this.font_family(family)
-                                })
-                                .italic()
-                                .text_color(tokens.palette.text_3)
-                                .child("/ 我的歌单"),
-                        ),
-                )
-                .child(
-                    // 标题：中文主标题 + 英文衬线斜体副标题。
-                    div()
-                        .flex()
-                        .items_end()
-                        .gap(px(12.0))
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(tokens.font_display())
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tokens.palette.text)
-                                .child(name.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(tokens.font_h1())
-                                .font_weight(FontWeight::NORMAL)
-                                .when_some(tokens.font_serif, |this, family| {
-                                    this.font_family(family)
-                                })
-                                .italic()
                                 .text_color(tokens.palette.text_2)
-                                .child("For this moment"),
+                                .child("由你创建"),
                         ),
                 )
                 .child(
                     div()
-                        .text_size(tokens.font_micro())
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(38.0 * tokens.font_scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.text)
+                        .child(name.to_owned()),
+                )
+                .child(
+                    div()
+                        .max_w(px(600.0))
+                        .text_size(tokens.font_body())
                         .text_color(tokens.palette.text_2)
-                        .child("自己挑的声音，按喜欢的顺序放在一起。右键歌单可重命名或删除，右键歌曲更多操作。"),
+                        .child("给还不想睡的耳朵：自己挑的声音，按喜欢的顺序放在一起。右键歌单可重命名或删除，右键歌曲更多操作。"),
                 )
                 .child(
                     div()
@@ -154,7 +131,7 @@ pub(crate) fn playlist_hero(
                             tokens,
                             "playlist-play",
                             icons::PLAY,
-                            "播放歌单",
+                            "播放",
                             PlaylistButtonStyle::Primary,
                             on_play,
                         ))

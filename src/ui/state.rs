@@ -2273,6 +2273,45 @@ impl UiState {
         }
     }
 
+    /// 清空播放队列：保留当前正在播放的一首（若有），其余移除并提示。
+    pub(crate) fn clear_play_queue(&mut self, cx: &mut Context<Self>) {
+        if self.play_queue.is_empty() {
+            return;
+        }
+        let current = self.current_track_id;
+        self.play_queue.retain(|track| Some(track.id) == current);
+        self.queue_index = if self.play_queue.is_empty() {
+            None
+        } else {
+            Some(0)
+        };
+        self.temp_queue.clear();
+        self.pending_toast = Some("已清空播放队列".to_owned());
+        cx.notify();
+    }
+
+    /// 从播放队列移除单曲：正在播放的曲目不可移除；当前下标随之前移。
+    pub(crate) fn remove_queue_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        if Some(id) == self.current_track_id {
+            self.pending_toast = Some("正在播放的歌曲不能从队列移除".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(position) = self.play_queue.iter().position(|track| track.id == id) else {
+            return;
+        };
+        self.play_queue.remove(position);
+        if let Some(index) = self.queue_index.as_mut() {
+            if *index > position {
+                *index -= 1;
+            }
+            if *index >= self.play_queue.len() {
+                *index = self.play_queue.len().saturating_sub(1);
+            }
+        }
+        cx.notify();
+    }
+
     /// 启动时补齐侧栏计数：歌手 / 流派 / 文件夹聚合一次拉齐。
     ///
     /// 首页只加载专辑聚合，但原型侧栏需要显示各入口数量；这里与分页解耦，
