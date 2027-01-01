@@ -2149,7 +2149,8 @@ impl UiState {
     pub(crate) fn load_browse_data(&mut self, cx: &mut Context<Self>) {
         let target = self.sidebar_selection;
         let needs_artists = target == SidebarItem::Artists;
-        let needs_albums = target == SidebarItem::Albums;
+        // 首页 Hero 的「最近添加」复用专辑聚合结果，进入首页时一并加载。
+        let needs_albums = target == SidebarItem::Albums || target == SidebarItem::LocalMusic;
         let needs_genres = target == SidebarItem::Genres;
         let needs_folders = target == SidebarItem::Folders;
         let needs_stats = target == SidebarItem::Statistics;

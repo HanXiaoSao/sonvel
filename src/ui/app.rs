@@ -1554,6 +1554,7 @@ impl Root {
         let (
             tracks,
             current_track_id,
+            total_tracks,
             is_loading,
             search_query,
             browse_focus,
@@ -1565,6 +1566,7 @@ impl Root {
             (
                 ui.loaded_tracks.clone(),
                 ui.current_track_id,
+                ui.total_tracks,
                 ui.is_loading_more,
                 ui.current_search_query.clone(),
                 ui.browse_focus.clone(),
@@ -1698,6 +1700,59 @@ impl Root {
             );
         });
 
+        let home_leading = if search_query.trim().is_empty()
+            && browse_focus.is_none()
+            && sidebar_selection == SidebarItem::LocalMusic
+        {
+            let mut recent: Vec<_> = albums.iter().cloned().collect();
+            recent.sort_by_key(|album| std::cmp::Reverse(album.added_at_ms));
+            recent.truncate(5);
+            let ids: Vec<_> = recent.iter().map(|album| album.cover_track_id).collect();
+            let recent_covers = {
+                let store = self.thumbnail_store.clone();
+                store.update(cx, |store, cx| {
+                    ids.into_iter()
+                        .map(|id| store.cover_for(id, cx))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let first_id = tracks.first().map(|track| track.id);
+            let play_wiring = self.wiring();
+            let on_play = move |app: &mut App| {
+                if let Some(id) = first_id {
+                    request_track_play(&play_wiring, id, true, app);
+                }
+            };
+            let shuffle_wiring = self.wiring();
+            let shuffle_ui = self.context.ui.clone();
+            let on_shuffle = move |app: &mut App| {
+                shuffle_ui.update(app, |state, cx| {
+                    let mut guard = 0;
+                    while state.play_mode() != crate::ui::state::PlayMode::Shuffle && guard < 3 {
+                        state.cycle_play_mode(cx);
+                        guard += 1;
+                    }
+                });
+                if let Some(id) = first_id {
+                    request_track_play(&shuffle_wiring, id, true, app);
+                }
+            };
+            let album_ui = self.context.ui.clone();
+            Some(crate::ui::components::home_view::home_leading(
+                &tokens,
+                total_tracks as u64,
+                &recent,
+                &recent_covers,
+                on_play,
+                on_shuffle,
+                move |name, app| {
+                    album_ui.update(app, |state, cx| state.open_album(name, cx));
+                },
+            ))
+        } else {
+            None
+        };
+
         let list = track_list(
             &tokens,
             tracks,
@@ -1726,6 +1781,7 @@ impl Root {
             crumb,
             on_crumb_back,
             page_title,
+            home_leading,
             track_list::ChromeWiring {
                 index_bar: Some(self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
@@ -1981,6 +2037,7 @@ impl Root {
                 },
                 None,
                 |_| {},
+                None,
                 None,
                 track_list::ChromeWiring {
                     index_bar: None,

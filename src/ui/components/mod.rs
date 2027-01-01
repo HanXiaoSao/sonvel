@@ -4,6 +4,7 @@ pub(crate) mod command_palette;
 pub mod common;
 pub(crate) mod detail_header;
 pub(crate) mod empty_state;
+pub(crate) mod home_view;
 pub mod hotkey_settings;
 pub mod immersive_view;
 pub(crate) mod list_chrome;

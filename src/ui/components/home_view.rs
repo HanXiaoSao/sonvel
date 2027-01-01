@@ -1,0 +1,339 @@
+//! 首页顶部：编辑精选 Hero + 最近添加专辑（AppUI v1）。
+//!
+//! 纯渲染组件：专辑聚合与封面 Entity 由组合根传入，点击回调回到 `UiState`。
+//! 目标只有「发现音乐」首页使用；搜索 / 下载钻 / 收藏页不渲染这段内容。
+
+use std::sync::Arc;
+
+use gpui_kit::component::Sizable as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient, px,
+    rgba,
+};
+
+use crate::domain::track::AlbumEntry;
+use crate::ui::components::thumbnail::Thumbnail;
+use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_count;
+use crate::ui::icons;
+
+type ActionCallback = Arc<dyn Fn(&mut App) + 'static>;
+type OpenAlbumCallback = Arc<dyn Fn(String, &mut App) + 'static>;
+
+fn cover_box(
+    cover: Option<Entity<Thumbnail>>,
+    size: f32,
+    radius: f32,
+    fallback: &str,
+) -> AnyElement {
+    div()
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .rounded(px(radius))
+        .overflow_hidden()
+        .bg(rgba(0xFFFFFFFF).opacity(0.12))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match cover {
+            Some(entity) => entity.into_any_element(),
+            None => div()
+                .text_size(px(size * 0.34))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgba(0xFFFFFFFF).opacity(0.7))
+                .child(fallback.to_owned())
+                .into_any_element(),
+        })
+        .into_any_element()
+}
+
+fn hero_button(
+    id: &'static str,
+    label: &'static str,
+    icon: &'static [u8],
+    primary: bool,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let base = div()
+        .id(id)
+        .h(px(36.0))
+        .px(px(15.0))
+        .rounded(px(11.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .on_click(move |_, _, app| on_click(app))
+        .child(
+            gpui_kit::component::Icon::default()
+                .data(icon)
+                .with_size(px(15.0)),
+        )
+        .child(label);
+    if primary {
+        base.bg(rgba(0xD6F26BFF))
+            .text_color(rgba(0x13180AFF))
+            .hover(|style| style.bg(rgba(0xE2F88BFF)))
+    } else {
+        base.bg(rgba(0xFFFFFF1F))
+            .text_color(rgba(0xFFFFFFFF))
+            .border(px(1.0))
+            .border_color(rgba(0xFFFFFF29))
+            .hover(|style| style.bg(rgba(0xFFFFFF33)))
+    }
+}
+
+/// 首页顶部：Hero + 最近添加。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn home_leading(
+    tokens: &ThemeTokens,
+    total_tracks: u64,
+    recent_albums: &[AlbumEntry],
+    recent_covers: &[Option<Entity<Thumbnail>>],
+    on_play_all: impl Fn(&mut App) + 'static,
+    on_shuffle: impl Fn(&mut App) + 'static,
+    on_open_album: impl Fn(String, &mut App) + 'static,
+) -> AnyElement {
+    let tokens = *tokens;
+    let on_play_all: ActionCallback = Arc::new(on_play_all);
+    let on_shuffle: ActionCallback = Arc::new(on_shuffle);
+    let on_open_album: OpenAlbumCallback = Arc::new(on_open_album);
+
+    // ---- Hero ----
+    let hero_covers: Vec<AnyElement> = recent_albums
+        .iter()
+        .take(3)
+        .enumerate()
+        .map(|(index, album)| {
+            let cover = recent_covers.get(index).cloned().flatten();
+            div()
+                .relative()
+                .when(index > 0, |this| this.ml(px(-26.0)))
+                .when(index == 1, |this| this.top(px(-8.0)))
+                .when(index == 2, |this| this.ml(px(-26.0)))
+                .child(cover_box(
+                    cover,
+                    132.0,
+                    18.0,
+                    &album.name.chars().take(1).collect::<String>(),
+                ))
+                .into_any_element()
+        })
+        .collect();
+
+    let hero = div()
+        .w_full()
+        .h(px(236.0))
+        .flex_none()
+        .rounded(px(24.0))
+        .overflow_hidden()
+        .border(px(1.0))
+        .border_color(rgba(0xFFFFFF14))
+        .bg(linear_gradient(
+            118.0,
+            linear_color_stop(rgba(0x3A1B2EFF), 0.0),
+            linear_color_stop(rgba(0x111318FF), 1.0),
+        ))
+        .px(px(34.0))
+        .py(px(28.0))
+        .flex()
+        .items_center()
+        .gap(px(24.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .h(px(24.0))
+                        .px(px(9.0))
+                        .rounded(px(7.0))
+                        .bg(rgba(0xFFFFFF1A))
+                        .border(px(1.0))
+                        .border_color(rgba(0xFFFFFF1F))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgba(0xFFE2D6FF))
+                        .child("EDITOR'S PICK · 本周精选"),
+                )
+                .child(
+                    div()
+                        .text_size(px(31.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgba(0xFFFFFFFF))
+                        .child("把夜晚调成中频"),
+                )
+                .child(
+                    div()
+                        .max_w(px(480.0))
+                        .text_size(px(13.0))
+                        .text_color(rgba(0xFFFFFFB0))
+                        .child("从本地收藏与最近入库里挑出适合深夜的声音：不急着抵达，让耳朵先慢下来。"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(12.0))
+                        .text_color(rgba(0xFFFFFF94))
+                        .child(format!("{} 首歌曲", format_count(total_tracks)))
+                        .child("·")
+                        .child(format!("{} 张最近专辑", recent_albums.len())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .mt(px(4.0))
+                        .child(hero_button(
+                            "home-hero-play",
+                            "播放全部",
+                            icons::PLAY,
+                            true,
+                            {
+                                let callback = Arc::clone(&on_play_all);
+                                move |app| callback(app)
+                            },
+                        ))
+                        .child(hero_button(
+                            "home-hero-shuffle",
+                            "随机播放",
+                            icons::SHUFFLE,
+                            false,
+                            {
+                                let callback = Arc::clone(&on_shuffle);
+                                move |app| callback(app)
+                            },
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(!hero_covers.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .relative()
+                            .w(px(330.0))
+                            .h(px(150.0))
+                            .flex()
+                            .items_center()
+                            .children(hero_covers),
+                    )
+                }),
+        );
+
+    // ---- 最近添加 ----
+    let mut recent_row = div().w_full().flex().gap(px(12.0)).pt(px(14.0));
+    for (index, album) in recent_albums.iter().enumerate() {
+        let cover = recent_covers.get(index).cloned().flatten();
+        let open = Arc::clone(&on_open_album);
+        let name = album.name.clone();
+        let meta = if album.year.map(|y| y > 0).unwrap_or(false) {
+            format!("{} · {}", album.artist, album.year.unwrap_or_default())
+        } else {
+            album.artist.clone()
+        };
+        let glyph = album.name.chars().take(1).collect::<String>();
+        recent_row = recent_row.child(
+            div()
+                .id(SharedString::from(format!("home-recent-{}", album.name)))
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(8.0))
+                .rounded(px(16.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.palette.surface_hover))
+                .on_click(move |_, _, app| open(name.clone(), app))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(132.0))
+                        .rounded(px(14.0))
+                        .overflow_hidden()
+                        .bg(tokens.palette.surface_2)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match cover {
+                            Some(entity) => entity.into_any_element(),
+                            None => div()
+                                .text_size(px(40.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tokens.palette.accent)
+                                .child(glyph)
+                                .into_any_element(),
+                        }),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(tokens.font_small())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.palette.text)
+                        .child(album.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_3)
+                        .child(meta),
+                ),
+        );
+    }
+
+    let leading = div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .px(px(32.0))
+        .child(hero)
+        .when(!recent_albums.is_empty(), |this| {
+            this.child(
+                div()
+                    .pt(px(14.0))
+                    .flex()
+                    .items_baseline()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_size(tokens.font_h2())
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(tokens.palette.text)
+                            .child("最近添加"),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens.font_caption())
+                            .text_color(tokens.palette.text_3)
+                            .child(format!("{} 张新专辑", recent_albums.len())),
+                    ),
+            )
+            .child(recent_row)
+        })
+        .child(div().h(px(10.0)));
+
+    leading.into_any_element()
+}

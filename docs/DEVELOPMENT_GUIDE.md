@@ -211,6 +211,7 @@
 
 ## 10. 变更记录（压缩）
 
+- **2027-01-01（代码第五刀）**：首页新增 `home_view::home_leading`：深色渐变编辑精选 Hero（标题 / 说明 / 播放全部·随机播放回调 / 3 张最近专辑真实封面）+ 最近添加 5 张专辑卡片（点击进专辑详情）；`track_list` 增加 `leading: Option<AnyElement>` 插槽；`load_browse_data` 在首页顺带加载 albums 聚合。自测：fmt / clippy -D warnings / check 通过，全量测试 132+1 ignored 通过，`cargo run` 截图核对 Hero、真实封面与最近添加行渲染正常。
 - **2027-01-01（代码第四刀）**：`track_list::page_heading` 改为 AppUI v1 页头（accent 眉题 + 32/800 标题，移除旧暖色衬线斜体副标题）；首页页头为「DISCOVER / 发现音乐」，收藏页为「FAVORITES / 我的收藏」。自测：`cargo run` 启动并截图核对浅色主题页头与新导航 / 心形列渲染，clippy 通过。
 - **2027-01-01（代码第三刀）**：侧栏新导航（`SidebarItem::{Favorites, Genres, Folders}`，移除 `Recent`；分组「发现 / 资料库」；首页 / 我的收藏 / 专辑 / 歌手 / 流派 / 文件夹 / 统计 / 设置）；行尾收藏心形按钮（`LibraryService::set_favorite` 写库 + `UiState::set_local_favorite` 同步列表 / 队列 + Toast）；`TrackRepository::{genres, folders}` 与 `LibraryService::{genres, folders}`、`TrackFilter::{Genre, Folder}`；`browse_views::{genre_page, folder_page}` 基础浏览页；命令面板「前往 我的收藏」。自测：fmt / clippy / check 通过，全量测试 132+1 ignored 通过，`cargo run` 启动并截图核对新导航、收藏心形列与页面渲染。
 - **2027-01-01（自测）**：启动 `cargo run` 成功（DirectX 11 / AMD RX 5700，扫描 323 首曲库，浅色 Paper 主题）；截取真实窗口核对 52 标题栏、236 侧栏、三栏 88 底栏显示正常。全量 `cargo test --all-targets` 132 通过 + 1 ignored 通过（共 133；修复 playlist 导航夹具在 `apply_nav` 之前注入歌单曲目的旧顺序问题）。

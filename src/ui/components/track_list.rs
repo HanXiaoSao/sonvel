@@ -173,6 +173,7 @@ pub(crate) fn track_list(
     crumb: Option<ListCrumb>,
     on_crumb_back: impl Fn(&mut App) + 'static,
     page_title: Option<(&'static str, &'static str)>,
+    leading: Option<gpui_kit::AnyElement>,
     chrome: ChromeWiring,
 ) -> impl IntoElement {
     let row_height = px(tokens.list_row_height);
@@ -193,6 +194,9 @@ pub(crate) fn track_list(
 
     if let Some((title, subtitle)) = page_title {
         list = list.child(page_heading(tokens, title, subtitle));
+    }
+    if let Some(leading) = leading {
+        list = list.child(leading);
     }
 
     if let Some(crumb) = crumb {
