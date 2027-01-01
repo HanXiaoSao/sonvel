@@ -1959,6 +1959,7 @@ impl Root {
                     tokens,
                     &detail,
                     &c.title,
+                    &tracks,
                     &albums,
                     self.thumbnail_store.clone(),
                     cx,
@@ -2312,6 +2313,7 @@ impl Root {
         let close_ui = self.context.ui.clone();
         let clear_ui = self.context.ui.clone();
         let remove_ui = self.context.ui.clone();
+        let save_ui = self.context.ui.clone();
         let data = QueueData {
             tracks,
             current,
@@ -2324,7 +2326,9 @@ impl Root {
             on_clear: std::sync::Arc::new(move |app| {
                 clear_ui.update(app, |state, cx| state.clear_play_queue(cx));
             }),
-            on_save: std::sync::Arc::new(|_app| {}),
+            on_save: std::sync::Arc::new(move |app| {
+                save_ui.update(app, |state, cx| state.save_queue_as_playlist(cx));
+            }),
             on_remove: std::sync::Arc::new(move |id, app| {
                 remove_ui.update(app, |state, cx| state.remove_queue_track(id, cx));
             }),
@@ -3771,6 +3775,250 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
     .detach();
 }
 
+/// 流派详情底部：代表艺人 6 卡 + 热门专辑 5 卡（按当前已加载曲目聚合，真实数据）。
+fn build_genre_footer(
+    tokens: ThemeTokens,
+    tracks: &[crate::domain::track::TrackSummary],
+    thumbnail_store: Entity<ThumbnailStore>,
+    cx: &mut Context<Root>,
+) -> Option<AnyElement> {
+    let mut artist_map: std::collections::HashMap<String, (usize, TrackId)> =
+        std::collections::HashMap::new();
+    let mut album_map: std::collections::HashMap<String, (usize, TrackId, String)> =
+        std::collections::HashMap::new();
+    for track in tracks {
+        let entry = artist_map
+            .entry(track.artist.clone())
+            .or_insert((0, track.id));
+        entry.0 += 1;
+        let album =
+            album_map
+                .entry(track.album.clone())
+                .or_insert((0, track.id, track.artist.clone()));
+        album.0 += 1;
+    }
+    let mut artists: Vec<(String, usize, TrackId)> = artist_map
+        .into_iter()
+        .map(|(name, (count, id))| (name, count, id))
+        .collect();
+    artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    artists.truncate(6);
+    let mut albums: Vec<(String, usize, TrackId, String)> = album_map
+        .into_iter()
+        .map(|(name, (count, id, artist))| (name, count, id, artist))
+        .collect();
+    albums.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    albums.truncate(5);
+    if artists.is_empty() && albums.is_empty() {
+        return None;
+    }
+
+    let artist_ids: Vec<_> = artists.iter().map(|(_, _, id)| Some(*id)).collect();
+    let album_ids: Vec<_> = albums.iter().map(|(_, _, id, _)| Some(*id)).collect();
+    let (artist_covers, album_covers) = thumbnail_store.update(cx, |store, cx| {
+        (
+            artist_ids
+                .into_iter()
+                .map(|id| store.cover_for(id, cx))
+                .collect::<Vec<_>>(),
+            album_ids
+                .into_iter()
+                .map(|id| store.cover_for(id, cx))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let root = cx.entity().downgrade();
+
+    let artist_cards = artists.iter().enumerate().map(|(index, (name, count, _))| {
+        let cover = artist_covers.get(index).cloned().flatten();
+        let root = root.clone();
+        let target = name.clone();
+        let glyph = name.chars().next().unwrap_or('歌').to_string();
+        div()
+            .id(gpui_kit::SharedString::from(format!("genre-artist-{name}")))
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.0))
+            .p(px(8.0))
+            .rounded(px(14.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(tokens.palette.surface_hover))
+            .on_click(move |_, _, app| {
+                let target = target.clone();
+                if let Some(root) = root.upgrade() {
+                    root.update(app, |root, cx| {
+                        root.context
+                            .ui
+                            .update(cx, |state, cx| state.open_artist(target, cx));
+                    });
+                }
+            })
+            .child(
+                div()
+                    .size(px(96.0))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(tokens.palette.surface_2)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match cover {
+                        Some(entity) => entity.into_any_element(),
+                        None => div()
+                            .text_size(px(30.0))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(tokens.palette.accent)
+                            .child(glyph)
+                            .into_any_element(),
+                    }),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .w_full()
+                    .text_align(gpui_kit::TextAlign::Center)
+                    .text_size(tokens.font_small())
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(tokens.palette.text)
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(tokens.font_micro())
+                    .text_color(tokens.palette.text_3)
+                    .child(format!("{count} 首")),
+            )
+    });
+
+    let album_cards = albums
+        .iter()
+        .enumerate()
+        .map(|(index, (name, count, _, artist))| {
+            let cover = album_covers.get(index).cloned().flatten();
+            let root = root.clone();
+            let target = name.clone();
+            let glyph = name.chars().next().unwrap_or('歌').to_string();
+            div()
+                .id(gpui_kit::SharedString::from(format!("genre-album-{name}")))
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(8.0))
+                .rounded(px(16.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.palette.surface_hover))
+                .on_click(move |_, _, app| {
+                    let target = target.clone();
+                    if let Some(root) = root.upgrade() {
+                        root.update(app, |root, cx| {
+                            root.context
+                                .ui
+                                .update(cx, |state, cx| state.open_album(target, cx));
+                        });
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(168.0))
+                        .rounded(px(14.0))
+                        .overflow_hidden()
+                        .bg(tokens.palette.surface_2)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match cover {
+                            Some(entity) => entity.into_any_element(),
+                            None => div()
+                                .text_size(px(60.0))
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .text_color(tokens.palette.accent)
+                                .child(glyph)
+                                .into_any_element(),
+                        }),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(tokens.font_small())
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(tokens.palette.text)
+                        .child(name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(tokens.font_caption())
+                        .text_color(tokens.palette.text_3)
+                        .child(format!("{artist} · {count} 首")),
+                )
+        });
+
+    let section_head = |title: &'static str, sub: String| {
+        div()
+            .px(px(32.0))
+            .flex()
+            .items_baseline()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(tokens.font_h2())
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(tokens.palette.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.palette.text_3)
+                    .child(sub),
+            )
+    };
+
+    let mut column = div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .pt(px(8.0))
+        .pb(px(28.0));
+    if !artists.is_empty() {
+        column = column
+            .child(section_head(
+                "代表艺人",
+                format!("流派内聚合 · 展示前 {} 位", artists.len()),
+            ))
+            .child(
+                div()
+                    .px(px(32.0))
+                    .flex()
+                    .gap(px(10.0))
+                    .children(artist_cards),
+            );
+    }
+    if !albums.is_empty() {
+        column = column
+            .child(section_head(
+                "热门专辑",
+                format!("流派内聚合 · 展示前 {} 张", albums.len()),
+            ))
+            .child(
+                div()
+                    .px(px(32.0))
+                    .flex()
+                    .gap(px(14.0))
+                    .children(album_cards),
+            );
+    }
+    Some(column.into_any_element())
+}
+
 /// 详情页底部附加区块：专辑「更多来自该歌手」/ 歌手「专辑」卡片（原型 1:1 结构）。
 ///
 /// 复用了 `ThumbnailStore::cover_for` 的真实封面与 `UiState::open_album` 的既有跳转；
@@ -3779,6 +4027,7 @@ fn build_detail_footer(
     tokens: ThemeTokens,
     detail: &crate::ui::components::detail_header::DetailKind,
     title: &str,
+    tracks: &[crate::domain::track::TrackSummary],
     albums: &[crate::domain::track::AlbumEntry],
     thumbnail_store: Entity<ThumbnailStore>,
     cx: &mut Context<Root>,
@@ -3834,7 +4083,9 @@ fn build_detail_footer(
                         .into_any_element(),
                 );
             }
-            DetailKind::Genre { .. } => return None,
+            DetailKind::Genre { .. } => {
+                return build_genre_footer(tokens, tracks, thumbnail_store, cx);
+            }
         };
 
     let ids: Vec<_> = related.iter().map(|album| album.cover_track_id).collect();

@@ -64,7 +64,8 @@ pub(crate) fn detail_header(
     let on_back: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_back);
     let on_shuffle: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_shuffle);
     if matches!(kind, DetailKind::Genre { .. } | DetailKind::Folder { .. }) {
-        return browse_entity_hero(&tokens, &kind, title, on_play, on_back).into_any_element();
+        return browse_entity_hero(&tokens, &kind, title, on_play, on_shuffle, on_back)
+            .into_any_element();
     }
     let label = kind.label();
     let track_count = kind.track_count();
@@ -459,6 +460,7 @@ fn browse_entity_hero(
     kind: &DetailKind,
     title: &str,
     on_play: impl Fn(&mut App) + 'static,
+    on_shuffle: Arc<dyn Fn(&mut App) + 'static>,
     on_back: Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
     let tokens = *tokens;
@@ -539,10 +541,19 @@ fn browse_entity_hero(
                         .child(
                             div()
                                 .mt(px(4.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
                                 .child(play_all_button(
                                     rgba(0xFFFFFFFF).into(),
                                     rgba(0x14161CFF).into(),
                                     on_play,
+                                ))
+                                .child(hero_secondary_dark(
+                                    "detail-shuffle",
+                                    icons::SHUFFLE,
+                                    "随机播放",
+                                    on_shuffle,
                                 )),
                         ),
                 )
@@ -627,11 +638,12 @@ fn browse_entity_hero(
                                         .text_color(tokens.palette.accent)
                                         .child(label),
                                 )
+                                .child(soft_badge(&tokens, "主目录"))
                                 .child(
                                     div()
                                         .text_size(tokens.font_caption())
                                         .text_color(tokens.palette.text_3)
-                                        .child(format!("{track_count} 首 · 包含子文件夹")),
+                                        .child(format!("{track_count} 首歌曲 · 包含子文件夹")),
                                 ),
                         )
                         .child(
@@ -655,13 +667,40 @@ fn browse_entity_hero(
                                 .max_w(px(620.0))
                                 .text_size(tokens.font_small())
                                 .text_color(tokens.palette.text_2)
-                                .child("此目录及其子文件夹下的曲目；可筛选、收藏或一键播放全部。"),
+                                .child("这是一处本地音乐目录：按文件夹层级保存着专辑与单曲。目录暂时不可访问时，曲库记录仍会保留，不会误删。"),
                         )
-                        .child(div().mt(px(4.0)).child(play_all_button(
-                            tokens.palette.accent,
-                            tokens.palette.accent_fg,
-                            on_play,
-                        ))),
+                        .child({
+                            let on_shuffle_btn = Arc::clone(&on_shuffle);
+                            let path_for_open = path.clone();
+                            div()
+                                .mt(px(4.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(play_all_button(
+                                    tokens.palette.accent,
+                                    tokens.palette.accent_fg,
+                                    on_play,
+                                ))
+                                .child(secondary_action(
+                                    &tokens,
+                                    "detail-shuffle",
+                                    icons::SHUFFLE,
+                                    "随机播放",
+                                    move |app| on_shuffle_btn(app),
+                                ))
+                                .child(secondary_action(
+                                    &tokens,
+                                    "detail-folder-open",
+                                    icons::FOLDER,
+                                    "打开文件夹",
+                                    move |_app| {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(&path_for_open)
+                                            .spawn();
+                                    },
+                                ))
+                        }),
                 );
 
             div()
@@ -676,6 +715,76 @@ fn browse_entity_hero(
         }
         _ => div().into_any_element(),
     }
+}
+
+fn soft_badge(tokens: &ThemeTokens, label: &'static str) -> impl IntoElement {
+    div()
+        .h(px(20.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .text_size(tokens.font_badge())
+        .text_color(tokens.palette.text_2)
+        .child(label)
+}
+
+fn secondary_action(
+    tokens: &ThemeTokens,
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .id(id)
+        .h(px(40.0))
+        .px(px(16.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(12.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2)
+        .text_color(tokens.palette.text)
+        .text_size(tokens.font_small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.palette.surface_3))
+        .on_click(move |_, _, app| on_click(app))
+        .child(Icon::default().data(icon).with_size(px(15.0)))
+        .child(label)
+}
+
+fn hero_secondary_dark(
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    on_click: Arc<dyn Fn(&mut App) + 'static>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .h(px(40.0))
+        .px(px(16.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(12.0))
+        .border(px(1.0))
+        .border_color(rgba(0xFFFFFF24))
+        .bg(rgba(0xFFFFFF17))
+        .text_color(rgba(0xFFFFFFFF))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .on_click(move |_, _, app| on_click(app))
+        .child(Icon::default().data(icon).with_size(px(15.0)))
+        .child(label)
 }
 
 /// 播放图标（实心三角）。

@@ -2312,6 +2312,58 @@ impl UiState {
         cx.notify();
     }
 
+    /// 把当前播放队列保存为新歌单（名称冲突时自动追加序号），并刷新歌单列表。
+    pub(crate) fn save_queue_as_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.playlist_service.clone() else {
+            self.pending_toast = Some("歌单服务不可用".to_owned());
+            cx.notify();
+            return;
+        };
+        let ids: Vec<TrackId> = self.play_queue.iter().map(|track| track.id).collect();
+        if ids.is_empty() {
+            self.pending_toast = Some("队列为空，无法保存为歌单".to_owned());
+            cx.notify();
+            return;
+        }
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .spawn(async move {
+                    let mut attempt = 1;
+                    let playlist = loop {
+                        let name = format!("播放队列 {attempt}");
+                        match service.create(&name) {
+                            Ok(playlist) => break Ok(playlist),
+                            Err(crate::application::PlaylistError::DuplicateName)
+                                if attempt < 99 =>
+                            {
+                                attempt += 1;
+                            }
+                            Err(error) => break Err(error),
+                        }
+                    }?;
+                    for id in ids {
+                        service.add_track(playlist.id, id)?;
+                    }
+                    service.list()
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(playlists) => {
+                        state.playlists = Arc::new(playlists);
+                        state.pending_toast = Some("已保存为歌单".to_owned());
+                    }
+                    Err(error) => {
+                        state.pending_toast = Some(format!("保存为歌单失败：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 启动时补齐侧栏计数：歌手 / 流派 / 文件夹聚合一次拉齐。
     ///
     /// 首页只加载专辑聚合，但原型侧栏需要显示各入口数量；这里与分页解耦，
