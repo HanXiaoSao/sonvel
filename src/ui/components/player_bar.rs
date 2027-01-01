@@ -566,27 +566,51 @@ pub(crate) fn player_bar(
             )
         });
 
-    let queue_button = icon_button(
-        tokens,
-        IconButtonSpec::new_data("player-bar-queue", icons::QUEUE, "播放队列")
-            .hit_size(30.0)
-            .icon_size(16.0),
-        hover_tracker.state_for("player-bar-queue"),
-        {
-            let on_hover_button = std::rc::Rc::clone(&on_hover_button);
-            move |hovered, app| {
-                on_hover_button(
-                    if hovered {
-                        Some("player-bar-queue")
-                    } else {
-                        None
-                    },
-                    app,
-                );
-            }
-        },
-        move |_, app| on_toggle_queue(app),
-    );
+    let queue_button = div()
+        .flex()
+        .items_center()
+        .child(icon_button(
+            tokens,
+            IconButtonSpec::new_data("player-bar-equalizer", icons::SLIDERS, "均衡器")
+                .hit_size(30.0)
+                .icon_size(16.0),
+            hover_tracker.state_for("player-bar-equalizer"),
+            {
+                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                move |hovered, app| {
+                    on_hover_button(
+                        if hovered {
+                            Some("player-bar-equalizer")
+                        } else {
+                            None
+                        },
+                        app,
+                    );
+                }
+            },
+            move |_, _app| {},
+        ))
+        .child(icon_button(
+            tokens,
+            IconButtonSpec::new_data("player-bar-queue", icons::QUEUE, "播放队列")
+                .hit_size(30.0)
+                .icon_size(16.0),
+            hover_tracker.state_for("player-bar-queue"),
+            {
+                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                move |hovered, app| {
+                    on_hover_button(
+                        if hovered {
+                            Some("player-bar-queue")
+                        } else {
+                            None
+                        },
+                        app,
+                    );
+                }
+            },
+            move |_, app| on_toggle_queue(app),
+        ));
 
     let immersive_button = icon_button(
         tokens,
@@ -649,23 +673,6 @@ pub(crate) fn player_bar(
                         .gap_2()
                         .child(icon_button(
                             tokens,
-                            IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
-                                .hit_size(34.0)
-                                .icon_size(19.0),
-                            hover_tracker.state_for("play-mode"),
-                            {
-                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
-                                move |hovered, app| {
-                                    on_hover_button(
-                                        if hovered { Some("play-mode") } else { None },
-                                        app,
-                                    );
-                                }
-                            },
-                            move |_, app| on_cycle_mode(app),
-                        ))
-                        .child(icon_button(
-                            tokens,
                             IconButtonSpec::new_data("previous-track", icons::SKIP_BACK, "上一首")
                                 .hit_size(34.0)
                                 .icon_size(19.0),
@@ -723,6 +730,23 @@ pub(crate) fn player_bar(
                                 }
                             },
                             move |_, app| on_next(app),
+                        ))
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data("play-mode", mode_icon, mode_label)
+                                .hit_size(34.0)
+                                .icon_size(18.0),
+                            hover_tracker.state_for("play-mode"),
+                            {
+                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                move |hovered, app| {
+                                    on_hover_button(
+                                        if hovered { Some("play-mode") } else { None },
+                                        app,
+                                    );
+                                }
+                            },
+                            move |_, app| on_cycle_mode(app),
                         )),
                 ),
         );
@@ -751,7 +775,28 @@ pub(crate) fn player_bar(
                         .flex_none()
                         .flex()
                         .items_center()
-                        .child(now_playing_entry),
+                        .child(now_playing_entry)
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data("player-bar-favorite", icons::HEART, "收藏")
+                                .hit_size(30.0)
+                                .icon_size(17.0),
+                            hover_tracker.state_for("player-bar-favorite"),
+                            {
+                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                move |hovered, app| {
+                                    on_hover_button(
+                                        if hovered {
+                                            Some("player-bar-favorite")
+                                        } else {
+                                            None
+                                        },
+                                        app,
+                                    );
+                                }
+                            },
+                            move |_, _app| {},
+                        )),
                 )
                 // 中 1fr：控制 + 内嵌进度条
                 .child(

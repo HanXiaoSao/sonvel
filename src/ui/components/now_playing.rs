@@ -6,10 +6,9 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, BackgroundExecutor, Entity, FontWeight, Image as GpuiImage, ImageFormat,
-    IntoElement, ObjectFit, ParentElement, RenderImage, Styled, StyledImage, SvgRenderer, div, img,
+    AnyElement, App, BackgroundExecutor, Entity, Image as GpuiImage, ImageFormat, IntoElement,
+    ObjectFit, ParentElement, RenderImage, Styled, StyledImage, SvgRenderer, div, img,
     linear_color_stop, linear_gradient, px,
 };
 
@@ -22,93 +21,8 @@ use crate::ui::state::NowPlayingState;
 /// 大图解码上限；原图可能上千像素，解码成 RGBA 会吃掉数十 MB。
 const MAX_COVER_SIZE: u32 = 512;
 
-/// 曲目文字的排版参数。右侧面板与沉浸式全屏共用同一套文字组件。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TrackTextLayout {
-    pub max_width: f32,
-    pub title_size: f32,
-    pub artist_size: f32,
-    pub album_size: f32,
-    pub centered: bool,
-}
-
-/// 曲目标题 / 艺人 / 专辑，右侧面板与全屏页共用。
-pub(crate) fn track_info(
-    tokens: &ThemeTokens,
-    state: &NowPlayingState,
-    layout: TrackTextLayout,
-) -> impl IntoElement {
-    let title_size = px(layout.title_size * tokens.font_scale);
-    let artist_size = px(layout.artist_size * tokens.font_scale);
-    let album_size = px(layout.album_size * tokens.font_scale);
-
-    let title = if state.is_empty() {
-        "尚未播放".to_owned()
-    } else {
-        state.title().to_owned()
-    };
-    let artist = if state.is_empty() {
-        "从曲库中选择一首歌".to_owned()
-    } else {
-        state.artist().to_owned()
-    };
-    let album = if state.is_empty() {
-        String::new()
-    } else {
-        state.album().to_owned()
-    };
-
-    let mut info = div()
-        .w(px(layout.max_width))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .w_full()
-                .truncate()
-                .text_size(title_size)
-                .font_weight(FontWeight::BOLD)
-                .text_color(tokens.foreground)
-                .when(layout.centered, |this| this.text_center())
-                .child(title),
-        )
-        .child(
-            div()
-                .w_full()
-                .truncate()
-                .text_size(artist_size)
-                .text_color(tokens.muted_foreground)
-                .when(layout.centered, |this| this.text_center())
-                .child(artist),
-        );
-    if !album.is_empty() {
-        info = info.child(
-            div()
-                .w_full()
-                .truncate()
-                .text_size(album_size)
-                .text_color(tokens.muted_foreground.opacity(0.72))
-                .when(layout.centered, |this| this.text_center())
-                .child(album),
-        );
-    }
-
-    if layout.centered {
-        info.items_center()
-    } else {
-        info.items_start()
-    }
-}
-
 /// 无封面占位音符相对封面边长的比例（跟随封面尺寸，不随字体缩放变化）。
 const COVER_GLYPH_RATIO: f32 = 0.26;
-
-/// 有封面渲染真实图片，无封面渲染暗色渐变占位。
-pub(crate) fn cover_art(tokens: &ThemeTokens, state: &NowPlayingState, size: f32) -> AnyElement {
-    let radius = (size * 0.05).clamp(8.0, 20.0);
-    cover_art_with_radius(tokens, state, size, radius)
-}
 
 /// 指定圆角半径的封面（播放底栏「圆形封面」设置用；`size / 2` 即正圆）。
 pub(crate) fn cover_art_with_radius(

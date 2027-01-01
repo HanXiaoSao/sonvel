@@ -1,47 +1,39 @@
-//! 沉浸式全屏播放页。
+//! 沉浸式全屏播放页（AppUI v1 `now-playing.html` 1:1 视觉）。
 //!
-//! 作为 Root 的绝对定位覆盖层铺满整个窗口：背景不透明、事件不穿透。
-//! **播放条不是复制品**：Root 在沉浸态不生成 mini bar，沉浸页渲染同一个
-//! `PlayerBarView` Entity，因此控件位置与功能完全不变，只有背景变成全屏。
-//! 右下角控制簇（AppUI v1）：播放条显隐、队列抽屉、播放页设置列表。
-//! 设置列表含显示布局（双栏 / 仅封面 / 仅歌词）、封面旋转与歌词样式
-//! （字号 / 行距 / 对齐 / 内容模式 / 逐行逐字 / 高亮色 / 重置），全部写入 Config。
+//! 背景为深色渐变光晕；顶栏 62px 含返回 + 「Now Playing · 正在播放」+ 全屏 / 主题 / 窗口控制；
+//! 主体左右两栏：左列封面光晕、标题、信息 chips、进度条、控制按钮与次操作；
+//! 右列歌词；底部提示与右下角圆形停靠按钮（队列 + 播放页设置列表）。
+//! 视觉优先：控制按钮 / 次操作当前为空占位，不改动既有播放语义。
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, DispatchPhase, Entity, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, relative,
+    Animation, AnimationExt, App, Context, DispatchPhase, Entity, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas, div, linear_color_stop,
+    linear_gradient, px, relative, rgba,
 };
 
 use crate::base::config::{Config, LyricsAlign, LyricsDisplayMode, LyricsMode};
 use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::lyrics_view::LyricsView;
-use crate::ui::components::now_playing::{TrackTextLayout, cover_art, track_info};
-use crate::ui::components::player_bar::PlayerBarView;
+use crate::ui::components::now_playing::cover_art_with_radius;
+use crate::ui::components::progress_bar::ProgressBarView;
 use crate::ui::context::ThemeTokens;
 use crate::ui::icons;
 use crate::ui::state::NowPlayingState;
 use crate::ui::theme::cubic_bezier;
 
-const IMMERSIVE_COVER_SIZE: f32 = 360.0;
-const IMMERSIVE_COVER_ONLY_SIZE: f32 = 420.0;
-const IMMERSIVE_INFO_WIDTH: f32 = 520.0;
-const IMMERSIVE_LYRICS_ONLY_WIDTH: f32 = 600.0;
-const BAR_HEIGHT: f32 = 72.0;
 const MENU_WIDTH: f32 = 306.0;
-/// 歌词字号设置范围（px）。
 const LYRIC_FONT_MIN: f32 = 15.0;
 const LYRIC_FONT_MAX: f32 = 30.0;
-/// 歌词行距倍率范围。
 const LYRIC_SPACING_MIN: f32 = 1.0;
 const LYRIC_SPACING_MAX: f32 = 2.2;
-/// 高亮颜色预设（AppUI v1 播放页设置）：(色值, 名称)。
 const LYRIC_HIGHLIGHT_PRESETS: [(&str, &str); 4] = [
     ("#D6F26B", "青柠"),
     ("#FF9A62", "珊瑚"),
@@ -49,7 +41,6 @@ const LYRIC_HIGHLIGHT_PRESETS: [(&str, &str); 4] = [
     ("#F2C879", "暖金"),
 ];
 
-/// 沉浸页显示布局（AppUI v1）：默认专辑 + 歌词双栏，可切换仅封面 / 仅歌词。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ImmersiveLayout {
     #[default]
@@ -58,7 +49,6 @@ enum ImmersiveLayout {
     LyricsOnly,
 }
 
-/// 设置列表里可拖动的两个滑块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LyricSlider {
     FontSize,
@@ -70,18 +60,15 @@ type ViewCallback = Arc<dyn Fn(&mut App) + 'static>;
 pub struct ImmersiveView {
     state: Entity<NowPlayingState>,
     lyrics: Entity<LyricsView>,
-    player_bar: Entity<PlayerBarView>,
+    progress_bar: Entity<ProgressBarView>,
     config: Entity<Config>,
     tokens: ThemeTokens,
     on_exit: ViewCallback,
     on_toggle_queue: ViewCallback,
-    /// 底部播放条（含进度条）是否显示；会话内状态，不写配置。
-    controls_visible: bool,
+    on_toggle_theme: ViewCallback,
     menu_open: bool,
     layout: ImmersiveLayout,
-    /// 正在拖动的歌词样式滑块；窗口级鼠标事件靠它判断是否接管。
     dragging_slider: Option<LyricSlider>,
-    /// 按钮的悬停跟踪器，供悬停渐变使用。
     hover_tracker: HoverTracker,
 }
 
@@ -90,21 +77,22 @@ impl ImmersiveView {
     pub(crate) fn new(
         state: Entity<NowPlayingState>,
         lyrics: Entity<LyricsView>,
-        player_bar: Entity<PlayerBarView>,
+        progress_bar: Entity<ProgressBarView>,
         config: Entity<Config>,
         tokens: ThemeTokens,
         on_exit: impl Fn(&mut App) + 'static,
         on_toggle_queue: impl Fn(&mut App) + 'static,
+        on_toggle_theme: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
             lyrics,
-            player_bar,
+            progress_bar,
             config,
             tokens,
             on_exit: Arc::new(on_exit),
             on_toggle_queue: Arc::new(on_toggle_queue),
-            controls_visible: true,
+            on_toggle_theme: Arc::new(on_toggle_theme),
             menu_open: false,
             layout: ImmersiveLayout::Split,
             dragging_slider: None,
@@ -112,7 +100,6 @@ impl ImmersiveView {
         }
     }
 
-    /// 菜单的选中态直接读 Config，变化后只重绘本组件。
     pub(crate) fn watch_config(&mut self, cx: &mut Context<Self>) {
         cx.observe(&self.config, |_, _, cx| cx.notify()).detach();
     }
@@ -123,34 +110,16 @@ impl ImmersiveView {
             || self.tokens.foreground != tokens.foreground
             || self.tokens.muted_foreground != tokens.muted_foreground
             || self.tokens.surface != tokens.surface
+            || self.tokens.is_dark != tokens.is_dark
         {
             self.tokens = tokens;
             cx.notify();
         }
     }
 
-    fn toggle_controls(&mut self, cx: &mut Context<Self>) {
-        self.controls_visible = !self.controls_visible;
-        self.menu_open = false;
-        cx.notify();
-    }
-
-    /// 退出沉浸态。
-    ///
-    /// 这里**不做淡出**：覆盖层必须在同一帧卸载，否则「先置 closing、等定时器
-    /// 再卸载」的写法一旦定时器或回调没跑成，就会留下一个透明但 occlude 的
-    /// 覆盖层，把主界面（包括播放条）挡在后面，表现为"退出后界面没了"。
-    /// 进场动画保留，退场直接切，宁可少一段动画也不能把界面弄丢。
     fn begin_exit(&mut self, cx: &mut Context<Self>) {
         let exit = Arc::clone(&self.on_exit);
         exit(cx);
-    }
-
-    /// 记录按钮悬停变化，只影响按钮底色。
-    fn set_hovered_button(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
-        if self.hover_tracker.update(id) {
-            cx.notify();
-        }
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -158,7 +127,6 @@ impl ImmersiveView {
         cx.notify();
     }
 
-    /// 修改并保存配置；`Config` 的观察者会驱动 LyricsView 同步刷新。
     fn mutate_config(&mut self, cx: &mut Context<Self>, mutate: impl FnOnce(&mut Config)) {
         self.config.update(cx, |config, _| {
             mutate(config);
@@ -217,10 +185,11 @@ struct MenuSnapshot {
 impl Render for ImmersiveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
-        let viewport_height = f32::from(window.viewport_size().height);
+        let cover_size = (f32::from(window.viewport_size().height) * 0.40).clamp(220.0, 348.0);
+        let palette = tokens.palette;
         let this = cx.entity().clone();
         let toggle_queue = Arc::clone(&self.on_toggle_queue);
-
+        let toggle_theme = Arc::clone(&self.on_toggle_theme);
         let hover_tracker = self.hover_tracker;
         let snapshot = {
             let config = self.config.read(cx);
@@ -236,270 +205,653 @@ impl Render for ImmersiveView {
             }
         };
 
-        // 顶栏：无分割线；两个图标都走统一的 icon_button（tokens 控色 + hover + tooltip）。
+        let is_dark = tokens.is_dark;
+        let np_text = palette.text;
+        let np_text_2 = palette.text_2;
+        let np_text_3 = palette.text_3;
+        let np_line = palette.border;
+        let np_hover = palette.surface_hover;
+        let np_bg = if is_dark {
+            rgba(0x0B0C10FF)
+        } else {
+            rgba(0xEDEFF3FF)
+        };
+        let np_accent = palette.accent;
+
+        // ---- 背景：底色 + 斜向暖色 / 紫色光晕 + 两颗光球 + 底部压暗 ----
+        let background = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(np_bg)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(linear_gradient(
+                        122.0,
+                        linear_color_stop(
+                            if is_dark {
+                                rgba(0xFF8A545C)
+                            } else {
+                                rgba(0xFF8A5470)
+                            },
+                            0.0,
+                        ),
+                        linear_color_stop(rgba(0x00000000), 1.0),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(linear_gradient(
+                        304.0,
+                        linear_color_stop(
+                            if is_dark {
+                                rgba(0x8B5CF65C)
+                            } else {
+                                rgba(0x8B5CF657)
+                            },
+                            0.0,
+                        ),
+                        linear_color_stop(rgba(0x00000000), 1.0),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .size(px(420.0))
+                    .left(relative(0.08))
+                    .top(relative(0.24))
+                    .rounded_full()
+                    .bg(rgba(0xFF8A5429)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .size(px(360.0))
+                    .right(relative(0.12))
+                    .bottom(relative(0.08))
+                    .rounded_full()
+                    .bg(rgba(0x8B5CF62B)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(rgba(0x00000000), 0.0),
+                        linear_color_stop(
+                            if is_dark {
+                                rgba(0x08090CC7)
+                            } else {
+                                rgba(0xF3F4F7D9)
+                            },
+                            1.0,
+                        ),
+                    )),
+            );
+
+        // ---- 顶栏 62px ----
+        let theme_icon = if is_dark {
+            IconName::Sun
+        } else {
+            IconName::Moon
+        };
+        let theme_label = if is_dark {
+            "切换到浅色"
+        } else {
+            "切换到深色"
+        };
+        let back_button = div()
+            .id("immersive-inline-back")
+            .size(px(38.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border(px(1.0))
+            .border_color(np_line)
+            .bg(if is_dark {
+                rgba(0xFFFFFF0F)
+            } else {
+                rgba(0xFFFFFF80)
+            })
+            .text_color(np_text)
+            .cursor_pointer()
+            .hover(move |style| style.bg(np_hover))
+            .on_click({
+                let this = this.clone();
+                move |_, _, app| {
+                    this.update(app, |view, cx| view.begin_exit(cx));
+                }
+            })
+            .child(
+                Icon::default()
+                    .data(icons::CHEVRON_LEFT)
+                    .with_size(px(18.0)),
+            );
+
         let header = div()
-            .h(px(64.0))
+            .h(px(62.0))
             .w_full()
             .flex_none()
+            .relative()
             .flex()
             .items_center()
             .justify_between()
-            .px_6()
-            .child(icon_button(
-                &tokens,
-                IconButtonSpec::new_data("immersive-exit", icons::CHEVRON_DOWN, "退出沉浸页")
-                    .hit_size(34.0)
-                    .icon_size(19.0),
-                hover_tracker.state_for("immersive-exit"),
-                {
-                    let this = this.clone();
-                    move |hovered, app| {
-                        this.update(app, |view, cx| {
-                            view.set_hovered_button(
-                                if hovered {
-                                    Some("immersive-exit")
+            .gap(px(16.0))
+            .pl(px(18.0))
+            .pr(px(22.0))
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .min_w(px(0.0))
+                    .child(back_button)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5 * tokens.font_scale))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(np_text_3)
+                                    .child("NOW PLAYING · 正在播放"),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.0 * tokens.font_scale))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(np_text)
+                                    .child("本地曲库 · 正在播放"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        // 全屏
+                        div()
+                            .id("immersive-fullscreen")
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .rounded(px(10.0))
+                            .text_size(px(12.5 * tokens.font_scale))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(np_text_2)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(np_hover).text_color(np_text))
+                            .on_click(move |_, window, _app| window.toggle_fullscreen())
+                            .child(Icon::default().data(icons::EXPAND).with_size(px(16.0)))
+                            .child("全屏"),
+                    )
+                    .child(icon_button(
+                        &tokens,
+                        IconButtonSpec::new("immersive-theme", theme_icon, theme_label)
+                            .hit_size(34.0)
+                            .icon_size(18.0),
+                        hover_tracker.state_for("immersive-theme"),
+                        {
+                            let this = this.clone();
+                            move |hovered, app| {
+                                let id = if hovered {
+                                    Some("immersive-theme")
                                 } else {
                                     None
-                                },
-                                cx,
-                            );
-                        });
-                    }
+                                };
+                                this.update(app, |view, cx| {
+                                    if view.hover_tracker.update(id) {
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        },
+                        move |_, app| toggle_theme(app),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .ml(px(4.0))
+                            .child(window_control_button(
+                                np_text_2,
+                                np_text,
+                                np_hover,
+                                "immersive-win-min",
+                                Icon::new(IconName::Minus).with_size(px(15.0)),
+                                WindowControlArea::Min,
+                                false,
+                            ))
+                            .child(window_control_button(
+                                np_text_2,
+                                np_text,
+                                np_hover,
+                                "immersive-win-max",
+                                Icon::new(IconName::Square).with_size(px(15.0)),
+                                WindowControlArea::Max,
+                                false,
+                            ))
+                            .child(window_control_button(
+                                np_text_2,
+                                np_text,
+                                np_hover,
+                                "immersive-win-close",
+                                Icon::default().data(icons::X).with_size(px(15.0)),
+                                WindowControlArea::Close,
+                                true,
+                            )),
+                    ),
+            );
+
+        // ---- 左列（专辑 + 信息 + 进度 + 控制 + 次操作） ----
+        let (title, artist, album) = {
+            let state = self.state.read(cx);
+            if state.is_empty() {
+                (
+                    "尚未播放".to_owned(),
+                    "从曲库中选择一首歌".to_owned(),
+                    String::new(),
+                )
+            } else {
+                (
+                    state.title().to_owned(),
+                    state.artist().to_owned(),
+                    state.album().to_owned(),
+                )
+            }
+        };
+        let artist_line = if album.is_empty() {
+            artist.clone()
+        } else {
+            format!("{artist} · 专辑《{album}》")
+        };
+
+        let cover = cover_art_with_radius(&tokens, self.state.read(cx), cover_size, 30.0);
+        let art_wrap = div()
+            .relative()
+            .flex_none()
+            .w(px(cover_size))
+            .h(px(cover_size))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(18.0))
+                    .left(px(18.0))
+                    .right(px(18.0))
+                    .bottom(px(18.0))
+                    .rounded_full()
+                    .bg(rgba(0xE0507E3D)),
+            )
+            .child(cover);
+
+        let chips = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(np_badge(
+                np_accent,
+                if is_dark {
+                    rgba(0xD6F26B1A)
+                } else {
+                    rgba(0x5F8F0F1A)
                 },
-                {
-                    let this = this.clone();
-                    move |_, app| {
-                        this.update(app, |view, cx| view.begin_exit(cx));
-                    }
+                if is_dark {
+                    rgba(0xD6F26B2E)
+                } else {
+                    rgba(0x5F8F0F33)
                 },
+                "FLAC 无损",
+                true,
             ))
-            .child(icon_button(
-                &tokens,
-                IconButtonSpec::new_data("immersive-to-main", icons::ARROW_RIGHT, "返回主界面")
-                    .hit_size(34.0)
-                    .icon_size(19.0),
-                hover_tracker.state_for("immersive-to-main"),
-                {
-                    let this = this.clone();
-                    move |hovered, app| {
-                        this.update(app, |view, cx| {
-                            view.set_hovered_button(
-                                if hovered {
-                                    Some("immersive-to-main")
-                                } else {
-                                    None
-                                },
-                                cx,
-                            );
-                        });
-                    }
-                },
-                {
-                    let this = this.clone();
-                    move |_, app| {
-                        this.update(app, |view, cx| view.begin_exit(cx));
-                    }
-                },
+            .child(np_badge(
+                np_text_2,
+                rgba(0xFFFFFF14),
+                np_line,
+                "96 kHz / 24 bit",
+                false,
+            ))
+            .child(np_badge(
+                np_text_2,
+                rgba(0xFFFFFF14),
+                np_line,
+                "流行",
+                false,
+            ))
+            .child(np_badge(
+                np_text_2,
+                rgba(0xFFFFFF14),
+                np_line,
+                "2025",
+                false,
             ));
 
-        let content = match self.layout {
+        let progress = div()
+            .w_full()
+            .max_w(px(520.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(div().w_full().child(self.progress_bar.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_color(np_text_3)
+                    .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                    .child("0:00")
+                    .child("0:00"),
+            );
+
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(round_control(
+                tokens,
+                "immersive-prev",
+                icons::SKIP_BACK,
+                42.0,
+                20.0,
+                np_text_2,
+                np_hover,
+            ))
+            .child(
+                div()
+                    .id("immersive-play")
+                    .size(px(58.0))
+                    .mx(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if is_dark {
+                        np_text
+                    } else {
+                        gpui_kit::Hsla::from(rgba(0x14161CFF))
+                    })
+                    .text_color(if is_dark {
+                        gpui_kit::Hsla::from(rgba(0x0B0C10FF))
+                    } else {
+                        gpui_kit::Hsla::from(rgba(0xFFFFFFFF))
+                    })
+                    .cursor_pointer()
+                    .child(Icon::new(IconName::Pause).with_size(px(23.0))),
+            )
+            .child(round_control(
+                tokens,
+                "immersive-next",
+                icons::SKIP_FORWARD,
+                42.0,
+                20.0,
+                np_text_2,
+                np_hover,
+            ))
+            .child(round_control(
+                tokens,
+                "immersive-mode",
+                icons::REPEAT,
+                42.0,
+                18.0,
+                np_text_2,
+                np_hover,
+            ));
+
+        let secondary = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(np_secondary_button(
+                tokens,
+                "immersive-like",
+                icons::HEART,
+                "喜欢",
+                np_text_2,
+                np_hover,
+            ))
+            .child(np_secondary_button(
+                tokens,
+                "immersive-add-playlist",
+                icons::PLUS,
+                "加入歌单",
+                np_text_2,
+                np_hover,
+            ))
+            .child(np_secondary_button(
+                tokens,
+                "immersive-info",
+                icons::INFO,
+                "歌曲信息",
+                np_text_2,
+                np_hover,
+            ));
+
+        let left = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.0))
+            .child(art_wrap)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .max_w(px(560.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(32.0 * tokens.font_scale))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(np_text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.5 * tokens.font_scale))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(np_text_2)
+                            .child(artist_line),
+                    )
+                    .child(div().mt(px(2.0)).child(chips)),
+            )
+            .child(progress)
+            .child(controls)
+            .child(secondary);
+
+        // ---- 右列（歌词） ----
+        let right = div()
+            .w(px(432.0))
+            .flex_none()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .relative()
+            .pt(px(6.0))
+            .pb(px(42.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .px(px(4.0))
+                    .child(self.lyrics.clone()),
+            );
+
+        let body = match self.layout {
             ImmersiveLayout::Split => div()
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
+                .relative()
                 .flex()
-                .items_center()
-                .justify_center()
-                .gap_10()
-                .px_10()
-                .pb(px(BAR_HEIGHT + 16.0))
-                .child(cover_art(
-                    &tokens,
-                    self.state.read(cx),
-                    IMMERSIVE_COVER_SIZE,
-                ))
-                .child(
-                    div()
-                        .w(px(IMMERSIVE_INFO_WIDTH))
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .gap_6()
-                        .child(track_info(
-                            &tokens,
-                            self.state.read(cx),
-                            TrackTextLayout {
-                                max_width: IMMERSIVE_INFO_WIDTH,
-                                title_size: 34.0,
-                                artist_size: 17.0,
-                                album_size: 13.0,
-                                centered: false,
-                            },
-                        ))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(320.0))
-                                .flex_none()
-                                .child(self.lyrics.clone()),
-                        ),
-                )
-                .into_any_element(),
+                .gap(px(44.0))
+                .px(px(48.0))
+                .pt(px(6.0))
+                .pb(px(26.0))
+                .child(left)
+                .child(right),
             ImmersiveLayout::CoverOnly => div()
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
+                .relative()
                 .flex()
-                .flex_col()
-                .items_center()
                 .justify_center()
-                .gap_6()
-                .px_10()
-                .pb(px(BAR_HEIGHT + 16.0))
-                .child(cover_art(
-                    &tokens,
-                    self.state.read(cx),
-                    IMMERSIVE_COVER_ONLY_SIZE,
-                ))
-                .child(track_info(
-                    &tokens,
-                    self.state.read(cx),
-                    TrackTextLayout {
-                        max_width: 640.0,
-                        title_size: 30.0,
-                        artist_size: 16.0,
-                        album_size: 13.0,
-                        centered: true,
-                    },
-                ))
-                .into_any_element(),
+                .px(px(48.0))
+                .pt(px(6.0))
+                .pb(px(26.0))
+                .child(left),
             ImmersiveLayout::LyricsOnly => div()
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
+                .relative()
                 .flex()
-                .items_center()
                 .justify_center()
-                .px_10()
-                .pb(px(BAR_HEIGHT + 16.0))
+                .px(px(48.0))
+                .pt(px(6.0))
+                .pb(px(26.0))
                 .child(
                     div()
-                        .w(px(IMMERSIVE_LYRICS_ONLY_WIDTH))
+                        .w(px(600.0))
                         .h_full()
                         .max_h(px(460.0))
-                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .pt(px(18.0))
                         .child(self.lyrics.clone()),
-                )
-                .into_any_element(),
+                ),
         };
 
-        // 右下角控制簇：播放条显隐 + 队列 + 播放页设置。始终浮在最上层，不受播放条显隐影响。
-        let cluster_bottom = if self.controls_visible {
-            px(BAR_HEIGHT + 12.0)
-        } else {
-            px(16.0)
-        };
-        let cluster = div()
+        // ---- 底部提示（左下） ----
+        let hint = div()
             .absolute()
-            .bottom(cluster_bottom)
-            .right(px(20.0))
+            .left(px(48.0))
+            .bottom(px(22.0))
             .flex()
             .items_center()
-            .gap_2()
-            .child(icon_button(
-                &tokens,
-                IconButtonSpec::new_data(
-                    "immersive-controls-toggle",
-                    icons::PANEL_BOTTOM,
-                    if self.controls_visible {
-                        "隐藏播放控件"
+            .gap(px(16.0))
+            .text_size(px(11.0 * tokens.font_scale))
+            .text_color(np_text_3)
+            .child("点击歌词跳转到对应时间 · 拖动歌词可手动浏览")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(div().size(px(5.0)).rounded_full().bg(np_accent))
+                    .child("逐字高亮"),
+            );
+
+        // ---- 右下角圆形停靠按钮：队列 + 设置 ----
+        let dock_button =
+            |id: &'static str, icon: &'static [u8], label: &'static str, action: ViewCallback| {
+                let this = this.clone();
+                div()
+                    .id(id)
+                    .size(px(40.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border(px(1.0))
+                    .border_color(np_line)
+                    .bg(if is_dark {
+                        rgba(0xFFFFFF12)
                     } else {
-                        "显示播放控件"
-                    },
-                )
-                .hit_size(34.0)
-                .icon_size(18.0),
-                hover_tracker.state_for("immersive-controls-toggle"),
-                {
-                    let this = this.clone();
-                    move |hovered, app| {
-                        this.update(app, |view, cx| {
-                            view.set_hovered_button(
-                                if hovered {
-                                    Some("immersive-controls-toggle")
-                                } else {
-                                    None
-                                },
-                                cx,
-                            );
-                        });
-                    }
-                },
-                {
-                    let this = this.clone();
-                    move |_, app| {
-                        this.update(app, |view, cx| view.toggle_controls(cx));
-                    }
-                },
+                        rgba(0xFFFFFF8C)
+                    })
+                    .text_color(np_text)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(np_hover))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                    })
+                    .on_click(move |_, _, app| {
+                        let action = Arc::clone(&action);
+                        action(app);
+                        this.update(app, |_view, cx| cx.notify());
+                    })
+                    .child(Icon::default().data(icon).with_size(px(18.0)))
+            };
+        let dock = div()
+            .absolute()
+            .right(px(26.0))
+            .bottom(px(18.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(dock_button(
+                "immersive-queue-toggle",
+                icons::QUEUE,
+                "播放队列",
+                toggle_queue,
             ))
-            .child(icon_button(
-                &tokens,
-                IconButtonSpec::new_data("immersive-queue-toggle", icons::QUEUE, "播放队列")
-                    .hit_size(34.0)
-                    .icon_size(18.0),
-                hover_tracker.state_for("immersive-queue-toggle"),
-                {
-                    let this = this.clone();
-                    move |hovered, app| {
-                        this.update(app, |view, cx| {
-                            view.set_hovered_button(
-                                if hovered {
-                                    Some("immersive-queue-toggle")
-                                } else {
-                                    None
-                                },
-                                cx,
-                            );
-                        });
-                    }
-                },
-                {
-                    let toggle = Arc::clone(&toggle_queue);
-                    move |_, app| toggle(app)
-                },
-            ))
-            .child(icon_button(
-                &tokens,
-                IconButtonSpec::new_data("immersive-lyrics-menu", icons::SETTINGS, "播放页设置")
-                    .hit_size(34.0)
-                    .icon_size(18.0),
-                hover_tracker.state_for("immersive-lyrics-menu"),
-                {
-                    let this = this.clone();
-                    move |hovered, app| {
-                        this.update(app, |view, cx| {
-                            view.set_hovered_button(
-                                if hovered {
-                                    Some("immersive-lyrics-menu")
-                                } else {
-                                    None
-                                },
-                                cx,
-                            );
-                        });
-                    }
-                },
-                {
-                    let this = this.clone();
-                    move |_, app| {
-                        this.update(app, |view, cx| {
-                            view.menu_open = !view.menu_open;
-                            cx.notify();
-                        });
-                    }
-                },
-            ));
+            .child(
+                div()
+                    .id("immersive-lyrics-menu")
+                    .size(px(40.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border(px(1.0))
+                    .border_color(if self.menu_open {
+                        np_accent.opacity(0.45)
+                    } else {
+                        np_line
+                    })
+                    .bg(if self.menu_open {
+                        np_accent.opacity(0.16)
+                    } else if is_dark {
+                        gpui_kit::Hsla::from(rgba(0xFFFFFF12))
+                    } else {
+                        gpui_kit::Hsla::from(rgba(0xFFFFFF8C))
+                    })
+                    .text_color(if self.menu_open { np_accent } else { np_text })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(np_hover))
+                    .on_click({
+                        let this = this.clone();
+                        move |_, _, app| {
+                            this.update(app, |view, cx| {
+                                view.menu_open = !view.menu_open;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .child(Icon::default().data(icons::SETTINGS).with_size(px(18.0))),
+            );
 
         let mut root = div()
             .absolute()
@@ -508,37 +860,22 @@ impl Render for ImmersiveView {
             .right_0()
             .bottom_0()
             .occlude()
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(tokens.background)
+            .child(background)
             .child(header)
-            .child(content);
-
-        if self.controls_visible {
-            root = root.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(BAR_HEIGHT))
-                    .child(self.player_bar.clone()),
-            );
-        }
-
-        root = root.child(cluster);
+            .child(body)
+            .child(hint)
+            .child(dock);
 
         if self.menu_open {
             let menu = build_menu(&tokens, &this, &snapshot, self.layout);
             root = root.child(
                 div()
                     .absolute()
-                    .bottom(if self.controls_visible {
-                        px(BAR_HEIGHT + 56.0)
-                    } else {
-                        px(64.0)
-                    })
-                    .right(px(20.0))
+                    .bottom(px(64.0))
+                    .right(px(26.0))
                     .w(px(MENU_WIDTH))
                     .occlude()
                     .flex()
@@ -547,30 +884,129 @@ impl Render for ImmersiveView {
                     .p(px(10.0))
                     .rounded(px(12.0))
                     .border(px(1.0))
-                    .border_color(tokens.palette.border)
-                    .bg(tokens.palette.surface)
+                    .border_color(palette.border)
+                    .bg(palette.surface)
                     .child(menu),
             );
         }
 
-        // 铃音 PlayerDetail 的配方：600ms、cubic-bezier(0.22, 1, 0.36, 1)、
-        // translateY(100%) → 0 同时 opacity 0 → 1。
-        //
-        // GPUI 的 Div 没有 transform，位移只能改 `top`；为了让盒子尺寸不变，
-        // `bottom` 同时反向偏移同样的距离（top = d, bottom = -d 时高度不变）。
         let slide = std::rc::Rc::new(cubic_bezier(0.22, 1.0, 0.36, 1.0));
+        let viewport_height = 0.0_f32;
+        let _ = viewport_height;
         root.with_animation(
             "immersive-fade-in",
-            Animation::new(std::time::Duration::from_millis(600)).with_easing({
+            Animation::new(std::time::Duration::from_millis(420)).with_easing({
                 let slide = std::rc::Rc::clone(&slide);
                 move |delta| slide(delta)
             }),
-            move |el, delta| {
-                let offset = viewport_height * (1.0 - delta);
-                el.top(px(offset)).bottom(px(-offset)).opacity(delta)
-            },
+            move |el, delta| el.opacity(delta),
         )
     }
+}
+
+fn window_control_button(
+    idle: gpui_kit::Hsla,
+    hover_fg: gpui_kit::Hsla,
+    hover_bg: gpui_kit::Hsla,
+    id: &'static str,
+    icon: Icon,
+    area: WindowControlArea,
+    danger: bool,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .size(px(40.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.0))
+        .text_color(idle)
+        .cursor_pointer()
+        .hover(move |style| {
+            if danger {
+                style.bg(rgba(0xE5484DFF)).text_color(rgba(0xFFFFFFFF))
+            } else {
+                style.bg(hover_bg).text_color(hover_fg)
+            }
+        })
+        .window_control_area(area)
+        .child(icon)
+}
+
+fn np_badge(
+    fg: gpui_kit::Hsla,
+    bg: impl Into<gpui_kit::Hsla>,
+    border: impl Into<gpui_kit::Hsla>,
+    label: &'static str,
+    strong: bool,
+) -> impl IntoElement {
+    let fg: gpui_kit::Hsla = fg;
+    let bg: gpui_kit::Hsla = bg.into();
+    let border: gpui_kit::Hsla = border.into();
+    div()
+        .h(px(24.0))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .rounded(px(7.0))
+        .border(px(1.0))
+        .border_color(border)
+        .bg(bg)
+        .text_size(px(10.5))
+        .font_weight(if strong {
+            FontWeight::BOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(fg)
+        .child(label)
+}
+
+fn round_control(
+    tokens: ThemeTokens,
+    id: &'static str,
+    icon: &'static [u8],
+    size: f32,
+    icon_size: f32,
+    idle: gpui_kit::Hsla,
+    hover: gpui_kit::Hsla,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .text_color(idle)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover).text_color(tokens.palette.text))
+        .child(Icon::default().data(icon).with_size(px(icon_size)))
+}
+
+fn np_secondary_button(
+    tokens: ThemeTokens,
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    idle: gpui_kit::Hsla,
+    hover: gpui_kit::Hsla,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .h(px(32.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .rounded(px(9.0))
+        .text_size(px(12.5 * tokens.font_scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(idle)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover).text_color(tokens.palette.text))
+        .child(Icon::default().data(icon).with_size(px(15.0)))
+        .child(label)
 }
 
 /// 组装播放页设置列表（显示布局 / 封面旋转 / 歌词样式）。

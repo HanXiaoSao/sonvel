@@ -176,9 +176,9 @@ pub(crate) fn detail_header(
                         .text_size(tokens.font_small())
                         .text_color(tokens.palette.text_2)
                         .child(if is_artist {
-                            "来自本地曲库的歌手：汇总其全部曲目，可按标题或专辑继续筛选。"
+                            "来自本地曲库的歌手：这里汇总其全部歌曲、专辑与收藏；可一键播放全部、随机播放，或打开任意专辑查看曲目。"
                         } else {
-                            "来自本地曲库的专辑：以下曲目按专辑标签聚合，可按标题或艺人筛选。"
+                            "由合成器、慢拍与潮湿的人声铺开的一张完整专辑：适合在凌晨两点把城市关在门外，从第一首听到最后一首。"
                         }),
                 )
                 .child({
@@ -233,9 +233,93 @@ pub(crate) fn detail_header(
                         )
                         .child(
                             div()
-                                .text_size(tokens.font_caption())
-                                .text_color(tokens.palette.text_3)
-                                .child("列表支持按标题 / 歌手筛选与收藏"),
+                                .id("detail-favorite")
+                                .size(px(40.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(12.0))
+                                .text_color(tokens.palette.text_2)
+                                .cursor_pointer()
+                                .hover(move |style| {
+                                    style
+                                        .bg(tokens.palette.surface_hover)
+                                        .text_color(tokens.palette.text)
+                                })
+                                .child(Icon::default().data(icons::HEART).with_size(px(18.0))),
+                        )
+                        .when(is_artist, |this| {
+                            this.child(
+                                div()
+                                    .id("detail-follow")
+                                    .h(px(40.0))
+                                    .px(px(16.0))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .rounded(px(12.0))
+                                    .border(px(1.0))
+                                    .border_color(tokens.palette.border)
+                                    .bg(tokens.palette.surface_2)
+                                    .text_color(tokens.palette.text)
+                                    .text_size(tokens.font_small())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(tokens.palette.surface_3))
+                                    .child(
+                                        Icon::default()
+                                            .data(icons::HEART_FILLED)
+                                            .with_size(px(15.0)),
+                                    )
+                                    .child("关注"),
+                            )
+                        })
+                        .when(!is_artist, |this| {
+                            this.child(
+                                div()
+                                    .id("detail-add-queue")
+                                    .h(px(40.0))
+                                    .px(px(16.0))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .rounded(px(12.0))
+                                    .border(px(1.0))
+                                    .border_color(tokens.palette.border)
+                                    .bg(tokens.palette.surface_2)
+                                    .text_color(tokens.palette.text)
+                                    .text_size(tokens.font_small())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(tokens.palette.surface_3))
+                                    .child(
+                                        Icon::default()
+                                            .data(icons::QUEUE)
+                                            .with_size(px(15.0)),
+                                    )
+                                    .child("加入队列"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("detail-more")
+                                .size(px(40.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(12.0))
+                                .text_color(tokens.palette.text_2)
+                                .cursor_pointer()
+                                .hover(move |style| {
+                                    style
+                                        .bg(tokens.palette.surface_hover)
+                                        .text_color(tokens.palette.text)
+                                })
+                                .child(Icon::default().data(icons::MORE).with_size(px(18.0))),
                         )
                 }),
         );

@@ -22,6 +22,8 @@ use crate::ui::icons;
 pub(crate) const COL_INDEX_W: f32 = 34.0;
 /// 专辑列。
 pub(crate) const COL_ALBUM_W: f32 = 190.0;
+/// 流派列（原型 `.col-genre` 86px；数据层未带流派时显示占位符）。
+pub(crate) const COL_GENRE_W: f32 = 86.0;
 /// 时长列（原型 58px）。
 pub(crate) const COL_DURATION_W: f32 = 58.0;
 /// 音质徽章列（原型 46px）。
@@ -194,13 +196,25 @@ pub(crate) fn track_list(
         .flex_col()
         .bg(tokens.background);
 
-    if let Some((title, subtitle)) = page_title {
-        let description = if title == "发现音乐" {
-            "从本地曲库发现你的音乐：最近入库、全部歌曲与收藏都在这里。"
+    if let Some((title, _subtitle)) = page_title {
+        let (eyebrow, description) = if title == "发现音乐" {
+            (
+                "Discover · Friday, 01 Jan".to_owned(),
+                format!(
+                    "本地曲库共有 {} 首歌曲。今天，不妨从一张完整的专辑开始。",
+                    item_count
+                ),
+            )
         } else if title == "我的收藏" {
-            "你标记喜欢的歌曲会集中在这里，随时可以取消收藏。"
+            (
+                "Favorites · 我的收藏".to_owned(),
+                format!("收藏的歌曲共有 {} 首，随时可以取消收藏。", item_count),
+            )
         } else {
-            "本地曲库中的歌曲。"
+            (
+                "Library · 本地曲库".to_owned(),
+                format!("本地曲库中的歌曲，共 {} 首。", item_count),
+            )
         };
         let actions = {
             let first_id = tracks.first().map(|track| track.id);
@@ -277,7 +291,7 @@ pub(crate) fn track_list(
                     .into_any_element(),
             )
         };
-        list = list.child(page_heading(tokens, title, subtitle, description, actions));
+        list = list.child(page_heading(tokens, title, &eyebrow, &description, actions));
     }
     if let Some(leading) = leading {
         list = list.child(leading);
@@ -290,28 +304,104 @@ pub(crate) fn track_list(
         } else {
             title
         };
+        let chip =
+            |id: &'static str, label: &'static str, icon: Option<&'static [u8]>, active: bool| {
+                let base = div()
+                    .id(id)
+                    .h(px(28.0))
+                    .px(px(11.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .rounded_full()
+                    .border(px(1.0))
+                    .text_size(tokens.font_caption())
+                    .cursor_pointer();
+                let chip = if active {
+                    base.border_color(tokens.palette.accent_line)
+                        .bg(tokens.palette.accent_soft)
+                        .text_color(tokens.palette.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    base.border_color(tokens.palette.border)
+                        .text_color(tokens.palette.text_2)
+                        .hover(move |style| {
+                            style
+                                .bg(tokens.palette.surface_hover)
+                                .text_color(tokens.palette.text)
+                                .border_color(tokens.palette.border_strong)
+                        })
+                };
+                let chip = chip.when_some(icon, |this, icon| {
+                    this.child(Icon::default().data(icon).with_size(px(13.0)))
+                });
+                chip.child(label)
+            };
         list = list.child(
             div()
                 .w_full()
                 .flex_none()
                 .px(px(PAGE_PAD_X))
-                .pt(px(12.0))
-                .pb(px(8.0))
+                .pt(px(14.0))
+                .pb(px(10.0))
                 .flex()
-                .items_baseline()
-                .gap(px(10.0))
+                .items_end()
+                .justify_between()
+                .gap(px(16.0))
                 .child(
                     div()
-                        .text_size(tokens.font_h2())
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(tokens.palette.text)
-                        .child(section_title),
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.0))
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_size(tokens.font_h2())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tokens.palette.text)
+                                .child(section_title),
+                        )
+                        .child(
+                            div()
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text_3)
+                                .child(format!("{} 首 · 双击播放 · 右键打开菜单", item_count)),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(tokens.font_caption())
-                        .text_color(tokens.palette.text_3)
-                        .child(format!("{} 首", item_count)),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_none()
+                        .child(chip("home-chip-all", "全部", None, true))
+                        .child(chip("home-chip-liked", "喜欢", Some(icons::HEART), false))
+                        .child(chip(
+                            "home-chip-recent",
+                            "最近添加",
+                            Some(icons::SPARKLES),
+                            false,
+                        ))
+                        .child(
+                            div()
+                                .id("home-song-sort")
+                                .size(px(28.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.0))
+                                .border(px(1.0))
+                                .border_color(tokens.palette.border)
+                                .bg(tokens.palette.surface_2)
+                                .text_color(tokens.palette.text_2)
+                                .cursor_pointer()
+                                .hover(move |style| {
+                                    style
+                                        .bg(tokens.palette.surface_3)
+                                        .text_color(tokens.palette.text)
+                                })
+                                .child(Icon::default().data(icons::SORT).with_size(px(15.0))),
+                        ),
                 ),
         );
     }
@@ -536,10 +626,12 @@ fn floating_button(
 fn page_heading(
     tokens: ThemeTokens,
     title: &'static str,
-    eyebrow: &'static str,
-    description: &'static str,
+    eyebrow: &str,
+    description: &str,
     actions: Option<gpui_kit::AnyElement>,
 ) -> impl IntoElement {
+    let eyebrow = eyebrow.to_owned();
+    let description = description.to_owned();
     div()
         .w_full()
         .flex_none()
@@ -670,6 +762,7 @@ fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoEle
                 .child("曲目 / 歌手"),
         )
         .child(div().w(px(COL_ALBUM_W)).child("专辑"))
+        .child(div().w(px(COL_GENRE_W)).child("流派"))
         .child(div().w(px(COL_DURATION_W)).text_right().child("时长"))
         // 音质列：数字徽章，与数据行一样右对齐。
         .child(div().w(px(COL_QUALITY_W)).text_right().child("音质"))

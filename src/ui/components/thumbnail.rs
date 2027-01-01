@@ -25,7 +25,7 @@ use crate::domain::track::TrackSummary;
 use crate::infrastructure::image_loader;
 use crate::ui::components::now_playing::decode_cover;
 use crate::ui::components::track_list::{
-    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_FAVORITE_W, COL_GAP, COL_INDEX_W,
+    COL_ACTIONS_W, COL_ALBUM_W, COL_DURATION_W, COL_FAVORITE_W, COL_GAP, COL_GENRE_W, COL_INDEX_W,
     COL_QUALITY_W, PAGE_PAD_X, ROW_COVER_GAP, ROW_PADDING_RIGHT, ROW_PADDING_X, ROW_RADIUS,
     row_cover_size,
 };
@@ -593,7 +593,7 @@ impl Render for TrackRowView {
                             // 设计稿：序号等宽字体、居中。
                             .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
                             .text_center()
-                            .child(format!("{:02}", self.index + 1))
+                            .child(format!("{}", self.index + 1))
                             .into_any_element()
                     }),
             )
@@ -646,6 +646,15 @@ impl Render for TrackRowView {
                     .text_size(muted_size)
                     .text_color(secondary_color)
                     .child(self.track.album.clone()),
+            )
+            // 流派列：原型 86px；数据层未带流派字段时显示占位符。
+            .child(
+                div()
+                    .w(px(COL_GENRE_W))
+                    .truncate()
+                    .text_size(muted_size)
+                    .text_color(secondary_color)
+                    .child("—"),
             )
             .child(
                 div()

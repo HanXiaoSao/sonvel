@@ -168,16 +168,13 @@ pub(crate) fn top_bar(
                         .h_full()
                         .flex()
                         .items_center()
+                        .gap(px(2.0))
                         .child(icon_button(
                             tokens,
-                            IconButtonSpec::new(
-                                "top-bar-back",
-                                IconName::ArrowLeft,
-                                "返回上一视图",
-                            )
-                            .enabled(can_back)
-                            .hit_size(34.0)
-                            .icon_size(18.0),
+                            IconButtonSpec::new_data("top-bar-back", icons::CHEVRON_LEFT, "后退")
+                                .enabled(can_back)
+                                .hit_size(34.0)
+                                .icon_size(18.0),
                             hover_tracker.state_for("top-bar-back"),
                             {
                                 let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
@@ -189,6 +186,32 @@ pub(crate) fn top_bar(
                                 }
                             },
                             move |window, app| on_back(window, app),
+                        ))
+                        .child(icon_button(
+                            tokens,
+                            IconButtonSpec::new_data(
+                                "top-bar-forward",
+                                icons::CHEVRON_RIGHT,
+                                "前进",
+                            )
+                            .enabled(false)
+                            .hit_size(34.0)
+                            .icon_size(18.0),
+                            hover_tracker.state_for("top-bar-forward"),
+                            {
+                                let on_hover_icon = std::rc::Rc::clone(&on_hover_icon);
+                                move |hovered, app| {
+                                    on_hover_icon(
+                                        if hovered {
+                                            Some("top-bar-forward")
+                                        } else {
+                                            None
+                                        },
+                                        app,
+                                    );
+                                }
+                            },
+                            move |_, _app| {},
                         )),
                 )
                 .child(

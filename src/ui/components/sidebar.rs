@@ -22,7 +22,7 @@ use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
+    Styled, div, px, relative,
 };
 
 use crate::base::id::PlaylistId;
@@ -52,15 +52,6 @@ pub struct NavEntry {
 type SelectHandler = Rc<dyn Fn(SidebarItem, &mut App)>;
 /// 打开歌单详情页。
 type OpenPlaylistHandler = Rc<dyn Fn(PlaylistId, &mut App)>;
-/// 打开歌单条目「更多操作」菜单（窗口坐标 + 窗口尺寸）。
-type PlaylistMoreHandler = Rc<
-    dyn Fn(
-        PlaylistId,
-        gpui_kit::Point<gpui_kit::Pixels>,
-        gpui_kit::Size<gpui_kit::Pixels>,
-        &mut App,
-    ),
->;
 
 /// 左侧导航栏。
 ///
@@ -83,11 +74,13 @@ pub fn sidebar(
         &mut App,
     ) + 'static,
     on_new_playlist: impl Fn(&mut App) + 'static,
+    on_scan: impl Fn(&mut App) + 'static,
+    on_toggle_immersive: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let on_select: SelectHandler = Rc::new(on_select);
     let on_open_playlist: OpenPlaylistHandler = Rc::new(on_open_playlist);
-    let on_playlist_more: PlaylistMoreHandler = Rc::new(on_playlist_more);
+    let _ = on_playlist_more;
     let count_of = |item: SidebarItem| -> Option<String> {
         counts
             .iter()
@@ -106,21 +99,35 @@ pub fn sidebar(
         .border_color(tokens.palette.line_soft)
         .pt(px(SIDEBAR_PAD_TOP))
         .pb(px(SIDEBAR_PAD_BOTTOM))
-        .px(px(SIDEBAR_PAD_X))
-        .gap(px(2.0));
+        .px(px(SIDEBAR_PAD_X));
 
-    column = column.child(group_label(tokens, "发现", "Discover"));
+    // 可滚动区域：导航入口 + 歌单列表（原型 `.side-scroll`）。
+    let mut scroll = div()
+        .id("sidebar-scroll")
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .overflow_y_scroll()
+        .pr(px(2.0));
+
+    scroll = scroll.child(group_label(tokens, "发现", "Discover"));
 
     let mut showing_library_group = false;
     for item in SidebarItem::ALL {
+        // 原型侧栏导航只保留：首页 / 我的收藏 / 专辑 / 歌手 / 流派 / 文件夹；
+        // 统计入口在底部曲库状态卡里，设置只从顶栏齿轮进入。
+        if matches!(item, SidebarItem::Statistics | SidebarItem::Settings) {
+            continue;
+        }
         if !item.is_discover() && !showing_library_group {
-            column = column.child(group_label(tokens, "资料库", "Library"));
+            scroll = scroll.child(group_label(tokens, "资料库", "Library"));
             showing_library_group = true;
         }
         let handler = Rc::clone(&on_select);
-        // 歌单页时主入口不高亮（原型 `active` 为空）。
         let is_selected = active_playlist.is_none() && selected == item;
-        column = column.child(nav_item(
+        scroll = scroll.child(nav_item(
             tokens,
             item,
             is_selected,
@@ -129,207 +136,258 @@ pub fn sidebar(
         ));
     }
 
-    // 歌单分组（原型 `.side-sep` + `.playlist-section`）：可滚动，底部固定设置入口。
-    column = column.child(
+    // 歌单分组：标题右侧是 + 迷你按钮（原型 `.side-label .mini`）。
+    let plus_handler = Rc::new(on_new_playlist);
+    scroll = scroll.child(
         div()
-            .h(px(1.0))
-            .mx(px(12.0))
-            .my(px(15.0))
-            .flex_none()
-            .bg(tokens.palette.line_soft),
+            .h(px(28.0))
+            .mt(px(12.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(10.5 * tokens.font_scale))
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(tokens.palette.text_3)
+                    .child("歌单"),
+            )
+            .child(
+                div()
+                    .id("sidebar-new-playlist")
+                    .size(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.0))
+                    .text_color(tokens.palette.text_3)
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style
+                            .bg(tokens.palette.surface_hover)
+                            .text_color(tokens.palette.text)
+                    })
+                    .on_click(move |_, _, app| plus_handler(app))
+                    .child(
+                        Icon::default()
+                            .data(crate::ui::icons::PLUS)
+                            .with_size(px(14.0)),
+                    ),
+            ),
     );
-    column = column.child(group_label(tokens, "歌单", "Playlists"));
-
-    let mut playlist_area = div()
-        .id("sidebar-playlists")
-        .flex_1()
-        .min_h(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .overflow_y_scroll();
 
     for playlist in playlists {
         let open_handler = Rc::clone(&on_open_playlist);
-        let more_handler = Rc::clone(&on_playlist_more);
         let id = playlist.id;
-        playlist_area = playlist_area.child(playlist_entry(
+        scroll = scroll.child(playlist_entry(
             tokens,
             playlist,
             active_playlist == Some(id),
             move |app| open_handler(id, app),
-            move |position, viewport, app| more_handler(id, position, viewport, app),
         ));
     }
-    playlist_area = playlist_area.child(new_playlist_entry(tokens, on_new_playlist));
-    column = column.child(playlist_area);
+    column = column.child(scroll);
 
-    // 设置固定在侧栏底部（原型 `.side-bottom`）。
-    let settings_handler = Rc::clone(&on_select);
+    // 底部曲库状态卡（原型 `.side-card`）。
+    let total = counts
+        .iter()
+        .find(|(key, _)| *key == SidebarItem::LocalMusic)
+        .map(|(_, value)| *value as u64)
+        .unwrap_or(0);
+    let scan_handler = Rc::new(on_scan);
+    let stats_handler = Rc::clone(&on_select);
+    let immersive_handler = Rc::new(on_toggle_immersive);
+    column = column.child(
+        div()
+            .flex_none()
+            .mt(px(10.0))
+            .p(px(12.0))
+            .rounded(px(14.0))
+            .border(px(1.0))
+            .border_color(tokens.palette.border)
+            .bg(tokens.palette.surface)
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(12.0 * tokens.font_scale))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(tokens.palette.text)
+                    .child("本地曲库")
+                    .child(
+                        div()
+                            .text_size(px(11.0 * tokens.font_scale))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(tokens.palette.text_3)
+                            .child(format!("{} 首", format_count(total))),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(4.0))
+                    .w_full()
+                    .rounded_full()
+                    .bg(tokens.palette.border_strong)
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(if total > 0 { 0.68 } else { 0.0 }))
+                            .rounded_full()
+                            .bg(tokens.palette.accent),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_color(tokens.palette.text_3)
+                    .child(div().min_w(px(0.0)).truncate().child("本地文件 · 刚刚同步"))
+                    .child(
+                        div()
+                            .id("sidebar-scan")
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .text_color(tokens.palette.text_2)
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(tokens.palette.surface_hover)
+                                    .text_color(tokens.palette.text)
+                            })
+                            .on_click(move |_, _, app| scan_handler(app))
+                            .child("扫描"),
+                    ),
+            )
+            .child(div().h(px(1.0)).bg(tokens.palette.line_soft))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(11.0 * tokens.font_scale))
+                    .text_color(tokens.palette.text_2)
+                    .child(
+                        div()
+                            .id("sidebar-immersive-link")
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(tokens.palette.surface_hover)
+                                    .text_color(tokens.palette.text)
+                            })
+                            .on_click(move |_, _, app| immersive_handler(app))
+                            .child("沉浸页"),
+                    )
+                    .child(
+                        div()
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .text_color(tokens.palette.text_3)
+                            .child("设计规范"),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-stats-link")
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                style
+                                    .bg(tokens.palette.surface_hover)
+                                    .text_color(tokens.palette.text)
+                            })
+                            .on_click(move |_, _, app| stats_handler(SidebarItem::Statistics, app))
+                            .child("统计"),
+                    ),
+            ),
+    );
     column
-        .child(
-            div()
-                .h(px(1.0))
-                .mx(px(12.0))
-                .my(px(15.0))
-                .flex_none()
-                .bg(tokens.palette.line_soft),
-        )
-        .child(nav_item(
-            tokens,
-            SidebarItem::Settings,
-            active_playlist.is_none() && selected == SidebarItem::Settings,
-            None,
-            move |app| settings_handler(SidebarItem::Settings, app),
-        ))
 }
 
-/// 侧栏歌单条目：色点 + 名称 + 数量 + 更多按钮（原型 `.playlist-entry`）。
+/// 侧栏歌单条目：22px 封面色块 + 名称 + 数量（原型 `.pl-item`）。
 fn playlist_entry(
     tokens: ThemeTokens,
     playlist: &Playlist,
     active: bool,
     on_open: impl Fn(&mut App) + 'static,
-    on_more: impl Fn(gpui_kit::Point<gpui_kit::Pixels>, gpui_kit::Size<gpui_kit::Pixels>, &mut App)
-    + 'static,
 ) -> impl IntoElement {
     let tone = resolve_lyric_color(Some(&playlist.tone), tokens.palette.accent);
-    let name_color = if active {
-        tokens.palette.accent
-    } else {
-        tokens.palette.text_2
-    };
     let playlist_id = playlist.id;
     let playlist_name = playlist.name.clone();
     let track_count = playlist.track_count();
-    let more = Rc::new(on_more);
+    let glyph = playlist_name.chars().next().unwrap_or('歌').to_string();
 
     div()
         .id(SharedString::from(format!(
-            "playlist-row-{}",
+            "playlist-open-{}",
             playlist_id.raw()
         )))
-        .relative()
         .flex_none()
-        .h(px(30.0))
+        .h(px(34.0))
         .w_full()
         .flex()
         .items_center()
-        .rounded(px(8.0))
-        .when(active, |this| this.bg(tokens.palette.accent_soft))
-        .when(!active, |this| {
-            this.hover(move |style| style.bg(tokens.palette.surface_hover))
+        .gap(px(10.0))
+        .px(px(10.0))
+        .rounded(px(10.0))
+        .cursor_pointer()
+        .when(active, |this| {
+            this.bg(tokens.palette.surface_2)
+                .text_color(tokens.palette.text)
         })
+        .when(!active, |this| {
+            this.text_color(tokens.palette.text_2).hover(move |style| {
+                style
+                    .bg(tokens.palette.surface_hover)
+                    .text_color(tokens.palette.text)
+            })
+        })
+        .on_click(move |_, _, app| on_open(app))
         .child(
             div()
-                .id(SharedString::from(format!(
-                    "playlist-open-{}",
-                    playlist_id.raw()
-                )))
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .pl(px(12.0))
-                .cursor_pointer()
-                .on_click(move |_, _, app| on_open(app))
-                .child(
-                    // 色点：10×10 圆角 3，取自歌单主题色（原型 `.playlist-dot`）。
-                    div()
-                        .w(px(10.0))
-                        .h(px(10.0))
-                        .flex_none()
-                        .rounded(px(3.0))
-                        .bg(tone.opacity(0.82)),
-                )
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .truncate()
-                        .text_size(tokens.font_micro())
-                        .when(active, |this| {
-                            this.font_weight(gpui_kit::FontWeight::MEDIUM)
-                        })
-                        .text_color(name_color)
-                        .child(playlist_name),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(tokens.font_badge())
-                        .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
-                        .text_color(tokens.palette.text_3)
-                        .child(format_count(track_count as u64)),
-                ),
-        )
-        .child({
-            let more_click = Rc::clone(&more);
-            div()
-                .id(SharedString::from(format!(
-                    "playlist-more-{}",
-                    playlist_id.raw()
-                )))
+                .size(px(22.0))
                 .flex_none()
-                .w(px(22.0))
-                .h(px(23.0))
-                .mr(px(3.0))
+                .rounded(px(7.0))
+                .bg(tone.opacity(0.72))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.0))
-                .opacity(0.55)
-                .text_color(tokens.palette.text_3)
-                .cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(tokens.palette.surface_2)
-                        .text_color(tokens.palette.text)
-                })
-                .on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, app| {
-                    app.stop_propagation();
-                    more_click(event.position, window.viewport_size(), app);
-                })
-                .child(
-                    Icon::default()
-                        .data(crate::ui::icons::MORE)
-                        .with_size(px(12.0)),
-                )
-        })
-}
-
-/// 「新建歌单」入口（原型 `.playlist-new`）。
-fn new_playlist_entry(
-    tokens: ThemeTokens,
-    on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id("new-playlist")
-        .flex_none()
-        .h(px(29.0))
-        .mt(px(1.0))
-        .px(px(11.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .rounded(px(7.0))
-        .text_size(tokens.font_badge())
-        .text_color(tokens.palette.text_3)
-        .cursor_pointer()
-        .hover(move |style| {
-            style
-                .bg(tokens.palette.surface_hover)
+                .text_size(px(10.0))
+                .font_weight(gpui_kit::FontWeight::BOLD)
                 .text_color(tokens.palette.text)
-        })
-        .on_click(move |_, _, app| on_click(app))
-        .child(
-            Icon::default()
-                .data(crate::ui::icons::PLUS)
-                .with_size(px(12.0)),
+                .child(glyph),
         )
-        .child("新建歌单")
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(tokens.font_small())
+                .when(active, |this| {
+                    this.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                })
+                .child(playlist_name),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(tokens.font_micro())
+                .text_color(tokens.palette.text_3)
+                .child(track_count.to_string()),
+        )
 }
 
 /// 设置模式下的侧栏：整栏换成设置分组。
@@ -445,15 +503,16 @@ fn group_label(tokens: ThemeTokens, label: &'static str, hint: &'static str) -> 
         .flex()
         .items_center()
         .justify_between()
-        .px(px(12.0))
-        .pt(px(8.0))
-        .pb(px(6.0))
-        .text_size(tokens.font_micro())
+        .h(px(28.0))
+        .mt(px(12.0))
+        .px(px(10.0))
+        .text_size(px(10.5 * tokens.font_scale))
+        .font_weight(gpui_kit::FontWeight::BOLD)
         .text_color(tokens.palette.text_3)
         .child(div().child(label))
         .child(
             div()
-                .text_size(tokens.font_micro())
+                .text_size(px(10.0 * tokens.font_scale))
                 .text_color(tokens.palette.text_3)
                 .child(hint),
         )
@@ -476,8 +535,8 @@ fn nav_item(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(12.0))
-        .px(px(12.0))
+        .gap(px(10.0))
+        .px(px(10.0))
         .rounded(px(NAV_ITEM_RADIUS))
         .cursor_pointer()
         // 选中态：accent-soft 胶囊底；图标、文字与计数使用强调色（原型 `.nav-item.active`）。
@@ -496,7 +555,7 @@ fn nav_item(
         .child(
             Icon::default()
                 .data(icon)
-                .with_size(px(18.0))
+                .with_size(px(17.0))
                 .text_color(if selected {
                     tokens.palette.accent
                 } else {

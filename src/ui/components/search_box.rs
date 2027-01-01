@@ -35,7 +35,8 @@ impl SearchBoxState {
         tokens: ThemeTokens,
         on_open_palette: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索歌曲、专辑、歌手或文件夹…"));
         let input_subscription =
             cx.subscribe(&input, |state: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {

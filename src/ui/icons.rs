@@ -35,14 +35,8 @@ pub(crate) const VOLUME_X: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" w
 #[allow(dead_code)]
 pub(crate) const QUEUE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>"#;
 
-/// 显示 / 隐藏底部播放控件。
-pub(crate) const PANEL_BOTTOM: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 15h18"/></svg>"#;
-
 /// 沉浸页顶栏：CHEVRON_DOWN.
 pub(crate) const CHEVRON_DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
-
-/// 沉浸页顶栏：ARROW_RIGHT.
-pub(crate) const ARROW_RIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"#;
 
 /// 菜单选中标记。
 pub(crate) const CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
@@ -86,12 +80,6 @@ pub(crate) const SUN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width=
 
 /// 月亮（Lucide moon）：命令面板「切换到深色主题」。
 pub(crate) const MOON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
-
-/// 波形（设计稿 `i-wave`）：列表里「正在播放」那一行的序号位置用它替代数字。
-///
-/// 设计稿的路径本身就是 5 段等距竖线，不额外加 viewBox 变换。
-/// 只做静态标记、不做动画——项目没有常驻的逐帧驱动，动画会导致空闲重绘。
-pub(crate) const WAVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M8 6v12M13 3v18M18 8v8M21 12h-2"/></svg>"#;
 
 /// 网格视图（设计稿 `i-grid`）：专辑库的视图切换。
 pub(crate) const GRID: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>"#;
@@ -179,3 +167,18 @@ pub(crate) const IMAGE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" widt
 
 /// 仅显示歌词 / 文字（`i-type`）。
 pub(crate) const TYPE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>"#;
+
+/// 后退箭头（顶栏导航 `i-chevron-left`）。
+pub(crate) const CHEVRON_LEFT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
+
+/// 前进箭头（顶栏导航 `i-chevron-right`）。
+pub(crate) const CHEVRON_RIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+
+/// 编辑精选 / 闪烁（`i-sparkles`）。
+pub(crate) const SPARKLES: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/><path d="M5 3v4M3 5h4M19 17v4M17 19h4"/></svg>"#;
+
+/// 全屏 / 放大（`i-expand`）。
+pub(crate) const EXPAND: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 15 6 6M15 9l6-6M21 15v6h-6M3 9l6-6M9 21H3v-6M21 9V3h-6M3 15v6h6"/></svg>"#;
+
+/// 波形（空态与列表播放占位 `i-wave`）。
+pub(crate) const WAVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M8 6v12M13 3v18M18 8v8M21 12h-2"/></svg>"#;

@@ -208,13 +208,27 @@ impl Root {
             let exit_state = context.ui.clone();
             let queue_state = context.ui.clone();
             let lyrics = lyrics_view.clone();
-            let bar = player_bar_view.clone();
+            let progress = progress_bar_view.clone();
             let config_state = context.config.clone();
+            let theme_config = context.config.clone();
+            let on_immersive_theme = move |app: &mut App| {
+                let next = match ThemeChoice::parse(&theme_config.read(app).theme) {
+                    ThemeChoice::Dark => ThemeChoice::Light,
+                    ThemeChoice::Light => ThemeChoice::Dark,
+                };
+                theme_config.update(app, |config, _| {
+                    config.theme = next.as_str().to_owned();
+                    if let Err(error) = config.save() {
+                        tracing::warn!(error = %error, "failed to save theme choice");
+                    }
+                });
+                apply_theme(app, next);
+            };
             cx.new(|_| {
                 ImmersiveView::new(
                     immersive_state,
                     lyrics,
-                    bar,
+                    progress,
                     config_state,
                     tokens,
                     move |app| {
@@ -223,6 +237,7 @@ impl Root {
                     move |app| {
                         queue_state.update(app, |state, cx| state.toggle_queue_drawer(cx));
                     },
+                    on_immersive_theme,
                 )
             })
         };
@@ -1110,6 +1125,16 @@ impl Root {
                 ui.playlists.clone(),
             )
         };
+        let sidebar_counts = {
+            let ui = self.context.ui.read(cx);
+            vec![
+                (SidebarItem::LocalMusic, ui.total_tracks),
+                (SidebarItem::Albums, ui.albums.len()),
+                (SidebarItem::Artists, ui.artists.len()),
+                (SidebarItem::Folders, ui.folders.len()),
+                (SidebarItem::Genres, ui.genres.len()),
+            ]
+        };
 
         let main_content = self.render_main_content(tokens, cx);
 
@@ -1145,8 +1170,6 @@ impl Root {
             )
             .into_any_element()
         } else {
-            // AppUI v1 侧栏导航不显示数字徽章（数量只在统计 / 状态卡出现）。
-            let counts = Vec::new();
             let open_playlist_ui = self.context.ui.clone();
             let on_open_playlist = move |id: PlaylistId, app: &mut App| {
                 open_playlist_ui.update(app, |state, cx| state.open_playlist(id, cx));
@@ -1166,17 +1189,29 @@ impl Root {
                     state.open_playlist_dialog(PlaylistDialogKind::Create, cx);
                 });
             };
+            let scan_ui = self.context.ui.clone();
+            let scan_paths = self.context.config.read(cx).library_paths.clone();
+            let on_sidebar_scan = move |app: &mut App| {
+                let paths = scan_paths.clone();
+                scan_ui.update(app, |state, cx| state.scan_directories(paths, cx));
+            };
+            let immersive_ui = self.context.ui.clone();
+            let on_sidebar_immersive = move |app: &mut App| {
+                immersive_ui.update(app, |state, cx| state.toggle_immersive(cx));
+            };
             sidebar(
                 cx,
                 &tokens,
                 sidebar_selection,
                 active_playlist,
-                &counts,
+                &sidebar_counts,
                 &playlists,
                 on_select_sidebar,
                 on_open_playlist,
                 on_playlist_more,
                 on_new_playlist,
+                on_sidebar_scan,
+                on_sidebar_immersive,
             )
             .into_any_element()
         };
@@ -1791,6 +1826,12 @@ impl Root {
                 }
             };
             let album_ui = self.context.ui.clone();
+            let view_all_ui = self.context.ui.clone();
+            let on_view_all_albums = move |app: &mut App| {
+                view_all_ui.update(app, |state, cx| {
+                    state.select_sidebar(SidebarItem::Albums, cx)
+                });
+            };
             Some(crate::ui::components::home_view::home_leading(
                 &tokens,
                 total_tracks as u64,
@@ -1800,6 +1841,7 @@ impl Root {
                 show_recent,
                 on_play,
                 on_shuffle,
+                on_view_all_albums,
                 move |name, app| {
                     album_ui.update(app, |state, cx| state.open_album(name, cx));
                 },
