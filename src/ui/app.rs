@@ -1552,6 +1552,8 @@ impl Root {
             browse_focus,
             artists,
             albums,
+            genres,
+            folders,
             sidebar_selection,
         ) = {
             let ui = self.context.ui.read(cx);
@@ -1564,6 +1566,8 @@ impl Root {
                 ui.browse_focus.clone(),
                 ui.artists.clone(),
                 ui.albums.clone(),
+                ui.genres.clone(),
+                ui.folders.clone(),
                 ui.sidebar_selection,
             )
         };
@@ -1612,24 +1616,36 @@ impl Root {
                     cover,
                 }
             }
-            BrowseFocus::Genre(name) => ListCrumb {
-                back_label: "← 全部流派",
-                title: name.clone(),
-                count: tracks.len(),
-                detail: None,
-                cover: None,
-            },
+            BrowseFocus::Genre(name) => {
+                use crate::ui::components::detail_header::DetailKind;
+                let entry = genres.iter().find(|entry| entry.name == *name);
+                ListCrumb {
+                    back_label: "← 全部流派",
+                    title: name.clone(),
+                    count: tracks.len(),
+                    detail: Some(DetailKind::Genre {
+                        track_count: entry.map_or(tracks.len() as u32, |entry| entry.track_count),
+                        artist_count: entry.map_or(0, |entry| entry.artist_count),
+                    }),
+                    cover: None,
+                }
+            }
             BrowseFocus::Folder(path) => {
                 let name = path
                     .rsplit(['\\', '/'])
                     .find(|part| !part.is_empty())
                     .unwrap_or(path.as_str())
                     .to_owned();
+                use crate::ui::components::detail_header::DetailKind;
+                let entry = folders.iter().find(|entry| entry.path == *path);
                 ListCrumb {
                     back_label: "← 全部文件夹",
                     title: name,
                     count: tracks.len(),
-                    detail: None,
+                    detail: Some(DetailKind::Folder {
+                        path: path.clone(),
+                        track_count: entry.map_or(tracks.len() as u32, |entry| entry.track_count),
+                    }),
                     cover: None,
                 }
             }

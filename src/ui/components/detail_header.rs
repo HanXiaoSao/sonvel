@@ -7,13 +7,15 @@
 use std::sync::Arc;
 
 use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient, px, rgba,
 };
 
 use crate::ui::components::thumbnail::Thumbnail;
 use crate::ui::context::ThemeTokens;
+use crate::ui::icons;
 
 /// 详情页类型与展示数据。
 #[derive(Debug, Clone)]
@@ -22,6 +24,10 @@ pub(crate) enum DetailKind {
     Album { artist: String, track_count: u32 },
     /// 艺术家：圆形头像 + 曲目数。
     Artist { track_count: u32 },
+    /// 流派：渐变横幅 Hero + 曲目数 / 艺人数。
+    Genre { track_count: u32, artist_count: u32 },
+    /// 文件夹：图标块 Hero + 路径 / 曲目数。
+    Folder { path: String, track_count: u32 },
 }
 
 impl DetailKind {
@@ -29,12 +35,17 @@ impl DetailKind {
         match self {
             Self::Album { .. } => "Album · 专辑",
             Self::Artist { .. } => "Artist · 歌手",
+            Self::Genre { .. } => "Genre · 流派",
+            Self::Folder { .. } => "Folder · 文件夹",
         }
     }
 
     fn track_count(&self) -> u32 {
         match self {
-            Self::Album { track_count, .. } | Self::Artist { track_count } => *track_count,
+            Self::Album { track_count, .. }
+            | Self::Artist { track_count }
+            | Self::Genre { track_count, .. }
+            | Self::Folder { track_count, .. } => *track_count,
         }
     }
 }
@@ -47,14 +58,17 @@ pub(crate) fn detail_header(
     cover: Option<Entity<Thumbnail>>,
     on_play: impl Fn(&mut App) + 'static,
     _on_back: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui_kit::AnyElement {
     let tokens = *tokens;
+    if matches!(kind, DetailKind::Genre { .. } | DetailKind::Folder { .. }) {
+        return browse_entity_hero(&tokens, &kind, title, on_play).into_any_element();
+    }
     let label = kind.label();
     let track_count = kind.track_count();
     let is_artist = matches!(kind, DetailKind::Artist { .. });
     let artist = match &kind {
         DetailKind::Album { artist, .. } => artist.clone(),
-        DetailKind::Artist { .. } => String::new(),
+        _ => String::new(),
     };
     let on_play: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_play);
     let initial: SharedString = title.chars().next().unwrap_or('?').to_string().into();
@@ -230,6 +244,279 @@ pub(crate) fn detail_header(
         .flex_col()
         .child(hero)
         .child(section)
+        .into_any_element()
+}
+
+fn section_title(tokens: &ThemeTokens, track_count: u32) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_none()
+        .px(px(32.0))
+        .pt(px(6.0))
+        .pb(px(10.0))
+        .flex()
+        .items_baseline()
+        .gap(px(10.0))
+        .child(
+            div()
+                .text_size(tokens.font_h2())
+                .font_weight(FontWeight::BOLD)
+                .text_color(tokens.palette.text)
+                .child("曲目"),
+        )
+        .child(
+            div()
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.text_3)
+                .child(format!("{track_count} 首")),
+        )
+}
+
+fn play_all_button(
+    bg: gpui_kit::Hsla,
+    fg: gpui_kit::Hsla,
+    on_play: Arc<dyn Fn(&mut App) + 'static>,
+) -> impl IntoElement {
+    div()
+        .id("detail-play")
+        .h(px(40.0))
+        .px(px(20.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(12.0))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(px(13.0))
+        .font_weight(FontWeight::BOLD)
+        .cursor_pointer()
+        .hover(move |style| style.opacity(0.86))
+        .on_click(move |_, _, app| on_play(app))
+        .child(Icon::default().data(PLAY_FILLED).with_size(px(16.0)))
+        .child("播放全部")
+}
+
+/// 流派（渐变横幅 + 大字水印）与文件夹（图标块 + 路径）详情 Hero。
+fn browse_entity_hero(
+    tokens: &ThemeTokens,
+    kind: &DetailKind,
+    title: &str,
+    on_play: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let track_count = kind.track_count();
+    let on_play: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_play);
+    let glyph = title.chars().next().unwrap_or('音').to_string();
+
+    match kind {
+        DetailKind::Genre { artist_count, .. } => {
+            let label = kind.label();
+            let hero = div()
+                .relative()
+                .w_full()
+                .min_h(px(212.0))
+                .flex_none()
+                .rounded(px(24.0))
+                .overflow_hidden()
+                .p(px(30.0))
+                .flex()
+                .items_end()
+                .justify_between()
+                .gap(px(24.0))
+                .bg(linear_gradient(
+                    118.0,
+                    linear_color_stop(rgba(0x3A1B2EFF), 0.0),
+                    linear_color_stop(rgba(0x111318FF), 1.0),
+                ))
+                .border(px(1.0))
+                .border_color(rgba(0xFFFFFF1A))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .h(px(20.0))
+                                .px(px(8.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.0))
+                                .bg(rgba(0xFFFFFF1F))
+                                .text_size(tokens.font_badge())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgba(0xFFFFFFFF))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(42.0 * tokens.font_scale))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgba(0xFFFFFFFF))
+                                .child(title.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(560.0))
+                                .text_size(tokens.font_small())
+                                .text_color(rgba(0xFFFFFFCC))
+                                .child("来自本地曲库的流派标签聚合：按艺人、专辑与曲目统计，可直接播放全部。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(tokens.font_caption())
+                                .text_color(rgba(0xFFFFFFB3))
+                                .child(format!("{track_count} 首歌曲"))
+                                .child("·")
+                                .child(format!("{artist_count} 位艺人")),
+                        )
+                        .child(
+                            div()
+                                .mt(px(4.0))
+                                .child(play_all_button(
+                                    rgba(0xFFFFFFFF).into(),
+                                    rgba(0x14161CFF).into(),
+                                    on_play,
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(24.0))
+                        .bottom(px(-54.0))
+                        .text_size(px(230.0))
+                        .font_weight(FontWeight::BOLD)
+                        .italic()
+                        .text_color(rgba(0xFFFFFF2B))
+                        .child(glyph),
+                );
+
+            div()
+                .w_full()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(32.0))
+                        .pt(px(26.0))
+                        .pb(px(18.0))
+                        .child(hero),
+                )
+                .child(section_title(&tokens, track_count))
+                .into_any_element()
+        }
+        DetailKind::Folder { path, .. } => {
+            let label = kind.label();
+            let hero = div()
+                .w_full()
+                .flex_none()
+                .px(px(32.0))
+                .pt(px(26.0))
+                .pb(px(18.0))
+                .flex()
+                .items_end()
+                .gap(px(24.0))
+                .child(
+                    div()
+                        .w(px(136.0))
+                        .h(px(136.0))
+                        .flex_none()
+                        .rounded(px(28.0))
+                        .bg(tokens.palette.accent_soft)
+                        .border(px(1.0))
+                        .border_color(tokens.palette.accent_line)
+                        .text_color(tokens.palette.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::default().data(icons::FOLDER).with_size(px(56.0))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .h(px(20.0))
+                                        .px(px(7.0))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(6.0))
+                                        .bg(tokens.palette.accent_soft)
+                                        .text_size(tokens.font_badge())
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(tokens.palette.accent)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(tokens.font_caption())
+                                        .text_color(tokens.palette.text_3)
+                                        .child(format!("{track_count} 首 · 包含子文件夹")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(40.0 * tokens.font_scale))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tokens.palette.text)
+                                .child(title.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text_3)
+                                .when_some(tokens.font_mono, |this, mono| this.font_family(mono))
+                                .child(path.clone()),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(620.0))
+                                .text_size(tokens.font_small())
+                                .text_color(tokens.palette.text_2)
+                                .child("此目录及其子文件夹下的曲目；可筛选、收藏或一键播放全部。"),
+                        )
+                        .child(div().mt(px(4.0)).child(play_all_button(
+                            tokens.palette.accent,
+                            tokens.palette.accent_fg,
+                            on_play,
+                        ))),
+                );
+
+            div()
+                .w_full()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(hero)
+                .child(section_title(&tokens, track_count))
+                .into_any_element()
+        }
+        _ => div().into_any_element(),
+    }
 }
 
 /// 播放图标（实心三角）。
