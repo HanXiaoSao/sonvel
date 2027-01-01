@@ -1436,4 +1436,73 @@ mod tests {
         }
         assert!(!plan.is_empty(), "EXPLAIN QUERY PLAN should return rows");
     }
+
+    #[test]
+    fn genres_and_folders_aggregate_and_filter() {
+        let repo = repository();
+        let mut pop_a = metadata(r"C:\Music\Pop\a.mp3", "A", "Artist A");
+        pop_a.genre = Some("Pop".to_owned());
+        let mut pop_b = metadata(r"C:\Music\Pop\sub\b.mp3", "B", "Artist A");
+        pop_b.genre = Some("Pop".to_owned());
+        let mut rock = metadata(r"C:\Music\Rock\c.mp3", "C", "Artist C");
+        rock.genre = Some("Rock".to_owned());
+        repo.upsert_batch(&[pop_a, pop_b, rock]).unwrap();
+
+        let genres = repo.genres().unwrap();
+        assert_eq!(genres.len(), 2);
+        assert_eq!(genres[0].name, "Pop");
+        assert_eq!(genres[0].track_count, 2);
+        assert_eq!(genres[0].artist_count, 1);
+        assert_eq!(genres[1].name, "Rock");
+        assert_eq!(genres[1].track_count, 1);
+
+        let folders = repo.folders().unwrap();
+        assert_eq!(folders.len(), 3);
+
+        let pop_tracks = repo
+            .query(&TrackQuery::new(
+                TrackFilter::Genre("Pop".to_owned()),
+                TrackSort::TitleAsc,
+            ))
+            .unwrap();
+        assert_eq!(pop_tracks.len(), 2);
+
+        let folder_tracks = repo
+            .query(&TrackQuery::new(
+                TrackFilter::Folder(r"C:\Music\Pop".to_owned()),
+                TrackSort::TitleAsc,
+            ))
+            .unwrap();
+        assert_eq!(
+            folder_tracks.len(),
+            2,
+            "folder filter must include subfolders"
+        );
+    }
+
+    #[test]
+    fn favorite_filter_only_returns_favorited_tracks() {
+        let repo = repository();
+        repo.upsert_batch(&[
+            metadata("C:/music/a.mp3", "A", "Artist A"),
+            metadata("C:/music/b.mp3", "B", "Artist B"),
+        ])
+        .unwrap();
+        let first = repo
+            .query(&TrackQuery::new(TrackFilter::All, TrackSort::TitleAsc))
+            .unwrap()[0]
+            .id;
+        repo.set_favorite(first, true).unwrap();
+
+        let favorites = repo
+            .query(&TrackQuery::new(
+                TrackFilter::FavoriteOnly,
+                TrackSort::TitleAsc,
+            ))
+            .unwrap();
+        assert_eq!(favorites.len(), 1);
+        assert_eq!(favorites[0].id, first);
+        assert!(favorites[0].favorite);
+        assert_eq!(repo.count(&TrackFilter::FavoriteOnly).unwrap(), 1);
+    }
 }

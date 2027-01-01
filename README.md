@@ -3,7 +3,7 @@
 一款使用 Rust 与 [gpui-kit](https://crates.io/crates/gpui-kit) 开发的 Windows 桌面本地音乐播放器。纯原生渲染，不使用 WebView / Electron / Tauri。
 
 > **当前状态（2026-12-23 代码收口，版本 0.0.2）**
-> - 代码：P0–P5、D1 歌词、D2 播放队列、SQLite 歌单（v6）与暖色外壳 A-1/A-2 已落盘；`src/` 67 个 `.rs` 文件约 2.72 万行，133 个测试（1 个 `#[ignore]`）。
+> - 代码：P0–P5、D1 歌词、D2 播放队列、SQLite 歌单（v6）与暖色外壳 A-1/A-2 已落盘；`src/` 67 个 `.rs` 文件约 2.72 万行，135 个测试（1 个 `#[ignore]`）。
 > - 原型：**UI 原型 v1 已定稿**，位于 `AppUI/`（10 个 HTML 页面 + 设计规范 `AppUI/spec.html`）。本版原型是下一阶段 UI 与技术重写的唯一视觉/交互依据。
 > - 本文档与 `docs/` 已按新原型和最新决策重写；**原型中的新界面与新功能正在分阶段写入 `src/`**（首刀 A1/A2 基础切片已落盘：Ink / Paper 令牌、基础字阶、52 高标题栏、236 侧栏、88 高播放底栏与单按钮模式文案），其余见 [UI_REDESIGN_TODO.md](docs/UI_REDESIGN_TODO.md)。
 
@@ -115,7 +115,7 @@ cargo run                                  # 开发运行（由项目负责人�
 cargo check --all-targets                  # 编译检查
 cargo fmt --all --check                    # 格式检查
 cargo clippy --all-targets -- -D warnings  # Lint
-cargo test --all-targets                   # 测试（133 个，1 个默认 ignore）
+cargo test --all-targets                   # 测试（135 个，1 个默认 ignore）
 cargo build --release                      # 发布构建（性能验收必须用 Release）
 ```
 

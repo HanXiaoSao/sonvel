@@ -9,7 +9,7 @@
 ## 0. 项目状态
 
 - 版本：`sonvel 0.0.2`；平台：Windows；语言/工具链：Rust Edition 2024，MSRV 1.89，`rust-toolchain.toml` 锁定 1.99.1。
-- 代码规模（2026-12-23 收口）：`src/` 67 个 `.rs` 文件、27,214 行；`tests/` 2 个集成测试文件 386 行；`#[test]` / `#[gpui_kit::test]` 共 **133 个**（1 个 `#[ignore]`：`player::tests::actor_starts_and_accepts_stop`，需要真实音频设备）。
+- 代码规模（2026-12-23 收口，2027-01-01 新增 2 个仓储测试）：`src/` 67 个 `.rs` 文件；`tests/` 2 个集成测试文件 386 行；`#[test]` / `#[gpui_kit::test]` 共 **135 个**（1 个 `#[ignore]`：`player::tests::actor_starts_and_accepts_stop`，需要真实音频设备）。
 - 已落盘能力：曲库扫描（增量 / 半核并行）、SQLite v6（曲目、拼音、FTS5 建表、续播列、歌单）、播放引擎与 Session/Revision 竞态防护、队列、LRC / 增强 LRC / 内嵌歌词与翻译、基础沉浸页、专辑 / 歌手网格、旧暖色外壳 A-1/A-2、快捷键、托盘、开机自启、配置、日志。
 - 原型状态：**UI 原型 v1 已定稿**（`AppUI/`），包含 10 个 HTML 页面（首页、资料库、专辑 / 歌手 / 流派 / 文件夹详情、歌单、沉浸页、设置、设计规范）与 `AppUI/spec.html` 设计规范；本版原型已按最新要求删改：
   - 删除首页问候语，标题改为「发现音乐」；最近播放相关入口移除；
@@ -173,7 +173,7 @@
 ### 7.3 当前验证基线（2026-12-23 代码收口，12-23 AI 复核）
 
 - `cargo fmt --all --check` 通过；`cargo clippy --all-targets -- -D warnings` 0 warning；`cargo check --all-targets` 通过。
-- 全量测试（2027-01-01 自测）：`cargo test --all-targets` 通过——132 个通过 + 1 个 `#[ignore]`（共 133 个）；修复了 `ui::state::tests::playlist_nav_uses_playlist_source_and_clears_on_sidebar` 的测试夹具顺序（`apply_nav` 会先清旧歌单缓存，测试应在导航后再注入模拟加载结果，与真实异步流程一致）。
+- 全量测试（2027-01-01 自测，新增 genres / folders / favorite 过滤 2 个测试后）：`cargo test --all-targets` 通过——134 个通过 + 1 个 `#[ignore]`（共 135 个）；修复了 `ui::state::tests::playlist_nav_uses_playlist_source_and_clears_on_sidebar` 的测试夹具顺序（`apply_nav` 会先清旧歌单缓存，测试应在导航后再注入模拟加载结果，与真实异步流程一致）。
 - 历史性能参考：Release、323 首曲库：启动约 19.3 MB、播放约 28.3 MB、满列表滚动峰值约 35.4 MB、搜索约 45.9 MB（新原型未复测）。
 
 ---
