@@ -325,3 +325,81 @@ pub(crate) fn folder_page(
         ))
         .child(div().flex_1().min_h(px(0.0)).child(body))
 }
+
+/// 资料库四视图标签（专辑 / 歌手 / 流派 / 文件夹），位于各视图页头上方。
+/// 选中项使用  底与主文字，与 AppUI v1 分段控件一致。
+pub(crate) fn library_tabs(
+    tokens: &ThemeTokens,
+    selected: crate::ui::state::SidebarItem,
+    on_select: impl Fn(crate::ui::state::SidebarItem, &mut App) + 'static,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    let on_select = Rc::new(on_select);
+    let items = [
+        (crate::ui::state::SidebarItem::Albums, "专辑", icons::DISC),
+        (crate::ui::state::SidebarItem::Artists, "歌手", icons::USER),
+        (crate::ui::state::SidebarItem::Genres, "流派", icons::GENRE),
+        (
+            crate::ui::state::SidebarItem::Folders,
+            "文件夹",
+            icons::FOLDER,
+        ),
+    ];
+    let mut segmented = div()
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded(px(11.0))
+        .border(px(1.0))
+        .border_color(tokens.palette.border)
+        .bg(tokens.palette.surface_2);
+    for (item, label, icon) in items {
+        let active = selected == item;
+        let handler = Rc::clone(&on_select);
+        segmented = segmented.child(
+            div()
+                .id(SharedString::from(format!("library-tab-{label}")))
+                .h(px(32.0))
+                .px(px(14.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded(px(8.0))
+                .text_size(tokens.font_small())
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    tokens.palette.text
+                } else {
+                    tokens.palette.text_2
+                })
+                .when(active, |this| this.bg(tokens.palette.surface_3))
+                .when(!active, |this| {
+                    this.hover(move |style| {
+                        style
+                            .bg(tokens.palette.surface_hover)
+                            .text_color(tokens.palette.text)
+                    })
+                })
+                .cursor_pointer()
+                .on_click(move |_, _, app| handler(item, app))
+                .child(
+                    gpui_kit::component::Icon::default()
+                        .data(icon)
+                        .with_size(px(15.0)),
+                )
+                .child(label),
+        );
+    }
+    div()
+        .w_full()
+        .flex_none()
+        .px(px(32.0))
+        .pt(px(18.0))
+        .pb(px(2.0))
+        .child(segmented)
+}

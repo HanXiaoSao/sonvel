@@ -1235,7 +1235,7 @@ impl Root {
             return self.render_track_list(tokens, cx);
         }
 
-        match selected {
+        let content: AnyElement = match selected {
             SidebarItem::Settings => self.render_settings(tokens, cx),
             SidebarItem::Artists => {
                 // 艺术家页与专辑页同构：5 列卡片网格，封面为圆形。
@@ -1393,7 +1393,29 @@ impl Root {
             }
             SidebarItem::Statistics => statistics_view(&tokens, stats).into_any_element(),
             _ => self.render_track_list(tokens, cx),
+        };
+        if matches!(
+            selected,
+            SidebarItem::Albums | SidebarItem::Artists | SidebarItem::Genres | SidebarItem::Folders
+        ) {
+            let tabs_ui = self.context.ui.clone();
+            return div()
+                .w_full()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(tokens.palette.bg)
+                .child(crate::ui::components::browse_views::library_tabs(
+                    &tokens,
+                    selected,
+                    move |item, app| {
+                        tabs_ui.update(app, |state, cx| state.select_sidebar(item, cx));
+                    },
+                ))
+                .child(div().flex_1().min_h(px(0.0)).child(content))
+                .into_any_element();
         }
+        content
     }
 
     /// 收藏切换回调：写库成功后只更新内存副本并提示。

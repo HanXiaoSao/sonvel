@@ -356,7 +356,7 @@ impl Render for ImmersiveView {
             ))
             .child(icon_button(
                 &tokens,
-                IconButtonSpec::new_data("immersive-lyrics-menu", icons::TRANSLATE, "歌词显示设置")
+                IconButtonSpec::new_data("immersive-lyrics-menu", icons::SETTINGS, "播放页设置")
                     .hit_size(34.0)
                     .icon_size(18.0),
                 hover_tracker.state_for("immersive-lyrics-menu"),
