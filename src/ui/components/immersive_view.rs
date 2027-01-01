@@ -73,6 +73,9 @@ pub struct ImmersiveView {
     on_previous: ViewCallback,
     on_next: ViewCallback,
     on_cycle_mode: ViewCallback,
+    on_like: ViewCallback,
+    on_add_playlist: ViewCallback,
+    on_track_info: ViewCallback,
     menu_open: bool,
     layout: ImmersiveLayout,
     dragging_slider: Option<LyricSlider>,
@@ -95,6 +98,9 @@ impl ImmersiveView {
         on_previous: impl Fn(&mut App) + 'static,
         on_next: impl Fn(&mut App) + 'static,
         on_cycle_mode: impl Fn(&mut App) + 'static,
+        on_like: impl Fn(&mut App) + 'static,
+        on_add_playlist: impl Fn(&mut App) + 'static,
+        on_track_info: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -110,6 +116,9 @@ impl ImmersiveView {
             on_previous: Arc::new(on_previous),
             on_next: Arc::new(on_next),
             on_cycle_mode: Arc::new(on_cycle_mode),
+            on_like: Arc::new(on_like),
+            on_add_playlist: Arc::new(on_add_playlist),
+            on_track_info: Arc::new(on_track_info),
             menu_open: false,
             layout: ImmersiveLayout::Split,
             dragging_slider: None,
@@ -656,6 +665,9 @@ impl Render for ImmersiveView {
                 move |app| on_cycle_mode(app),
             ));
 
+        let on_like = Arc::clone(&self.on_like);
+        let on_add_playlist = Arc::clone(&self.on_add_playlist);
+        let on_track_info = Arc::clone(&self.on_track_info);
         let secondary = div()
             .flex()
             .items_center()
@@ -667,6 +679,7 @@ impl Render for ImmersiveView {
                 "喜欢",
                 np_text_2,
                 np_hover,
+                move |app| on_like(app),
             ))
             .child(np_secondary_button(
                 tokens,
@@ -675,6 +688,7 @@ impl Render for ImmersiveView {
                 "加入歌单",
                 np_text_2,
                 np_hover,
+                move |app| on_add_playlist(app),
             ))
             .child(np_secondary_button(
                 tokens,
@@ -683,6 +697,7 @@ impl Render for ImmersiveView {
                 "歌曲信息",
                 np_text_2,
                 np_hover,
+                move |app| on_track_info(app),
             ));
 
         let left = div()
@@ -1029,6 +1044,7 @@ fn np_secondary_button(
     label: &'static str,
     idle: gpui_kit::Hsla,
     hover: gpui_kit::Hsla,
+    on_click: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
@@ -1043,6 +1059,7 @@ fn np_secondary_button(
         .text_color(idle)
         .cursor_pointer()
         .hover(move |style| style.bg(hover).text_color(tokens.palette.text))
+        .on_click(move |_, _, app| on_click(app))
         .child(Icon::default().data(icon).with_size(px(15.0)))
         .child(label)
 }

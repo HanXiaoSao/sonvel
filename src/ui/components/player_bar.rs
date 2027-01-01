@@ -27,6 +27,7 @@ use crate::ui::state::{NowPlayingState, PlayMode};
 
 type PlayerAction = Arc<dyn Fn(&mut App) + 'static>;
 type VolumeAction = Arc<dyn Fn(f32, &mut App) + 'static>;
+type FavoriteToggle = Arc<dyn Fn(TrackId, bool, &mut App) + 'static>;
 
 /// 88px，对齐 AppUI v1 播放底栏高度。
 const PLAYER_BAR_HEIGHT: f32 = 88.0;
@@ -276,6 +277,22 @@ impl PlayerBarState {
         Duration::from_secs_f64(total.as_secs_f64() * self.progress.read(cx).value_for_test())
     }
 
+    /// 收藏切换后同步播放底栏当前曲目的收藏标记。
+    pub(crate) fn set_favorite_flag(
+        &mut self,
+        id: TrackId,
+        favorite: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(track) = self.current_track.as_mut()
+            && track.id == id
+            && track.favorite != favorite
+        {
+            track.favorite = favorite;
+            cx.notify();
+        }
+    }
+
     /// 沉浸页读取的播放进度快照：(当前位置, 总时长, 是否正在播放)。
     pub(crate) fn immersive_progress(&self) -> (Duration, Duration, bool) {
         let total = self.current_track_duration();
@@ -324,6 +341,8 @@ pub(crate) struct PlayerBarView {
     on_set_volume: VolumeAction,
     on_toggle_immersive: PlayerAction,
     on_toggle_queue: PlayerAction,
+    on_favorite: FavoriteToggle,
+    on_open_equalizer: PlayerAction,
 }
 
 impl PlayerBarView {
@@ -343,6 +362,8 @@ impl PlayerBarView {
         on_set_volume: impl Fn(f32, &mut App) + 'static,
         on_toggle_immersive: impl Fn(&mut App) + 'static,
         on_toggle_queue: impl Fn(&mut App) + 'static,
+        on_favorite: impl Fn(TrackId, bool, &mut App) + 'static,
+        on_open_equalizer: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
             state,
@@ -358,6 +379,8 @@ impl PlayerBarView {
             on_set_volume: Arc::new(on_set_volume),
             on_toggle_immersive: Arc::new(on_toggle_immersive),
             on_toggle_queue: Arc::new(on_toggle_queue),
+            on_favorite: Arc::new(on_favorite),
+            on_open_equalizer: Arc::new(on_open_equalizer),
         }
     }
 
@@ -427,6 +450,8 @@ impl Render for PlayerBarView {
         let on_toggle_immersive = Arc::clone(&self.on_toggle_immersive);
         let hover_state = self.state.clone();
         let on_toggle_queue = Arc::clone(&self.on_toggle_queue);
+        let on_favorite = Arc::clone(&self.on_favorite);
+        let on_open_equalizer = Arc::clone(&self.on_open_equalizer);
         player_bar(
             state,
             current_track,
@@ -452,6 +477,8 @@ impl Render for PlayerBarView {
             move |value, app| on_set_volume(value, app),
             move |app| on_toggle_immersive(app),
             move |app| on_toggle_queue(app),
+            move |id, favorite, app| on_favorite(id, favorite, app),
+            move |app| on_open_equalizer(app),
         )
     }
 }
@@ -481,8 +508,15 @@ pub(crate) fn player_bar(
     on_set_volume: impl Fn(f32, &mut App) + 'static,
     on_toggle_immersive: impl Fn(&mut App) + 'static,
     on_toggle_queue: impl Fn(&mut App) + 'static,
+    on_favorite: impl Fn(TrackId, bool, &mut App) + 'static,
+    on_open_equalizer: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     let tokens_value = *tokens;
+    let favorite_target = current_track
+        .as_ref()
+        .map(|track| (track.id, track.favorite));
+    let favorite_cb = std::sync::Arc::new(on_favorite);
+    let equalizer_cb = std::sync::Arc::new(on_open_equalizer);
     let info_mode = tokens_value.footer_info_mode;
     let text_size = px(13.0 * tokens.font_scale);
     let sub_size = px(12.0 * tokens.font_scale);
@@ -600,7 +634,10 @@ pub(crate) fn player_bar(
                     );
                 }
             },
-            move |_, _app| {},
+            {
+                let equalizer_cb = std::sync::Arc::clone(&equalizer_cb);
+                move |_, app| equalizer_cb(app)
+            },
         ))
         .child(icon_button(
             tokens,
@@ -788,27 +825,44 @@ pub(crate) fn player_bar(
                         .flex()
                         .items_center()
                         .child(now_playing_entry)
-                        .child(icon_button(
-                            tokens,
-                            IconButtonSpec::new_data("player-bar-favorite", icons::HEART, "收藏")
+                        .child({
+                            let favorite_cb = std::sync::Arc::clone(&favorite_cb);
+                            let is_favorite = favorite_target.is_some_and(|(_, favorite)| favorite);
+                            icon_button(
+                                tokens,
+                                IconButtonSpec::new_data(
+                                    "player-bar-favorite",
+                                    if is_favorite {
+                                        icons::HEART_FILLED
+                                    } else {
+                                        icons::HEART
+                                    },
+                                    "收藏",
+                                )
                                 .hit_size(30.0)
-                                .icon_size(17.0),
-                            hover_tracker.state_for("player-bar-favorite"),
-                            {
-                                let on_hover_button = std::rc::Rc::clone(&on_hover_button);
-                                move |hovered, app| {
-                                    on_hover_button(
-                                        if hovered {
-                                            Some("player-bar-favorite")
-                                        } else {
-                                            None
-                                        },
-                                        app,
-                                    );
-                                }
-                            },
-                            move |_, _app| {},
-                        )),
+                                .icon_size(17.0)
+                                .active(is_favorite),
+                                hover_tracker.state_for("player-bar-favorite"),
+                                {
+                                    let on_hover_button = std::rc::Rc::clone(&on_hover_button);
+                                    move |hovered, app| {
+                                        on_hover_button(
+                                            if hovered {
+                                                Some("player-bar-favorite")
+                                            } else {
+                                                None
+                                            },
+                                            app,
+                                        );
+                                    }
+                                },
+                                move |_, app| {
+                                    if let Some((id, favorite)) = favorite_target {
+                                        favorite_cb(id, !favorite, app);
+                                    }
+                                },
+                            )
+                        }),
                 )
                 // 中 1fr：控制 + 内嵌进度条
                 .child(

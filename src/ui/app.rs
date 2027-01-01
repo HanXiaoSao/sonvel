@@ -176,6 +176,10 @@ impl Root {
             let mode_ui = context.ui.clone();
             let immersive_ui = context.ui.clone();
             let queue_ui = context.ui.clone();
+            let eq_ui = context.ui.clone();
+            let bar_fav_ui = context.ui.clone();
+            let bar_fav_services = context.services.clone();
+            let bar_fav_state = player_bar_state.clone();
             cx.new(|_| {
                 PlayerBarView::new(
                     view_state,
@@ -198,6 +202,32 @@ impl Root {
                     },
                     move |_app| {
                         queue_ui.update(_app, |state, cx| state.toggle_queue_drawer(cx));
+                    },
+                    move |id, favorite, app| match bar_fav_services
+                        .library
+                        .set_favorite(id, favorite)
+                    {
+                        Ok(()) => {
+                            bar_fav_ui.update(app, |state, cx| {
+                                state.set_local_favorite(id, favorite, cx)
+                            });
+                            bar_fav_state
+                                .update(app, |bar, cx| bar.set_favorite_flag(id, favorite, cx));
+                        }
+                        Err(error) => {
+                            tracing::warn!(error = %error, "failed to update favorite");
+                            bar_fav_ui
+                                .update(app, |state, cx| state.push_toast("更新收藏失败", cx));
+                        }
+                    },
+                    move |_app| {
+                        eq_ui.update(_app, |state, cx| {
+                            state.select_sidebar(SidebarItem::Settings, cx);
+                            state.navigate_settings_tab(
+                                crate::ui::state::SettingsTab::Equalizer,
+                                cx,
+                            );
+                        });
                     },
                 )
             })
@@ -222,6 +252,65 @@ impl Root {
                 mode_ui.update(app, |state, cx| state.cycle_play_mode(cx));
             };
             let theme_config = context.config.clone();
+            let like_ui = context.ui.clone();
+            let like_services = context.services.clone();
+            let like_bar = player_bar_state.clone();
+            let on_immersive_like = move |app: &mut App| {
+                let Some(id) = like_ui.read(app).current_track_id else {
+                    return;
+                };
+                let current_favorite = {
+                    let state = like_ui.read(app);
+                    state
+                        .loaded_tracks
+                        .iter()
+                        .find(|track| track.id == id)
+                        .map(|track| track.favorite)
+                        .or_else(|| {
+                            state
+                                .play_queue
+                                .iter()
+                                .find(|track| track.id == id)
+                                .map(|track| track.favorite)
+                        })
+                        .unwrap_or(false)
+                };
+                let next = !current_favorite;
+                match like_services.library.set_favorite(id, next) {
+                    Ok(()) => {
+                        like_ui.update(app, |state, cx| state.set_local_favorite(id, next, cx));
+                        like_bar.update(app, |bar, cx| bar.set_favorite_flag(id, next, cx));
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = %error, "failed to update favorite");
+                        like_ui.update(app, |state, cx| state.push_toast("更新收藏失败", cx));
+                    }
+                }
+            };
+            let playlist_ui = context.ui.clone();
+            let on_immersive_add_playlist = move |app: &mut App| {
+                playlist_ui.update(app, |state, cx| {
+                    state.push_toast("请在歌曲列表右键选择「添加到歌单」", cx)
+                });
+            };
+            let info_state = now_playing_state.clone();
+            let info_ui = context.ui.clone();
+            let on_immersive_track_info = move |app: &mut App| {
+                let message = {
+                    let state = info_state.read(app);
+                    if state.is_empty() {
+                        "当前没有正在播放的歌曲".to_owned()
+                    } else {
+                        format!(
+                            "{} — {} · 专辑《{}》",
+                            state.title(),
+                            state.artist(),
+                            state.album()
+                        )
+                    }
+                };
+                info_ui.update(app, |ui, cx| ui.push_toast(message, cx));
+            };
             let on_immersive_theme = move |app: &mut App| {
                 let next = match ThemeChoice::parse(&theme_config.read(app).theme) {
                     ThemeChoice::Dark => ThemeChoice::Light,
@@ -254,6 +343,9 @@ impl Root {
                     on_immersive_previous,
                     on_immersive_next,
                     on_immersive_mode,
+                    on_immersive_like,
+                    on_immersive_add_playlist,
+                    on_immersive_track_info,
                 )
             })
         };
@@ -1501,8 +1593,12 @@ impl Root {
     fn favorite_callback(&self) -> impl Fn(TrackId, bool, &mut App) + 'static {
         let ui = self.context.ui.clone();
         let services = self.context.services.clone();
+        let bar = self.player_bar_state.clone();
         move |id, favorite, app| match services.library.set_favorite(id, favorite) {
-            Ok(()) => ui.update(app, |state, cx| state.set_local_favorite(id, favorite, cx)),
+            Ok(()) => {
+                ui.update(app, |state, cx| state.set_local_favorite(id, favorite, cx));
+                bar.update(app, |bar, cx| bar.set_favorite_flag(id, favorite, cx));
+            }
             Err(error) => {
                 tracing::warn!(error = %error, "failed to update favorite");
                 ui.update(app, |state, cx| state.push_toast("更新收藏失败", cx));
@@ -1685,6 +1781,45 @@ impl Root {
                 ui.folders.clone(),
                 ui.sidebar_selection,
             )
+        };
+        // 首页 / 我的收藏：按筛选胶囊与排序键在已加载窗口上过滤、排序。
+        let (home_filter, home_sort) = {
+            let ui = self.context.ui.read(cx);
+            (ui.home_filter, ui.home_sort)
+        };
+        let is_home_scope = search_query.trim().is_empty()
+            && browse_focus.is_none()
+            && matches!(
+                sidebar_selection,
+                SidebarItem::LocalMusic | SidebarItem::Favorites
+            );
+        let tracks: std::sync::Arc<Vec<crate::domain::track::TrackSummary>> = if is_home_scope
+            && (home_filter != crate::ui::state::HomeFilter::All
+                || home_sort != crate::ui::state::HomeSort::Title)
+        {
+            let mut filtered: Vec<_> = tracks
+                .iter()
+                .filter(|track| {
+                    home_filter != crate::ui::state::HomeFilter::Liked || track.favorite
+                })
+                .cloned()
+                .collect();
+            filtered.sort_by(|a, b| match home_sort {
+                crate::ui::state::HomeSort::Title => {
+                    a.title.to_lowercase().cmp(&b.title.to_lowercase())
+                }
+                crate::ui::state::HomeSort::Artist => {
+                    a.artist.to_lowercase().cmp(&b.artist.to_lowercase())
+                }
+                crate::ui::state::HomeSort::Album => {
+                    a.album.to_lowercase().cmp(&b.album.to_lowercase())
+                }
+                crate::ui::state::HomeSort::Duration => a.duration.cmp(&b.duration),
+                crate::ui::state::HomeSort::Recent => b.id.raw().cmp(&a.id.raw()),
+            });
+            std::sync::Arc::new(filtered)
+        } else {
+            tracks
         };
         // 定位按钮要知道当前曲目在窗口里的位置；不在窗口内就不显示。
         let current_index =
@@ -1970,6 +2105,21 @@ impl Root {
         };
         // A-Z 索引条：设置里默认隐藏；仅普通列表页且开启时渲染。
         let az_index_enabled = self.context.config.read(cx).az_index_enabled;
+        let home_chips = if is_home_scope {
+            let filter_ui = self.context.ui.clone();
+            let sort_ui = self.context.ui.clone();
+            Some(track_list::HomeChips {
+                filter: home_filter,
+                on_filter: std::sync::Arc::new(move |filter, app| {
+                    filter_ui.update(app, |state, cx| state.set_home_filter(filter, cx));
+                }),
+                on_sort: std::sync::Arc::new(move |app| {
+                    sort_ui.update(app, |state, cx| state.cycle_home_sort(cx));
+                }),
+            })
+        } else {
+            None
+        };
 
         let list = track_list(
             &tokens,
@@ -2002,6 +2152,7 @@ impl Root {
             home_leading,
             static_rows,
             detail_footer,
+            home_chips,
             track_list::ChromeWiring {
                 index_bar: (az_index_enabled && !page_scrolling).then(|| self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
@@ -2257,6 +2408,7 @@ impl Root {
                 },
                 None,
                 |_| {},
+                None,
                 None,
                 None,
                 None,

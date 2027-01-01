@@ -161,6 +161,18 @@ pub(crate) struct ChromeWiring {
     pub back_to_top: Option<Entity<crate::ui::components::list_chrome::BackToTopState>>,
 }
 
+/// 无参应用回调。
+type SimpleCallback = std::sync::Arc<dyn Fn(&mut App) + 'static>;
+/// 首页筛选胶囊回调。
+type FilterCallback = std::sync::Arc<dyn Fn(crate::ui::state::HomeFilter, &mut App) + 'static>;
+
+/// 首页 / 收藏页歌曲区块的筛选胶囊与排序按钮回调。
+pub(crate) struct HomeChips {
+    pub filter: crate::ui::state::HomeFilter,
+    pub on_filter: FilterCallback,
+    pub on_sort: SimpleCallback,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track_list(
     tokens: &ThemeTokens,
@@ -182,6 +194,7 @@ pub(crate) fn track_list(
     static_rows: Option<Vec<gpui_kit::AnyElement>>,
     // 整页滚动模式下附在曲目列表下方的附加区块（专辑「更多来自该歌手」等）。
     footer: Option<gpui_kit::AnyElement>,
+    home_chips: Option<HomeChips>,
     chrome: ChromeWiring,
 ) -> impl IntoElement {
     let row_height = px(tokens.list_row_height);
@@ -313,39 +326,20 @@ pub(crate) fn track_list(
         } else {
             title
         };
-        let chip =
-            |id: &'static str, label: &'static str, icon: Option<&'static [u8]>, active: bool| {
-                let base = div()
-                    .id(id)
-                    .h(px(28.0))
-                    .px(px(11.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .rounded_full()
-                    .border(px(1.0))
-                    .text_size(tokens.font_caption())
-                    .cursor_pointer();
-                let chip = if active {
-                    base.border_color(tokens.palette.accent_line)
-                        .bg(tokens.palette.accent_soft)
-                        .text_color(tokens.palette.accent)
-                        .font_weight(FontWeight::SEMIBOLD)
-                } else {
-                    base.border_color(tokens.palette.border)
-                        .text_color(tokens.palette.text_2)
-                        .hover(move |style| {
-                            style
-                                .bg(tokens.palette.surface_hover)
-                                .text_color(tokens.palette.text)
-                                .border_color(tokens.palette.border_strong)
-                        })
-                };
-                let chip = chip.when_some(icon, |this, icon| {
-                    this.child(Icon::default().data(icon).with_size(px(13.0)))
-                });
-                chip.child(label)
-            };
+        let active_filter = home_chips
+            .as_ref()
+            .map_or(crate::ui::state::HomeFilter::All, |chips| chips.filter);
+        let filter_cb = home_chips
+            .as_ref()
+            .map(|chips| std::sync::Arc::clone(&chips.on_filter));
+        let filter_for = |filter: crate::ui::state::HomeFilter| -> Option<SimpleCallback> {
+            let cb = filter_cb.as_ref()?;
+            let cb = std::sync::Arc::clone(cb);
+            Some(std::sync::Arc::new(move |app: &mut App| cb(filter, app)))
+        };
+        let sort_cb = home_chips
+            .as_ref()
+            .map(|chips| std::sync::Arc::clone(&chips.on_sort));
         list = list.child(
             div()
                 .w_full()
@@ -383,15 +377,32 @@ pub(crate) fn track_list(
                         .items_center()
                         .gap(px(8.0))
                         .flex_none()
-                        .child(chip("home-chip-all", "全部", None, true))
-                        .child(chip("home-chip-liked", "喜欢", Some(icons::HEART), false))
-                        .child(chip(
+                        .child(section_chip(
+                            tokens,
+                            "home-chip-all",
+                            "全部",
+                            None,
+                            active_filter == crate::ui::state::HomeFilter::All,
+                            filter_for(crate::ui::state::HomeFilter::All),
+                        ))
+                        .child(section_chip(
+                            tokens,
+                            "home-chip-liked",
+                            "喜欢",
+                            Some(icons::HEART),
+                            active_filter == crate::ui::state::HomeFilter::Liked,
+                            filter_for(crate::ui::state::HomeFilter::Liked),
+                        ))
+                        .child(section_chip(
+                            tokens,
                             "home-chip-recent",
                             "最近添加",
                             Some(icons::SPARKLES),
-                            false,
+                            active_filter == crate::ui::state::HomeFilter::Recent,
+                            filter_for(crate::ui::state::HomeFilter::Recent),
                         ))
-                        .child(
+                        .child({
+                            let sort_click = sort_cb;
                             div()
                                 .id("home-song-sort")
                                 .size(px(28.0))
@@ -409,8 +420,11 @@ pub(crate) fn track_list(
                                         .bg(tokens.palette.surface_3)
                                         .text_color(tokens.palette.text)
                                 })
-                                .child(Icon::default().data(icons::SORT).with_size(px(15.0))),
-                        ),
+                                .when_some(sort_click, |this, click| {
+                                    this.on_click(move |_, _, app| click(app))
+                                })
+                                .child(Icon::default().data(icons::SORT).with_size(px(15.0)))
+                        }),
                 ),
         );
     }
@@ -741,6 +755,50 @@ fn crumb_bar(
 /// 纯文字列名，**不可点击、没有排序箭头**——排序功能已按用户要求移除，
 /// 列表固定按标题升序（与设计稿 `.tracks-head` 一致：六列 `# / 曲目 · 歌手 /
 /// 专辑 / 时长 / 音质 / 更多`，时长与音质右对齐，底部 1px 分隔线）。
+/// 歌曲区块的筛选胶囊（带可选点击回调）。
+fn section_chip(
+    tokens: ThemeTokens,
+    id: &'static str,
+    label: &'static str,
+    icon: Option<&'static [u8]>,
+    active: bool,
+    on_click: Option<SimpleCallback>,
+) -> impl IntoElement {
+    let base = div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(11.0))
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .rounded_full()
+        .border(px(1.0))
+        .text_size(tokens.font_caption())
+        .cursor_pointer();
+    let chip = if active {
+        base.border_color(tokens.palette.accent_line)
+            .bg(tokens.palette.accent_soft)
+            .text_color(tokens.palette.accent)
+            .font_weight(FontWeight::SEMIBOLD)
+    } else {
+        base.border_color(tokens.palette.border)
+            .text_color(tokens.palette.text_2)
+            .hover(move |style| {
+                style
+                    .bg(tokens.palette.surface_hover)
+                    .text_color(tokens.palette.text)
+                    .border_color(tokens.palette.border_strong)
+            })
+    };
+    let chip = chip.when_some(icon, |this, icon| {
+        this.child(Icon::default().data(icon).with_size(px(13.0)))
+    });
+    let chip = chip.when_some(on_click, |this, click| {
+        this.on_click(move |_, _, app| click(app))
+    });
+    chip.child(label)
+}
+
 fn header_row(tokens: ThemeTokens, row_height: gpui_kit::Pixels) -> impl IntoElement {
     div()
         .w_full()

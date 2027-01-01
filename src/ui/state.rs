@@ -904,7 +904,58 @@ pub(crate) const PLAYLIST_MENU_HEIGHT: f32 = 190.0;
 pub(crate) const PLAYLIST_SUBMENU_WIDTH: f32 = 170.0;
 const MENU_MARGIN: f32 = 8.0;
 
-#[derive(Clone)]
+/// 首页 / 我的收藏歌曲表的筛选胶囊。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum HomeFilter {
+    #[default]
+    All,
+    Liked,
+    Recent,
+}
+
+impl HomeFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Liked => "喜欢",
+            Self::Recent => "最近添加",
+        }
+    }
+}
+
+/// 首页 / 我的收藏歌曲表的排序键（按钮点击循环切换）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum HomeSort {
+    #[default]
+    Title,
+    Artist,
+    Album,
+    Duration,
+    Recent,
+}
+
+impl HomeSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Title => Self::Artist,
+            Self::Artist => Self::Album,
+            Self::Album => Self::Duration,
+            Self::Duration => Self::Recent,
+            Self::Recent => Self::Title,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Title => "标题",
+            Self::Artist => "歌手",
+            Self::Album => "专辑",
+            Self::Duration => "时长",
+            Self::Recent => "添加时间",
+        }
+    }
+}
+
 pub struct UiState {
     pub show_right_panel: bool,
     pub is_immersive: bool,
@@ -958,6 +1009,10 @@ pub struct UiState {
     pub(crate) play_mode: PlayMode,
     /// 当前列表排序；列头点击会改它。
     pub(crate) active_sort: TrackSort,
+    /// 首页歌曲表筛选：全部 / 喜欢 / 最近添加。
+    pub(crate) home_filter: HomeFilter,
+    /// 首页歌曲表排序键。
+    pub(crate) home_sort: HomeSort,
     /// 专辑库的筛选条件（设计稿 02 屏的 chip）。
     pub(crate) album_filter: crate::ui::components::album_grid::AlbumFilter,
     /// 专辑库的视图模式（网格 / 列表）。
@@ -1074,6 +1129,8 @@ impl Default for UiState {
             current_track_id: None,
             play_mode: PlayMode::LoopAll,
             active_sort: TrackSort::TitleAsc,
+            home_filter: HomeFilter::All,
+            home_sort: HomeSort::Title,
             // 两个默认值都取「不过滤 + 网格」，即设计稿的初始状态。
             album_filter: crate::ui::components::album_grid::AlbumFilter::All,
             album_view: crate::ui::components::album_grid::AlbumViewMode::Grid,
@@ -2309,6 +2366,20 @@ impl UiState {
                 *index = self.play_queue.len().saturating_sub(1);
             }
         }
+        cx.notify();
+    }
+
+    pub(crate) fn set_home_filter(&mut self, filter: HomeFilter, cx: &mut Context<Self>) {
+        if self.home_filter != filter {
+            self.home_filter = filter;
+            self.pending_toast = Some(format!("筛选：{}", filter.label()));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cycle_home_sort(&mut self, cx: &mut Context<Self>) {
+        self.home_sort = self.home_sort.next();
+        self.pending_toast = Some(format!("排序：{}", self.home_sort.label()));
         cx.notify();
     }
 
