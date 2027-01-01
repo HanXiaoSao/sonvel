@@ -2273,6 +2273,41 @@ impl UiState {
         }
     }
 
+    /// 启动时补齐侧栏计数：歌手 / 流派 / 文件夹聚合一次拉齐。
+    ///
+    /// 首页只加载专辑聚合，但原型侧栏需要显示各入口数量；这里与分页解耦，
+    /// 单独在后台查询，不阻塞首屏。
+    pub(crate) fn load_sidebar_aggregates(&mut self, cx: &mut Context<Self>) {
+        let Some(library_service) = self.library_service.clone() else {
+            return;
+        };
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .spawn(async move {
+                    (
+                        library_service.artists(),
+                        library_service.genres(),
+                        library_service.folders(),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if let Ok(artists) = result.0 {
+                    state.artists = Arc::new(artists);
+                }
+                if let Ok(genres) = result.1 {
+                    state.genres = Arc::new(genres);
+                }
+                if let Ok(folders) = result.2 {
+                    state.folders = Arc::new(folders);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 加载全库字母索引。
     ///
     /// 与分页解耦：一次拿到「每个字母的第一首在哪」，索引条立刻完整显示，

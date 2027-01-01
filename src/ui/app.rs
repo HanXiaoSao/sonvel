@@ -897,6 +897,7 @@ impl Root {
             // 索引条与首屏分页并行加载：它查的是一份轻量聚合，
             // 不等 300 多首全部翻完，进来就能看到完整的 A-Z。
             state.load_title_index(cx);
+            state.load_sidebar_aggregates(cx);
         });
         let background_executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -1850,6 +1851,76 @@ impl Root {
             None
         };
 
+        // 首页整页滚动：预先构建前 60 首静态行，跟着 Hero / 最近添加一起滚动，
+        // 避免「hero 占满高度把歌曲列表挤没」的问题。
+        let home_scrolling = home_leading.is_some() && page_title.is_some();
+        let detail_scrolling = crumb.as_ref().is_some_and(|c| c.detail.is_some());
+        let page_scrolling = home_scrolling || detail_scrolling;
+        let static_rows = if page_scrolling && !tracks.is_empty() {
+            let row_wiring = self.wiring();
+            let row_play: crate::ui::components::thumbnail::PlayCallback =
+                std::sync::Arc::new(move |id: TrackId, app: &mut App| {
+                    request_track_play(&row_wiring, id, true, app);
+                });
+            let row_favorite: crate::ui::components::thumbnail::FavoriteCallback =
+                std::sync::Arc::new(self.favorite_callback());
+            let row_ctx_ui = self.context.ui.clone();
+            let row_context: ContextCallback = std::sync::Arc::new(
+                move |id: TrackId,
+                      position: gpui_kit::Point<gpui_kit::Pixels>,
+                      viewport: gpui_kit::Size<gpui_kit::Pixels>,
+                      app: &mut App| {
+                    row_ctx_ui.update(app, |state, cx| {
+                        state.open_track_menu(id, position, viewport, cx);
+                    });
+                },
+            );
+            let store = self.thumbnail_store.clone();
+            let limit = tracks.len().min(60);
+            Some(store.update(cx, |store, cx| {
+                (0..limit)
+                    .map(|index| {
+                        let track = tracks[index].clone();
+                        let is_current = current_track_id == Some(track.id);
+                        store
+                            .row_for(
+                                track,
+                                tokens,
+                                index,
+                                is_current,
+                                crate::ui::components::thumbnail::RowCallbacks {
+                                    on_play: std::sync::Arc::clone(&row_play),
+                                    on_favorite: std::sync::Arc::clone(&row_favorite),
+                                    on_context: Some(std::sync::Arc::clone(&row_context)),
+                                },
+                                cx,
+                            )
+                            .into_any_element()
+                    })
+                    .collect::<Vec<AnyElement>>()
+            }))
+        } else {
+            None
+        };
+        // 详情页底部附加区块：专辑「更多来自该歌手」/ 歌手「专辑」卡片。
+        let detail_footer = if detail_scrolling {
+            crumb.as_ref().and_then(|c| {
+                let detail = c.detail.clone()?;
+                build_detail_footer(
+                    tokens,
+                    &detail,
+                    &c.title,
+                    &albums,
+                    self.thumbnail_store.clone(),
+                    cx,
+                )
+            })
+        } else {
+            None
+        };
+        // A-Z 索引条：设置里默认隐藏；仅普通列表页且开启时渲染。
+        let az_index_enabled = self.context.config.read(cx).az_index_enabled;
+
         let list = track_list(
             &tokens,
             tracks,
@@ -1879,8 +1950,10 @@ impl Root {
             on_crumb_back,
             page_title,
             home_leading,
+            static_rows,
+            detail_footer,
             track_list::ChromeWiring {
-                index_bar: Some(self.index_bar.clone()),
+                index_bar: (az_index_enabled && !page_scrolling).then(|| self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
             },
         );
@@ -2136,6 +2209,8 @@ impl Root {
                 |_| {},
                 None,
                 None,
+                None,
+                None,
                 track_list::ChromeWiring {
                     index_bar: None,
                     back_to_top: None,
@@ -2180,21 +2255,29 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tokens = *tokens;
-        let (tracks, current) = {
+        let (tracks, current, is_immersive) = {
             let ui = self.context.ui.read(cx);
-            (ui.play_queue.clone(), ui.current_track_id)
+            (ui.play_queue.clone(), ui.current_track_id, ui.is_immersive)
         };
         let wiring = self.wiring();
+        let close_ui = self.context.ui.clone();
         let data = QueueData {
             tracks,
             current,
             on_play: std::sync::Arc::new(move |id, app| {
                 request_track_play(&wiring, id, true, app);
             }),
+            on_close: std::sync::Arc::new(move |app| {
+                close_ui.update(app, |state, cx| state.close_queue_drawer(cx));
+            }),
+            on_clear: std::sync::Arc::new(|_app| {}),
+            on_save: std::sync::Arc::new(|_app| {}),
         };
 
         let mask_ui = self.context.ui.clone();
-        let close_ui = self.context.ui.clone();
+        // 原型：抽屉从标题栏下缘开始、止于播放底栏上缘；沉浸页改为铺到窗口底部。
+        let drawer_top = if is_immersive { 62.0 } else { 52.0 };
+        let drawer_bottom = if is_immersive { 0.0 } else { 88.0 };
 
         div()
             .absolute()
@@ -2208,48 +2291,26 @@ impl Root {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(gpui_kit::black().opacity(0.3))
+                    .bg(gpui_kit::black().opacity(0.42))
                     .on_mouse_down(MouseButton::Left, move |_, _, app| {
                         mask_ui.update(app, |state, cx| state.close_queue_drawer(cx));
                     }),
             )
             .child(
                 div()
+                    .id("queue-drawer")
                     .absolute()
-                    .top_0()
+                    .top(px(drawer_top))
                     .right_0()
-                    .h_full()
-                    .w(px(320.0))
+                    .bottom(px(drawer_bottom))
+                    .w(px(348.0))
                     .flex()
                     .flex_col()
-                    .bg(tokens.surface)
+                    .bg(tokens.palette.surface)
                     .border_l(px(1.0))
-                    .border_color(tokens.border)
-                    .child(
-                        div()
-                            .h(px(44.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_4()
-                            .border_b(px(1.0))
-                            .border_color(tokens.border)
-                            .child(
-                                div()
-                                    .text_size(tokens.font_small())
-                                    .text_color(tokens.foreground)
-                                    .child("播放队列"),
-                            )
-                            .child(
-                                gpui_kit::component::button::Button::new("queue-drawer-close")
-                                    .label("关闭")
-                                    .on_click(move |_, _, app| {
-                                        close_ui
-                                            .update(app, |state, cx| state.close_queue_drawer(cx));
-                                    }),
-                            ),
-                    )
+                    .border_color(tokens.palette.border)
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(queue_panel(&tokens, data)),
             )
             // 淡入 / 淡出：只改透明度，布局完全不变。
@@ -3652,6 +3713,187 @@ fn prompt_for_library_path(config: Entity<Config>, ui_state: Entity<UiState>, cx
             .detach();
     })
     .detach();
+}
+
+/// 详情页底部附加区块：专辑「更多来自该歌手」/ 歌手「专辑」卡片（原型 1:1 结构）。
+///
+/// 复用了 `ThumbnailStore::cover_for` 的真实封面与 `UiState::open_album` 的既有跳转；
+/// 流派暂无「代表艺人 / 热门专辑」的关联聚合，先不渲染该区块。
+fn build_detail_footer(
+    tokens: ThemeTokens,
+    detail: &crate::ui::components::detail_header::DetailKind,
+    title: &str,
+    albums: &[crate::domain::track::AlbumEntry],
+    thumbnail_store: Entity<ThumbnailStore>,
+    cx: &mut Context<Root>,
+) -> Option<AnyElement> {
+    use crate::ui::components::detail_header::DetailKind;
+    let (heading, sub, related): (String, String, Vec<crate::domain::track::AlbumEntry>) =
+        match detail {
+            DetailKind::Album { artist, .. } => {
+                let list: Vec<_> = albums
+                    .iter()
+                    .filter(|album| album.artist == *artist && album.name != title)
+                    .take(5)
+                    .cloned()
+                    .collect();
+                if list.is_empty() {
+                    return None;
+                }
+                let count = list.len();
+                (format!("更多来自 {artist}"), format!("{count} 张"), list)
+            }
+            DetailKind::Artist { .. } => {
+                let list: Vec<_> = albums
+                    .iter()
+                    .filter(|album| album.artist == title)
+                    .take(5)
+                    .cloned()
+                    .collect();
+                if list.is_empty() {
+                    return None;
+                }
+                let count = list.len();
+                ("专辑".to_owned(), format!("{count} 张"), list)
+            }
+            DetailKind::Folder { .. } => {
+                return Some(
+                    div()
+                        .w_full()
+                        .px(px(32.0))
+                        .pt(px(10.0))
+                        .pb(px(28.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .p(px(12.0))
+                                .rounded(px(12.0))
+                                .border(px(1.0))
+                                .border_color(tokens.palette.border)
+                                .bg(tokens.palette.surface_2)
+                                .text_size(tokens.font_caption())
+                                .text_color(tokens.palette.text_2)
+                                .child("文件夹内容来自本地磁盘：添加、重命名或移动文件后，请回到设置页重新扫描以更新曲库。"),
+                        )
+                        .into_any_element(),
+                );
+            }
+            DetailKind::Genre { .. } => return None,
+        };
+
+    let ids: Vec<_> = related.iter().map(|album| album.cover_track_id).collect();
+    let covers = thumbnail_store.update(cx, |store, cx| {
+        ids.into_iter()
+            .map(|id| store.cover_for(id, cx))
+            .collect::<Vec<_>>()
+    });
+    let root = cx.entity().downgrade();
+    let cards = related.iter().enumerate().map(|(index, album)| {
+        let cover = covers.get(index).cloned().flatten();
+        let name = album.name.clone();
+        let meta = album.artist.clone();
+        let glyph = album.name.chars().next().unwrap_or('歌').to_string();
+        let root = root.clone();
+        div()
+            .id(gpui_kit::SharedString::from(format!(
+                "detail-more-album-{}",
+                album.name
+            )))
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(8.0))
+            .rounded(px(16.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(tokens.palette.surface_hover))
+            .on_click(move |_, _, app| {
+                let name = name.clone();
+                if let Some(root) = root.upgrade() {
+                    root.update(app, |root, cx| {
+                        root.context
+                            .ui
+                            .update(cx, |state, cx| state.open_album(name, cx));
+                    });
+                }
+            })
+            .child(
+                div()
+                    .w_full()
+                    .h(px(176.0))
+                    .rounded(px(14.0))
+                    .overflow_hidden()
+                    .bg(tokens.palette.surface_2)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match cover {
+                        Some(entity) => entity.into_any_element(),
+                        None => div()
+                            .text_size(px(64.0))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(tokens.palette.accent)
+                            .child(glyph)
+                            .into_any_element(),
+                    }),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(tokens.font_small())
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(tokens.palette.text)
+                    .child(album.name.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(tokens.font_caption())
+                    .text_color(tokens.palette.text_3)
+                    .child(meta),
+            )
+    });
+
+    Some(
+        div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .pt(px(8.0))
+            .pb(px(28.0))
+            .child(
+                div()
+                    .px(px(32.0))
+                    .flex()
+                    .items_baseline()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_size(tokens.font_h2())
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(tokens.palette.text)
+                            .child(heading),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens.font_caption())
+                            .text_color(tokens.palette.text_3)
+                            .child(sub),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(32.0))
+                    .w_full()
+                    .flex()
+                    .gap(px(14.0))
+                    .children(cards),
+            )
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]

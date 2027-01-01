@@ -112,7 +112,7 @@ pub fn sidebar(
         .overflow_y_scroll()
         .pr(px(2.0));
 
-    scroll = scroll.child(group_label(tokens, "发现", "Discover"));
+    scroll = scroll.child(group_label(tokens, "发现", ""));
 
     let mut showing_library_group = false;
     for item in SidebarItem::ALL {
@@ -122,18 +122,20 @@ pub fn sidebar(
             continue;
         }
         if !item.is_discover() && !showing_library_group {
-            scroll = scroll.child(group_label(tokens, "资料库", "Library"));
+            scroll = scroll.child(group_label(tokens, "资料库", ""));
             showing_library_group = true;
         }
         let handler = Rc::clone(&on_select);
         let is_selected = active_playlist.is_none() && selected == item;
-        scroll = scroll.child(nav_item(
-            tokens,
-            item,
-            is_selected,
-            count_of(item),
-            move |app| handler(item, app),
-        ));
+        // 原型：首页 / 流派不显示数量徽章，其余资料库入口显示聚合数量。
+        let count = if matches!(item, SidebarItem::LocalMusic | SidebarItem::Genres) {
+            None
+        } else {
+            count_of(item)
+        };
+        scroll = scroll.child(nav_item(tokens, item, is_selected, count, move |app| {
+            handler(item, app)
+        }));
     }
 
     // 歌单分组：标题右侧是 + 迷你按钮（原型 `.side-label .mini`）。

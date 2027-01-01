@@ -34,7 +34,7 @@ use crate::ui::format::format_time;
 use crate::ui::icons;
 
 /// 行内播放回调类型别名，避免 `Arc<dyn Fn(...)>` 在字段与参数中重复展开。
-type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
+pub(crate) type PlayCallback = Arc<dyn Fn(TrackId, &mut App) + 'static>;
 /// 右键菜单回调：曲目 id + 鼠标位置（窗口坐标）+ 窗口可用尺寸。
 ///
 /// 尺寸一并传出，是因为菜单要在这里就夹到可见范围；行视图拿不到

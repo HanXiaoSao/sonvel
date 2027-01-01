@@ -182,3 +182,6 @@ pub(crate) const EXPAND: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" wid
 
 /// 波形（空态与列表播放占位 `i-wave`）。
 pub(crate) const WAVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M8 6v12M13 3v18M18 8v8M21 12h-2"/></svg>"#;
+
+/// 拖动排序手柄（`i-grip`）。
+pub(crate) const GRIP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="6" r="1" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="9" cy="12" r="1" fill="currentColor"/><circle cx="15" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="18" r="1" fill="currentColor"/><circle cx="15" cy="18" r="1" fill="currentColor"/></svg>"#;

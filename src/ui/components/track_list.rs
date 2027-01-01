@@ -178,6 +178,10 @@ pub(crate) fn track_list(
     on_crumb_back: impl Fn(&mut App) + 'static,
     page_title: Option<(&'static str, &'static str)>,
     leading: Option<gpui_kit::AnyElement>,
+    // 首页等整页滚动视图：组合根预先构建好的静态曲目行（省去内部虚拟列表）。
+    static_rows: Option<Vec<gpui_kit::AnyElement>>,
+    // 整页滚动模式下附在曲目列表下方的附加区块（专辑「更多来自该歌手」等）。
+    footer: Option<gpui_kit::AnyElement>,
     chrome: ChromeWiring,
 ) -> impl IntoElement {
     let row_height = px(tokens.list_row_height);
@@ -185,16 +189,20 @@ pub(crate) fn track_list(
     let item_count = tracks.len();
     let on_play_track: PlayCallback = Arc::new(on_play_track);
     let on_favorite: FavoriteCallback = Arc::new(on_favorite);
+    let page_scrolling = static_rows.is_some();
 
-    // `relative` 是给右下角悬浮按钮做定位锚点。
+    // `relative` 是给右下角悬浮按钮做定位锚点；整页滚动模式让整个页面一起滚动。
     let mut list = div()
+        .id("library-page-scroll")
         .relative()
         .flex_1()
-        .h_full()
+        .min_h(px(0.0))
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .bg(tokens.background);
+        .bg(tokens.background)
+        .when(page_scrolling, |this| this.overflow_y_scroll())
+        .when(!page_scrolling, |this| this.h_full());
 
     if let Some((title, _subtitle)) = page_title {
         let (eyebrow, description) = if title == "发现音乐" {
@@ -225,6 +233,7 @@ pub(crate) fn track_list(
             Some(
                 div()
                     .flex()
+                    .flex_row_reverse()
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -457,6 +466,12 @@ pub(crate) fn track_list(
             is_loading,
             current_search_query,
         ));
+    } else if let Some(rows) = static_rows {
+        // 整页滚动（首页 / 详情页）：曲目直接铺在页面里，不再套固定高度的虚拟列表。
+        // 表头已在分支前挂到 list 上，这里只追加曲目行与详情页底部区块。
+        return list
+            .child(div().w_full().flex().flex_col().pb(px(28.0)).children(rows))
+            .children(footer);
     } else {
         let rows_thumbnails = thumbnails.clone();
         let rows_play = Arc::clone(&on_play_track);
@@ -500,7 +515,7 @@ pub(crate) fn track_list(
         list = list.child(rows).child(scrollbar(&tokens, scroll));
     }
 
-    // 悬浮按钮组：外层 absolute 锚点始终存在，只是内容按状态增减。
+    // 悬浮按钮组只在内部虚拟列表模式显示（整页滚动模式已提前返回）。
     list = list.child(floating_buttons(
         &tokens,
         scroll.clone(),
@@ -508,7 +523,7 @@ pub(crate) fn track_list(
         chrome.back_to_top.clone(),
     ));
 
-    // A-Z 索引条：独立 Entity 自己渲染，不参与列表重绘。
+    // A-Z 索引条：独立 Entity 自己渲染，不参与列表重绘（设置里默认隐藏）。
     if let Some(index_bar) = chrome.index_bar {
         list = list.child(index_bar);
     }

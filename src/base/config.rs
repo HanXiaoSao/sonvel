@@ -413,6 +413,8 @@ pub struct Config {
     pub sidebar_width: f32,
     /// 侧栏底部曲库状态卡。
     pub sidebar_status_card: bool,
+    /// 歌曲列表右侧 A-Z 快速索引条（默认隐藏）。
+    pub az_index_enabled: bool,
     /// 首页编辑精选 Hero 模块。
     pub home_hero_enabled: bool,
     /// 首页「最近添加」模块。
@@ -570,6 +572,7 @@ impl Default for Config {
             lyric_cover_spin: false,
             sidebar_width: 236.0,
             sidebar_status_card: true,
+            az_index_enabled: false,
             home_hero_enabled: true,
             home_recent_enabled: true,
             home_recent_count: 5,
