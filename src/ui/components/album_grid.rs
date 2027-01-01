@@ -37,8 +37,10 @@ const GAP: f32 = 24.0;
 const CARD_PADDING: f32 = 8.0;
 /// 卡片圆角（`.album-card { border-radius:14px }`）。
 const CARD_RADIUS: f32 = 14.0;
-/// 卡片宽度占比：为 `gap` 预留横向空间，保证 5 张卡片真正排在一行。
+/// 卡片宽度占比：为 `gap` 预留横向空间，保证 5 张专辑卡片真正排在一行。
 const CARD_WIDTH_FRACTION: f32 = 0.178;
+/// 歌手卡片宽度占比：六列 + gap。
+const ARTIST_CARD_WIDTH_FRACTION: f32 = 0.147;
 /// 封面高度。GPUI 没有 aspect-ratio，固定高度在 5 列下比例接近正方形。
 const COVER_HEIGHT: f32 = 170.0;
 /// 页面左右留白（设计稿 `.pad` 32px）。
@@ -736,7 +738,11 @@ fn grid_card(
     div()
         .id(SharedString::from(format!("grid-card-{id}")))
         // 每列 1/5 宽：窗口变宽卡片跟着变宽，始终保持 5 列（设计稿 `.grid--5`）。
-        .w(gpui_kit::relative(CARD_WIDTH_FRACTION))
+        .w(gpui_kit::relative(if is_artist {
+            ARTIST_CARD_WIDTH_FRACTION
+        } else {
+            CARD_WIDTH_FRACTION
+        }))
         .flex_none()
         // 左右各让出半格间距，抵消 `gap` 在行首尾留下的空档。
         .px(px(GAP / 2.0))
