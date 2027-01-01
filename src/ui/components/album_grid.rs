@@ -633,14 +633,21 @@ fn page_header(
         .items_end()
         .justify_between()
         .px(px(PAGE_PAD))
-        .pt(px(24.0))
+        .pt(px(26.0))
         .pb(px(20.0))
-        // 左：标题 + 副标题上下两行（设计稿 `.page-title` + `.page-sub`）。
+        // 左：眉题 + 标题 + 副标题（AppUI v1 `page-head`）。
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .text_size(tokens.font_micro())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.palette.accent)
+                        .child("LIBRARY · 资料库"),
+                )
                 .child(
                     div()
                         .text_size(tokens.font_display())
@@ -655,25 +662,30 @@ fn page_header(
                         .child(sub),
                 ),
         )
-        // 右：「导入文件夹」描边按钮（设计稿 `.btn--outline`）。
+        // 右：「导入文件夹」次按钮（AppUI v1 secondary）。
         .child({
             let on_import = on_import.clone();
             div()
                 .id("album-import-folder")
                 .flex_none()
-                .h(px(34.0))
-                .px(px(16.0))
+                .h(px(36.0))
+                .px(px(15.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .rounded(px(6.0))
+                .rounded(px(11.0))
                 .border(px(1.0))
-                .border_color(tokens.palette.border_strong)
+                .border_color(tokens.palette.border)
+                .bg(tokens.palette.surface_2)
                 .text_size(tokens.font_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tokens.palette.text)
                 .cursor_pointer()
-                .hover(move |style| style.bg(tokens.palette.surface_hover))
+                .hover(move |style| {
+                    style
+                        .bg(tokens.palette.surface_3)
+                        .border_color(tokens.palette.border_strong)
+                })
                 .on_click(move |_, _, app| {
                     if let Some(handler) = &on_import {
                         handler(app);
