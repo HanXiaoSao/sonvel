@@ -57,11 +57,12 @@ pub(crate) fn detail_header(
     title: &str,
     cover: Option<Entity<Thumbnail>>,
     on_play: impl Fn(&mut App) + 'static,
-    _on_back: impl Fn(&mut App) + 'static,
+    on_back: impl Fn(&mut App) + 'static,
 ) -> gpui_kit::AnyElement {
     let tokens = *tokens;
+    let on_back: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_back);
     if matches!(kind, DetailKind::Genre { .. } | DetailKind::Folder { .. }) {
-        return browse_entity_hero(&tokens, &kind, title, on_play).into_any_element();
+        return browse_entity_hero(&tokens, &kind, title, on_play, on_back).into_any_element();
     }
     let label = kind.label();
     let track_count = kind.track_count();
@@ -242,9 +243,55 @@ pub(crate) fn detail_header(
         .flex_none()
         .flex()
         .flex_col()
+        .child(back_row(&tokens, back_target(&kind), on_back))
         .child(hero)
         .child(section)
         .into_any_element()
+}
+
+fn back_target(kind: &DetailKind) -> &'static str {
+    match kind {
+        DetailKind::Album { .. } => "资料库 / 专辑",
+        DetailKind::Artist { .. } => "资料库 / 歌手",
+        DetailKind::Genre { .. } => "资料库 / 流派",
+        DetailKind::Folder { .. } => "资料库 / 文件夹",
+    }
+}
+
+fn back_row(
+    tokens: &ThemeTokens,
+    target: &'static str,
+    on_back: Arc<dyn Fn(&mut App) + 'static>,
+) -> impl IntoElement {
+    let tokens = *tokens;
+    div()
+        .w_full()
+        .flex_none()
+        .px(px(32.0))
+        .pt(px(16.0))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id("detail-back")
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(7.0))
+                .text_size(tokens.font_caption())
+                .text_color(tokens.palette.text_2)
+                .cursor_pointer()
+                .hover(move |style| {
+                    style
+                        .bg(tokens.palette.surface_hover)
+                        .text_color(tokens.palette.text)
+                })
+                .on_click(move |_, _, app| on_back(app))
+                .child("← 返回")
+                .child(target),
+        )
 }
 
 fn section_title(tokens: &ThemeTokens, track_count: u32) -> impl IntoElement {
@@ -303,6 +350,7 @@ fn browse_entity_hero(
     kind: &DetailKind,
     title: &str,
     on_play: impl Fn(&mut App) + 'static,
+    on_back: Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
     let tokens = *tokens;
     let track_count = kind.track_count();
@@ -406,11 +454,12 @@ fn browse_entity_hero(
                 .flex_none()
                 .flex()
                 .flex_col()
+                .child(back_row(&tokens, back_target(kind), Arc::clone(&on_back)))
                 .child(
                     div()
                         .w_full()
                         .px(px(32.0))
-                        .pt(px(26.0))
+                        .pt(px(20.0))
                         .pb(px(18.0))
                         .child(hero),
                 )
@@ -423,7 +472,7 @@ fn browse_entity_hero(
                 .w_full()
                 .flex_none()
                 .px(px(32.0))
-                .pt(px(26.0))
+                .pt(px(20.0))
                 .pb(px(18.0))
                 .flex()
                 .items_end()
@@ -511,6 +560,7 @@ fn browse_entity_hero(
                 .flex_none()
                 .flex()
                 .flex_col()
+                .child(back_row(&tokens, back_target(kind), Arc::clone(&on_back)))
                 .child(hero)
                 .child(section_title(&tokens, track_count))
                 .into_any_element()
