@@ -25,8 +25,19 @@ use crate::ui::state::NowPlayingState;
 use crate::ui::theme::cubic_bezier;
 
 const IMMERSIVE_COVER_SIZE: f32 = 360.0;
+const IMMERSIVE_COVER_ONLY_SIZE: f32 = 420.0;
 const IMMERSIVE_INFO_WIDTH: f32 = 520.0;
+const IMMERSIVE_LYRICS_ONLY_WIDTH: f32 = 600.0;
 const BAR_HEIGHT: f32 = 72.0;
+
+/// 沉浸页显示布局（AppUI v1）：默认专辑 + 歌词双栏，可切换仅封面 / 仅歌词。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ImmersiveLayout {
+    #[default]
+    Split,
+    CoverOnly,
+    LyricsOnly,
+}
 
 type ViewCallback = Arc<dyn Fn(&mut App) + 'static>;
 
@@ -42,6 +53,7 @@ pub struct ImmersiveView {
     /// 底部播放条（含进度条）是否显示；会话内状态，不写配置。
     controls_visible: bool,
     menu_open: bool,
+    layout: ImmersiveLayout,
     /// 按钮的悬停跟踪器，供悬停渐变使用。
     hover_tracker: HoverTracker,
 }
@@ -69,6 +81,7 @@ impl ImmersiveView {
             on_toggle_display: Arc::new(on_toggle_display),
             controls_visible: true,
             menu_open: false,
+            layout: ImmersiveLayout::Split,
             hover_tracker: HoverTracker::default(),
         }
     }
@@ -200,48 +213,97 @@ impl Render for ImmersiveView {
                 },
             ));
 
-        let content = div()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_10()
-            .px_10()
-            .pb(px(BAR_HEIGHT + 16.0))
-            .child(cover_art(
-                &tokens,
-                self.state.read(cx),
-                IMMERSIVE_COVER_SIZE,
-            ))
-            .child(
-                div()
-                    .w(px(IMMERSIVE_INFO_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap_6()
-                    .child(track_info(
-                        &tokens,
-                        self.state.read(cx),
-                        TrackTextLayout {
-                            max_width: IMMERSIVE_INFO_WIDTH,
-                            title_size: 34.0,
-                            artist_size: 17.0,
-                            album_size: 13.0,
-                            centered: false,
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(320.0))
-                            .flex_none()
-                            .child(self.lyrics.clone()),
-                    ),
-            );
+        let content = match self.layout {
+            ImmersiveLayout::Split => div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_10()
+                .px_10()
+                .pb(px(BAR_HEIGHT + 16.0))
+                .child(cover_art(
+                    &tokens,
+                    self.state.read(cx),
+                    IMMERSIVE_COVER_SIZE,
+                ))
+                .child(
+                    div()
+                        .w(px(IMMERSIVE_INFO_WIDTH))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .gap_6()
+                        .child(track_info(
+                            &tokens,
+                            self.state.read(cx),
+                            TrackTextLayout {
+                                max_width: IMMERSIVE_INFO_WIDTH,
+                                title_size: 34.0,
+                                artist_size: 17.0,
+                                album_size: 13.0,
+                                centered: false,
+                            },
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(320.0))
+                                .flex_none()
+                                .child(self.lyrics.clone()),
+                        ),
+                )
+                .into_any_element(),
+            ImmersiveLayout::CoverOnly => div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_6()
+                .px_10()
+                .pb(px(BAR_HEIGHT + 16.0))
+                .child(cover_art(
+                    &tokens,
+                    self.state.read(cx),
+                    IMMERSIVE_COVER_ONLY_SIZE,
+                ))
+                .child(track_info(
+                    &tokens,
+                    self.state.read(cx),
+                    TrackTextLayout {
+                        max_width: 640.0,
+                        title_size: 30.0,
+                        artist_size: 16.0,
+                        album_size: 13.0,
+                        centered: true,
+                    },
+                ))
+                .into_any_element(),
+            ImmersiveLayout::LyricsOnly => div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_10()
+                .pb(px(BAR_HEIGHT + 16.0))
+                .child(
+                    div()
+                        .w(px(IMMERSIVE_LYRICS_ONLY_WIDTH))
+                        .h_full()
+                        .max_h(px(460.0))
+                        .flex_none()
+                        .child(self.lyrics.clone()),
+                )
+                .into_any_element(),
+        };
 
         // 右下角控制簇：歌词设置 + 播放条显隐。始终浮在最上层，不受播放条显隐影响。
         let cluster_bottom = if self.controls_visible {
@@ -355,6 +417,32 @@ impl Render for ImmersiveView {
             let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
 
             for (label, value) in [
+                ("双栏 · 专辑与歌词", ImmersiveLayout::Split),
+                ("仅显示封面", ImmersiveLayout::CoverOnly),
+                ("仅显示歌词", ImmersiveLayout::LyricsOnly),
+            ] {
+                let this = this.clone();
+                let selected = self.layout == value;
+                items.push(
+                    menu_row(&tokens, label, icons::LYRICS_LINE, selected, move |app| {
+                        this.update(app, |view, cx| {
+                            view.layout = value;
+                            view.close_menu(cx);
+                        });
+                    })
+                    .into_any_element(),
+                );
+            }
+            items.push(
+                div()
+                    .h(px(1.0))
+                    .w_full()
+                    .my_1()
+                    .bg(tokens.border)
+                    .into_any_element(),
+            );
+
+            for (label, value) in [
                 ("原文", LyricsDisplayMode::Original),
                 ("双语", LyricsDisplayMode::Bilingual),
                 ("翻译", LyricsDisplayMode::Translation),
@@ -400,7 +488,7 @@ impl Render for ImmersiveView {
                     .absolute()
                     .bottom(px(BAR_HEIGHT + 56.0))
                     .right(px(20.0))
-                    .w(px(148.0))
+                    .w(px(210.0))
                     .occlude()
                     .flex()
                     .flex_col()
