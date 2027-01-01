@@ -2105,6 +2105,13 @@ impl Root {
         };
         // A-Z 索引条：设置里默认隐藏；仅普通列表页且开启时渲染。
         let az_index_enabled = self.context.config.read(cx).az_index_enabled;
+        let rescan_ui = self.context.ui.clone();
+        let rescan_paths = self.context.config.read(cx).library_paths.clone();
+        let on_detail_rescan: Option<crate::ui::components::detail_header::RescanCallback> =
+            Some(std::sync::Arc::new(move |app: &mut App| {
+                let paths = rescan_paths.clone();
+                rescan_ui.update(app, |state, cx| state.scan_directories(paths, cx));
+            }));
         let home_chips = if is_home_scope {
             let filter_ui = self.context.ui.clone();
             let sort_ui = self.context.ui.clone();
@@ -2153,6 +2160,7 @@ impl Root {
             static_rows,
             detail_footer,
             home_chips,
+            on_detail_rescan,
             track_list::ChromeWiring {
                 index_bar: (az_index_enabled && !page_scrolling).then(|| self.index_bar.clone()),
                 back_to_top: Some(self.back_to_top.clone()),
@@ -2408,6 +2416,7 @@ impl Root {
                 },
                 None,
                 |_| {},
+                None,
                 None,
                 None,
                 None,

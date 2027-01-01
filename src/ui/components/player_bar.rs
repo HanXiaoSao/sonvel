@@ -434,12 +434,37 @@ impl Render for PlayerBarView {
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
         // 50px：播放底栏 88px 高，封面与原型一致；圆形封面按设置取正圆半径。
-        let cover_radius = if self.tokens.player_cover_circle {
+        let cover_radius = if self.tokens.player_cover_circle || self.tokens.player_cover_vinyl {
             25.0
         } else {
             (50.0_f32 * 0.05).clamp(8.0, 20.0)
         };
-        let cover = cover_art_with_radius(&self.tokens, now_playing, 50.0, cover_radius);
+        let is_vinyl = self.tokens.player_cover_vinyl;
+        let cover = if is_vinyl {
+            div()
+                .relative()
+                .size(px(50.0))
+                .flex_none()
+                .child(cover_art_with_radius(
+                    &self.tokens,
+                    now_playing,
+                    50.0,
+                    cover_radius,
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .size(px(50.0))
+                        .rounded_full()
+                        .border(px(2.0))
+                        .border_color(self.tokens.palette.bg.opacity(0.55)),
+                )
+                .into_any_element()
+        } else {
+            cover_art_with_radius(&self.tokens, now_playing, 50.0, cover_radius)
+        };
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
@@ -706,6 +731,7 @@ pub(crate) fn player_bar(
     let controls = div()
         .flex()
         .items_center()
+        .gap(px(tokens_value.player_button_gap.clamp(2.0, 16.0)))
         .justify_center()
         // 左右两组固定等宽（34 + 8 + 34），保证中间的播放键正好落在中栏中心。
         .child(

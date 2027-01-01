@@ -62,8 +62,12 @@ pub struct ThemeTokens {
     pub progress: Hsla,
     /// 播放底栏封面是否圆形（`player_bar_cover_shape != Square`）。
     pub player_cover_circle: bool,
+    /// 播放底栏封面是否为黑胶样式（`player_bar_cover_shape == Vinyl`）。
+    pub player_cover_vinyl: bool,
     /// 播放底栏歌曲信息显示模式。
     pub footer_info_mode: FooterInfoMode,
+    /// 播放底栏按钮间距（px，0–16，来自 `player_bar_button_gap`）。
+    pub player_button_gap: f32,
     /// 侧栏宽度（px，200–280，来自 `sidebar_width`）。
     pub sidebar_width: f32,
     /// 设计稿调色板。新组件应优先用它，而不是上面那些历史字段。
@@ -221,7 +225,12 @@ impl UiContext {
                 config.player_bar_cover_shape,
                 crate::base::config::CoverShape::Square
             ),
+            player_cover_vinyl: matches!(
+                config.player_bar_cover_shape,
+                crate::base::config::CoverShape::Vinyl
+            ),
             footer_info_mode: config.player_bar_info_mode,
+            player_button_gap: config.player_bar_button_gap.clamp(0.0, 16.0),
             sidebar_width: config.sidebar_width.clamp(200.0, 280.0),
             palette,
             font_mono: crate::ui::theme::mono_font_family(),

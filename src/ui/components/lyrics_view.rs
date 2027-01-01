@@ -263,6 +263,19 @@ impl Render for LyricsView {
                         tokens.lyric_inactive
                     };
 
+                    let row_opacity = if tokens.lyric_animations {
+                        match active_line {
+                            Some(active) => match index.abs_diff(active) {
+                                0 => 1.0,
+                                1 => 0.86,
+                                2 => 0.64,
+                                _ => 0.42,
+                            },
+                            None => 1.0,
+                        }
+                    } else {
+                        1.0
+                    };
                     // 内容按显示模式选取（解析阶段已完成拆行，渲染不做字符串处理）。
                     let main = match display_mode {
                         LyricsDisplayMode::Original => line.text(),
@@ -338,6 +351,7 @@ impl Render for LyricsView {
                             .flex_none()
                             .h(px(self.line_height))
                             .w_full()
+                            .opacity(row_opacity)
                             .flex()
                             .flex_col()
                             .justify_center()

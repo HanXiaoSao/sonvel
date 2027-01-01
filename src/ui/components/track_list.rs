@@ -195,6 +195,8 @@ pub(crate) fn track_list(
     // 整页滚动模式下附在曲目列表下方的附加区块（专辑「更多来自该歌手」等）。
     footer: Option<gpui_kit::AnyElement>,
     home_chips: Option<HomeChips>,
+    // 文件夹详情「重新扫描」回调。
+    on_rescan: Option<crate::ui::components::detail_header::RescanCallback>,
     chrome: ChromeWiring,
 ) -> impl IntoElement {
     let row_height = px(tokens.list_row_height);
@@ -462,6 +464,7 @@ pub(crate) fn track_list(
                         }
                     },
                     on_shuffle,
+                    on_rescan.clone(),
                     move |app| back_for_header(app),
                 ));
             }

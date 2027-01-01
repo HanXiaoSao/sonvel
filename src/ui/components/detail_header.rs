@@ -50,7 +50,11 @@ impl DetailKind {
     }
 }
 
+/// 文件夹详情重新扫描回调（`Arc` 以便跨层复用）。
+pub(crate) type RescanCallback = Arc<dyn Fn(&mut App) + 'static>;
+
 /// 渲染详情页头部 +「曲目」区块标题。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn detail_header(
     tokens: &ThemeTokens,
     kind: DetailKind,
@@ -58,14 +62,17 @@ pub(crate) fn detail_header(
     cover: Option<Entity<Thumbnail>>,
     on_play: impl Fn(&mut App) + 'static,
     on_shuffle: impl Fn(&mut App) + 'static,
+    on_rescan: Option<RescanCallback>,
     on_back: impl Fn(&mut App) + 'static,
 ) -> gpui_kit::AnyElement {
     let tokens = *tokens;
     let on_back: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_back);
     let on_shuffle: Arc<dyn Fn(&mut App) + 'static> = Arc::new(on_shuffle);
     if matches!(kind, DetailKind::Genre { .. } | DetailKind::Folder { .. }) {
-        return browse_entity_hero(&tokens, &kind, title, on_play, on_shuffle, on_back)
-            .into_any_element();
+        return browse_entity_hero(
+            &tokens, &kind, title, on_play, on_shuffle, on_rescan, on_back,
+        )
+        .into_any_element();
     }
     let label = kind.label();
     let track_count = kind.track_count();
@@ -461,6 +468,7 @@ fn browse_entity_hero(
     title: &str,
     on_play: impl Fn(&mut App) + 'static,
     on_shuffle: Arc<dyn Fn(&mut App) + 'static>,
+    on_rescan: Option<RescanCallback>,
     on_back: Arc<dyn Fn(&mut App) + 'static>,
 ) -> impl IntoElement {
     let tokens = *tokens;
@@ -689,6 +697,15 @@ fn browse_entity_hero(
                                     "随机播放",
                                     move |app| on_shuffle_btn(app),
                                 ))
+                                .when_some(on_rescan.clone(), |this, rescan| {
+                                    this.child(secondary_action(
+                                        &tokens,
+                                        "detail-folder-rescan",
+                                        icons::REFRESH,
+                                        "重新扫描",
+                                        move |app| rescan(app),
+                                    ))
+                                })
                                 .child(secondary_action(
                                     &tokens,
                                     "detail-folder-open",
