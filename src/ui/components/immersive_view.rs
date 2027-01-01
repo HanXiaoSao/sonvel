@@ -245,6 +245,18 @@ impl Render for ImmersiveView {
             rgba(0xEDEFF3FF)
         };
         let np_accent = palette.accent;
+        // 背景模式与亮度：纯色模式用不透明底色覆盖光晕；其余模式按亮度叠加暗/亮遮罩。
+        let (bg_mode, bg_brightness) = {
+            let config = self.config.read(cx);
+            (config.background_mode, config.background_brightness)
+        };
+        let bg_overlay: gpui_kit::Hsla = if bg_mode == crate::base::config::BackgroundMode::Solid {
+            np_bg.into()
+        } else {
+            let alpha = ((1.0 - (bg_brightness.clamp(20.0, 80.0) / 100.0)) * 255.0).round() as u32;
+            let rgb = if is_dark { 0x08090C00 } else { 0xF3F4F700 };
+            gpui_kit::Hsla::from(rgba(rgb | alpha.clamp(16, 204)))
+        };
 
         // ---- 背景：底色 + 斜向暖色 / 紫色光晕 + 两颗光球 + 底部压暗 ----
         let background = div()
@@ -327,7 +339,8 @@ impl Render for ImmersiveView {
                             1.0,
                         ),
                     )),
-            );
+            )
+            .child(div().absolute().top_0().left_0().size_full().bg(bg_overlay));
 
         // ---- 顶栏 62px ----
         let theme_icon = if is_dark {
