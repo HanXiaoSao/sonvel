@@ -211,6 +211,7 @@
 
 ## 10. 变更记录（压缩）
 
+- **2027-01-01（代码第二刀）**：播放底栏改为三栏布局（左 30% 封面 50 + 信息；中 1fr 单按钮模式 + 上一首 / accent 圆形播放键 / 下一首 + 内嵌 3px 进度条与时间码；右 30% 沉浸页 / 队列 / 音量）；`ProgressBarState::render` 改为 20px 居中轨道 + accent 填充、悬停或拖动显示 11px 旋钮，交互与测试约束不变。`cargo fmt / clippy -D warnings / check --all-targets` 通过。
 - **2027-01-01（代码首刀）**：落地原型 A1/A2 基础切片——`Palette` 切换 Ink / Paper + 语义色（coral / blue / gold / violet）、基础字阶与 Segoe UI 回退链、标题栏 52 高（品牌 236 + 返回 + 居中搜索 460 + 沉浸 / 主题 / 设置 + 44×52 窗口按钮）、侧栏 236 / 行高 34 / accent-soft 激活态、播放底栏 88 高与单按钮模式文案「顺序循环 / 单曲循环 / 随机播放」、主内容最大宽 1340。`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --all-targets` 通过（真实窗口验收与测试由项目负责人执行）。其余阶段见 `UI_REDESIGN_TODO.md`。
 - **2027-01-01**：AppUI 原型 v1 定稿并按最新决策修订（移除问候语 / 最近播放入口 / 桌面歌词 / 铃动窗；单按钮播放模式；沉浸页双栏默认 + 仅封面 / 仅歌词 + 右下角设置列表；设置 13 分区；采纳性能预算）。全部文档重写：`README.md`、`DEVELOPMENT_GUIDE.md`、新增 `TECH_SPEC.md` 与 `UI_SPEC.md`、重写 `UI_REDESIGN_TODO.md` 与 `AGENT_REUSE_MAP.md`。
 - **2026-12-23**：代码收口（A-2 列表样式、歌单持久化与歌单页、迁移 v6、清理死字段、精确锁版本）；133 测试。

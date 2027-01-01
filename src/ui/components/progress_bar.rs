@@ -191,44 +191,42 @@ impl ProgressBarState {
         }
     }
 
-    /// 绘制进度层。
+    /// 绘制进度条（AppUI v1：居中 3px 轨道 + accent 填充，悬停/拖动时显滑块）。
     ///
-    /// 常态是一条贴着播放条顶边的细线（与顶边框同宽），鼠标进入后展开成
-    /// 可拖动的进度条并显示滑块；视觉厚度变化不影响下方布局，因为整个
-    /// 进度层是绝对定位的覆盖层。
+    /// 高度固定 20px，轨道垂直居中，可直接放入播放底栏中栏；时间气泡在
+    /// 上方浮出，不改变布局。
     pub(crate) fn render(&self, tokens: &ThemeTokens) -> gpui_kit::Div {
         let value = self.value.clamp(0.0, 1.0) as f32;
         let expanded = self.is_hovered || self.is_dragging;
-        let track_height = if expanded { 4.0 } else { 2.0 };
-        let thumb_size = if self.is_dragging { 14.0 } else { 12.0 };
+        const HEIGHT: f32 = 20.0;
+        let track_height = if expanded { 4.0 } else { 3.0 };
+        let thumb_size = 11.0;
+        let track_top = (HEIGHT - track_height) / 2.0;
+        let track_color = tokens.palette.border_strong;
 
-        // 轨道用前景色压暗，保证明暗主题下都能看出「有一条进度」；
-        // 滑块用前景色并加一圈背景色的环，避免和填充色糊在一起。
-        let track_color = tokens
-            .muted_foreground
-            .opacity(if expanded { 0.35 } else { 0.25 });
         let mut bar = div()
             .relative()
             .w_full()
-            // 视觉仍是贴顶细线，但命中带向下加高，方便点中。
-            .h(px(14.0))
+            .h(px(HEIGHT))
             .child(
                 div()
                     .absolute()
-                    .top_0()
+                    .top(px(track_top))
                     .left_0()
                     .right_0()
                     .h(px(track_height))
+                    .rounded_full()
                     .bg(track_color),
             )
             .child(
                 div()
                     .absolute()
-                    .top_0()
+                    .top(px(track_top))
                     .left_0()
                     .w(relative(value))
                     .h(px(track_height))
-                    .bg(tokens.foreground.opacity(0.75)),
+                    .rounded_full()
+                    .bg(tokens.palette.accent),
             );
 
         if expanded {
@@ -237,12 +235,12 @@ impl ProgressBarState {
                 .child(
                     div()
                         .absolute()
-                        .top(px(track_height / 2.0 - thumb_size / 2.0))
+                        .top(px((HEIGHT - thumb_size) / 2.0))
                         .left(relative(value))
                         .ml(px(-thumb_size / 2.0))
                         .size(px(thumb_size))
                         .rounded_full()
-                        .bg(tokens.foreground),
+                        .bg(tokens.palette.text),
                 )
                 .child(time_bubble(tokens, fraction, self.total));
         }

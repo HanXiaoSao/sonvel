@@ -20,6 +20,7 @@ use crate::ui::components::common::{HoverTracker, IconButtonSpec, icon_button};
 use crate::ui::components::now_playing::cover_art;
 use crate::ui::components::progress_bar::{ProgressBarState, ProgressBarView};
 use crate::ui::context::ThemeTokens;
+use crate::ui::format::format_time;
 use crate::ui::icons;
 use crate::ui::state::{NowPlayingState, PlayMode};
 
@@ -396,8 +397,8 @@ impl Render for PlayerBarView {
         };
         let progress = self.progress.clone();
         let now_playing = self.now_playing.read(cx);
-        // 48px：播放条 88px 高，封面略过一半，与原型比例一致。
-        let cover = cover_art(&self.tokens, now_playing, 48.0);
+        // 50px：播放底栏 88px 高，封面与原型一致。
+        let cover = cover_art(&self.tokens, now_playing, 50.0);
         let play_mode = self.play_mode;
         let playback_available = self.playback_available;
         let on_toggle_play = Arc::clone(&self.on_toggle_play);
@@ -465,7 +466,13 @@ pub(crate) fn player_bar(
 ) -> impl IntoElement {
     let tokens_value = *tokens;
     let text_size = px(13.0 * tokens.font_scale);
-    let sub_size = px(11.0 * tokens.font_scale);
+    let sub_size = px(12.0 * tokens.font_scale);
+    let total_duration = current_track
+        .as_ref()
+        .map_or(Duration::ZERO, |track| track.duration);
+    let position = snapshot.position.min(total_duration);
+    let position_text = format_time(position);
+    let total_text = format_time(total_duration);
     let (title, artist) = match &current_track {
         Some(track) => (track.title.clone(), track.artist.clone()),
         None => (
@@ -498,11 +505,12 @@ pub(crate) fn player_bar(
         .id("enter-immersive")
         .flex()
         .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
+        .gap(px(12.0))
+        .px(px(8.0))
+        .py(px(6.0))
         .rounded(px(10.0))
-        .flex_none()
+        .flex_1()
+        .min_w(px(0.0))
         .cursor_pointer()
         .hover(move |style| style.bg(tokens_value.hover))
         .on_click(move |_, _, app| immersive_for_entry(app))
@@ -511,7 +519,8 @@ pub(crate) fn player_bar(
             div()
                 .flex()
                 .flex_col()
-                .max_w(px(240.0))
+                .flex_1()
+                .min_w(px(0.0))
                 .child(
                     div()
                         .text_size(text_size)
@@ -611,15 +620,10 @@ pub(crate) fn player_bar(
         ));
 
     let controls = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left_0()
-        .right_0()
         .flex()
         .items_center()
         .justify_center()
-        // 左右两组固定等宽（34 + 8 + 34），保证中间的播放键正好落在窗口中心线上。
+        // 左右两组固定等宽（34 + 8 + 34），保证中间的播放键正好落在中栏中心。
         .child(
             div()
                 .flex()
@@ -726,17 +730,74 @@ pub(crate) fn player_bar(
                 .w_full()
                 .flex()
                 .items_center()
-                .px(px(25.0))
-                .gap(px(24.0))
-                .child(now_playing_entry)
-                .child(div().flex_1())
-                .child(queue_button)
-                .child(immersive_button)
-                .child(volume_group)
-                .child(controls),
+                .gap(px(16.0))
+                .px(px(20.0))
+                // 左 30%：封面 + 信息
+                .child(
+                    div()
+                        .w(relative(0.30))
+                        .min_w(px(206.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(now_playing_entry),
+                )
+                // 中 1fr：控制 + 内嵌进度条
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .max_w(px(620.0))
+                        .items_center()
+                        .justify_center()
+                        .gap(px(3.0))
+                        .child(controls)
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(tokens.font_micro())
+                                        .text_color(tokens.palette.text_3)
+                                        .when_some(tokens.font_mono, |this, mono| {
+                                            this.font_family(mono)
+                                        })
+                                        .child(position_text),
+                                )
+                                .child(div().flex_1().min_w(px(0.0)).child(progress))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(tokens.font_micro())
+                                        .text_color(tokens.palette.text_3)
+                                        .when_some(tokens.font_mono, |this, mono| {
+                                            this.font_family(mono)
+                                        })
+                                        .child(total_text),
+                                ),
+                        ),
+                )
+                // 右 30%：沉浸页 / 队列 / 音量
+                .child(
+                    div()
+                        .w(relative(0.30))
+                        .min_w(px(206.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .child(immersive_button)
+                        .child(queue_button)
+                        .child(volume_group),
+                ),
         )
-        // 进度层贴在播放条顶边，常态是一条细线，鼠标进入后展开成可拖动的进度条。
-        .child(div().absolute().top_0().left_0().right_0().child(progress))
 }
 
 /// 横向音量滑块：与进度条同一套拖拽机制（窗口级鼠标捕获）。
@@ -930,22 +991,21 @@ fn play_button(
     div()
         .id("toggle-playback")
         .flex_none()
-        .size(px(38.0))
+        .size(px(40.0))
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
         .cursor_pointer()
-        // 无音频设备时视觉置灰，但保留点击：点了会弹提示说明原因，
-        // 比"点不动又没反馈"更好排查。
+        // 无音频设备时视觉置灰，但保留点击：点了会弹提示说明原因。
         .when(available, |this| {
-            this.bg(tokens.foreground)
-                .text_color(tokens.background)
+            this.bg(tokens.palette.accent)
+                .text_color(tokens.palette.accent_fg)
                 .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         })
         .when(!available, |this| {
-            this.bg(tokens.foreground.opacity(0.12))
-                .text_color(tokens.muted_foreground)
+            this.bg(tokens.palette.text_3.opacity(0.3))
+                .text_color(tokens.palette.text_3)
                 .tooltip(move |window, cx| {
                     Tooltip::new("当前没有可用的音频输出设备").build(window, cx)
                 })
