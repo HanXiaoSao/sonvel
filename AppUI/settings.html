@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>sonvel — 设置</title>
+  <link rel="stylesheet" href="proto.css">
+</head>
+<body data-page="settings">
+<div class="app">
+  <header class="titlebar">
+    <div class="tb-brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+      <div class="brand-name">sonvel<span>.</span></div>
+      <span class="brand-edition">LOCAL</span>
+    </div>
+    <div class="tb-mid">
+      <div class="nav-arrows">
+        <a class="icon-btn" href="index.html" title="返回首页"><svg class="ic"><use href="#i-chevron-left"></use></svg></a>
+        <button class="icon-btn" title="前进" disabled><svg class="ic"><use href="#i-chevron-right"></use></svg></button>
+      </div>
+      <div class="search">
+        <svg class="ic sm"><use href="#i-search"></use></svg>
+        <input type="text" placeholder="搜索设置项…" aria-label="搜索设置">
+        <span class="kbd">Ctrl K</span>
+      </div>
+    </div>
+    <div class="tb-actions">
+      <a class="icon-btn" href="now-playing.html" title="沉浸播放页"><svg class="ic"><use href="#i-monitor-play"></use></svg></a>
+      <button class="icon-btn" data-theme-toggle title="切换到浅色"><svg class="ic"><use href="#i-sun"></use></svg></button>
+      <a class="icon-btn" href="settings.html" title="设置" style="background:var(--accent-soft); color:var(--accent-text)"><svg class="ic"><use href="#i-settings"></use></svg></a>
+      <div class="win-controls">
+        <button class="win-btn" data-action="window" title="最小化"><svg class="ic"><use href="#i-win-min"></use></svg></button>
+        <button class="win-btn" data-action="window" title="最大化"><svg class="ic"><use href="#i-win-max"></use></svg></button>
+        <button class="win-btn close" data-action="window" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <main class="main">
+      <div class="page" style="max-width:1260px">
+        <div class="settings-layout">
+          <!-- Settings nav -->
+          <nav class="settings-nav" aria-label="设置导航">
+            <a class="btn btn-ghost btn-sm" href="index.html" style="justify-content:flex-start; margin-bottom:6px; padding-left:10px"><svg class="ic"><use href="#i-arrow-left"></use></svg>返回音乐库</a>
+
+            <div class="set-group">基础</div>
+            <button class="set-item" data-set="general"><svg class="ic"><use href="#i-settings"></use></svg>常规</button>
+            <button class="set-item active" data-set="appearance"><svg class="ic"><use href="#i-palette"></use></svg>外观</button>
+
+            <div class="set-group">界面</div>
+            <button class="set-item" data-set="sidebar"><svg class="ic"><use href="#i-layout"></use></svg>界面与导航</button>
+            <button class="set-item" data-set="footer"><svg class="ic"><use href="#i-monitor"></use></svg>播放底栏</button>
+            <button class="set-item" data-set="songcard"><svg class="ic"><use href="#i-bell"></use></svg>切歌卡片</button>
+
+            <div class="set-group">声音</div>
+            <button class="set-item" data-set="audio"><svg class="ic"><use href="#i-headphones"></use></svg>音频输出</button>
+            <button class="set-item" data-set="eq"><svg class="ic"><use href="#i-sliders"></use></svg>均衡器</button>
+            <button class="set-item" data-set="shortcuts"><svg class="ic"><use href="#i-keyboard"></use></svg>快捷键</button>
+
+            <div class="set-group">曲库</div>
+            <button class="set-item" data-set="library"><svg class="ic"><use href="#i-database"></use></svg>本地音乐库</button>
+            <button class="set-item" data-set="scan"><svg class="ic"><use href="#i-filter"></use></svg>扫描与归类</button>
+            <button class="set-item" data-set="tools"><svg class="ic"><use href="#i-wrench"></use></svg>工具箱</button>
+            <button class="set-item" data-set="remote"><svg class="ic"><use href="#i-globe"></use></svg>远程与网络</button>
+            <button class="set-item" data-set="about"><svg class="ic"><use href="#i-info"></use></svg>关于</button>
+          </nav>
+
+          <!-- Settings panels -->
+          <div class="settings-panel">
+
+            <!-- 常规 -->
+            <section class="set-panel" data-panel="general">
+              <div class="set-head"><h1>常规</h1><p>启动、关闭、提示与数据维护。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">启动与关闭</div>
+                <div class="set-row"><div class="info"><div class="name">开机自动运行</div><div class="desc">写入当前用户启动项（HKCU\\…\\Run），登录 Windows 后自动打开。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">启动时自动扫描音乐库</div><div class="desc">后台比对目录，仅解析新增或修改过的文件（增量扫描）。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">关闭主窗口时最小化到托盘</div><div class="desc">隐藏窗口到系统托盘，播放继续；从托盘菜单恢复或退出。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">启动时检查更新</div><div class="desc">联网检查新版本（需网络栈；可在关于页手动检查）。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">提示与写入</div>
+                <div class="set-row"><div class="info"><div class="name">切歌提示</div><div class="desc">切歌时显示切歌卡片；与「切歌卡片」页的开关同步。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">修改歌手头像时同步写回音频标签</div><div class="desc">使用 lofty 将头像嵌入该歌手的曲目文件，可能修改原文件。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">数据与缓存</div>
+                <div class="set-row"><div class="info"><div class="name">数据目录</div><div class="desc mono" style="font-size:11.5px">C:\\Users\\Han\\AppData\\Local\\sonvel</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="打开数据目录迁移：下次启动时生效" data-icon="i-folder">更改目录</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">清除缓存</div><div class="desc">缩略图、封面与歌词缓存，共 12.4 MB。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-action="clear-cache">清除</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">重置数据</div><div class="desc">清空曲库数据库、歌单与配置。音乐文件本身不会被删除。</div></div><div class="ctrl"><button class="btn btn-danger btn-sm" data-action="reset-data">重置…</button></div></div>
+              </div>
+            </section>
+
+            <!-- 外观 -->
+            <section class="set-panel active" data-panel="appearance">
+              <div class="set-head"><h1>外观</h1><p>主题、强调色、背景与窗口材质。所有颜色都来自主题令牌，组件不写死颜色。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">主题</div>
+                <div class="set-row" style="align-items:stretch; padding-top:4px">
+                  <div class="theme-grid" style="flex:1">
+                    <div class="theme-card active" data-theme-card="dark">
+                      <div class="tp tp-dark"><div class="tp-side"><div class="tp-line accent"></div><div class="tp-line"></div><div class="tp-line"></div><div class="tp-line"></div></div><div class="tp-main"><div class="tp-block"></div><div class="tp-row"><i></i><i></i><i></i></div></div><div class="tp-bar"></div></div>
+                      <div class="tc-name">深色 · Ink <svg class="ic"><use href="#i-check"></use></svg></div>
+                    </div>
+                    <div class="theme-card" data-theme-card="light">
+                      <div class="tp tp-light"><div class="tp-side"><div class="tp-line accent"></div><div class="tp-line"></div><div class="tp-line"></div><div class="tp-line"></div></div><div class="tp-main"><div class="tp-block"></div><div class="tp-row"><i></i><i></i><i></i></div></div><div class="tp-bar"></div></div>
+                      <div class="tc-name">浅色 · Paper <svg class="ic"><use href="#i-check"></use></svg></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">强调色</div>
+                <div class="set-row">
+                  <div class="info"><div class="name">界面强调色</div><div class="desc">用于主按钮、当前行、进度条与高亮；可跟随自定义取色器。</div></div>
+                  <div class="ctrl">
+                    <div class="swatch-row">
+                      <button class="swatch active" data-accent="lime" style="background:#D6F26B" title="青柠"></button>
+                      <button class="swatch" data-accent="amber" style="background:#FFB35C" title="琥珀"></button>
+                      <button class="swatch" data-accent="sky" style="background:#74C8FF" title="天青"></button>
+                      <button class="swatch" data-accent="violet" style="background:#B79CFF" title="雾紫"></button>
+                      <button class="swatch" data-accent="rose" style="background:#FF8FA3" title="珊瑚粉"></button>
+                      <button class="swatch add" title="自定义颜色"><svg class="ic"><use href="#i-plus"></use></svg></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">背景与材质</div>
+                <div class="set-row" style="align-items:stretch">
+                  <div class="choice-cards" data-choice-group style="flex:1">
+                    <div class="choice-card"><div class="choice-thumb bg-solid-t"></div><div class="cc-name">纯色</div><div class="cc-sub">最省性能</div></div>
+                    <div class="choice-card active"><div class="choice-thumb bg-cover-t"></div><div class="cc-name">封面取色</div><div class="cc-sub">跟随当前曲目</div></div>
+                    <div class="choice-card"><div class="choice-thumb bg-blur-t"></div><div class="cc-name">静态模糊</div><div class="cc-sub">缓存一张模糊图</div></div>
+                    <div class="choice-card"><div class="choice-thumb bg-flow-t"></div><div class="cc-name">动态流光</div><div class="cc-sub">30 fps · 可关</div></div>
+                  </div>
+                </div>
+                <div class="set-row"><div class="info"><div class="name">窗口材质</div><div class="desc">GPUI 原生 WindowBackgroundAppearance；Windows 10 上自动降级为纯色。</div></div><div class="ctrl"><div class="segmented"><button class="active">纯色</button><button>磨砂</button><button>Mica</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">背景模糊度</div><div class="desc">静态模糊模式使用；由 image crate 预模糊后缓存为 RenderImage。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="0" max="40" value="18" data-out="#blurVal" data-fmt="{v} px" style="--pct:45%"><span class="val" id="blurVal">18 px</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">背景亮度</div><div class="desc">以半透明遮罩叠加，保证歌词与文字对比度。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="20" max="80" value="46" data-out="#dimVal" data-fmt="{v}%" style="--pct:43%"><span class="val" id="dimVal">46%</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">自定义背景图片</div><div class="desc">支持 PNG / JPG / WebP；只用于沉浸页与标题栏留白区域。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="选择背景图片文件" data-icon="i-image">选择图片…</button><button class="btn btn-ghost btn-sm" data-toast="已清除自定义背景">清除</button></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">动效</div>
+                <div class="set-row"><div class="info"><div class="name">界面过渡动画</div><div class="desc">页面切换淡入、悬停过渡、队列抽屉与弹层；120–240 ms，统一缓动曲线。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">歌词滚动与逐字动画</div><div class="desc">当前行缩放与滚动缓动；关闭后直接跳转，降低重绘开销。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+              </div>
+            </section>
+
+            <!-- 界面与导航 -->
+            <section class="set-panel" data-panel="sidebar">
+              <div class="set-head"><h1>界面与导航</h1><p>侧栏入口显隐与排序、侧栏宽度、首页模块显示。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">侧栏</div>
+                <div class="set-row"><div class="info"><div class="name">侧栏宽度</div><div class="desc">拖动分隔线或使用滑块调整；范围 200–280 px。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="200" max="280" value="236" data-out="#sbWidthVal" data-fmt="{v} px" style="--pct:45%"><span class="val" id="sbWidthVal">236 px</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">显示本地曲库状态卡片</div><div class="desc">在侧栏底部显示曲目数量、占用空间与扫描入口。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">导航入口 · 拖动排序</div>
+                <div class="set-row"><div class="ctrl"><svg class="ic sm muted"><use href="#i-grip"></use></svg></div><div class="info"><div class="name">首页</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="ctrl"><svg class="ic sm muted"><use href="#i-grip"></use></svg></div><div class="info"><div class="name">我的收藏</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="ctrl"><svg class="ic sm muted"><use href="#i-grip"></use></svg></div><div class="info"><div class="name">专辑 / 歌手 / 流派 / 文件夹</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="ctrl"><svg class="ic sm muted"><use href="#i-grip"></use></svg></div><div class="info"><div class="name">统计</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">首页模块</div>
+                <div class="set-row"><div class="info"><div class="name">编辑精选 Hero</div><div class="desc">展示每周精选歌单，带播放 / 随机播放操作。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">最近添加</div><div class="desc">横向展示最近入库的 5 张专辑。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">最近添加每行数量</div></div><div class="ctrl"><div class="segmented"><button>4</button><button class="active">5</button><button>6</button></div></div></div>
+              </div>
+            </section>
+
+            <!-- 播放底栏 -->
+            <section class="set-panel" data-panel="footer">
+              <div class="set-head"><h1>播放底栏</h1><p>主窗口与沉浸页可以分别配置；封面、信息、按钮顺序、进度条与频谱。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">场景与布局</div>
+                <div class="set-row">
+                  <div class="ctrl"><div class="segmented lg"><button class="active">主窗口</button><button>沉浸页</button></div></div>
+                  <div class="info"></div>
+                  <div class="ctrl"><button class="btn btn-ghost btn-sm" data-toast="已恢复默认布局" data-icon="i-refresh">恢复默认</button></div>
+                </div>
+                <div class="set-row" style="display:block; padding-bottom:18px">
+                  <div class="mini-pb">
+                    <div class="cover art1" data-glyph="夜"></div>
+                    <div class="info">
+                      <div style="display:flex; align-items:center; gap:8px"><span style="font-size:12.5px; font-weight:600">夜航</span><span class="badge gold" style="height:17px; font-size:9.5px">FLAC</span></div>
+                      <div style="font-size:11px; color:var(--text-3)">林深</div>
+                      <div class="bar"><i></i></div>
+                    </div>
+                    <div class="ctrl">
+                      <span class="icon-btn sm"><svg class="ic"><use href="#i-shuffle"></use></svg></span>
+                      <span class="icon-btn sm"><svg class="ic"><use href="#i-prev"></use></svg></span>
+                      <span class="play-dot"><svg class="ic"><use href="#i-pause"></use></svg></span>
+                      <span class="icon-btn sm"><svg class="ic"><use href="#i-next"></use></svg></span>
+                      <span class="wave"><i></i><i></i><i></i><i></i><i></i></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="set-row"><div class="info"><div class="name">两个场景保持一致</div><div class="desc">同步封面形状与旋转、按钮布局、间距和进度条设置。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">封面与信息</div>
+                <div class="set-row"><div class="info"><div class="name">封面形状</div></div><div class="ctrl"><div class="segmented"><button class="active">方形</button><button>圆形</button><button>黑胶</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">播放时旋转封面</div><div class="desc">暂停时停在当前角度（约 24 fps）。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">歌曲信息</div><div class="desc">歌名 / 歌手 / 音质徽章 / 喜欢按钮 / 更多操作。</div></div><div class="ctrl"><div class="segmented"><button class="active">歌名 + 歌手</button><button>歌名</button><button>隐藏</button></div></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">控制与进度</div>
+                <div class="set-row"><div class="info"><div class="name">进度条颜色</div></div><div class="ctrl"><div class="swatch-row"><button class="swatch active" style="background:#D6F26B; width:22px; height:22px"></button><button class="swatch" style="background:#FFB35C; width:22px; height:22px"></button><button class="swatch" style="background:#74C8FF; width:22px; height:22px"></button><button class="swatch" style="background:#F3F5F8; width:22px; height:22px"></button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">按钮间距</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="0" max="16" value="6" data-out="#gapVal" data-fmt="{v} px" style="--pct:37%"><span class="val" id="gapVal">6 px</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">音频频谱</div><div class="desc">在底栏外侧显示 32 段迷你频谱（需要 FFT tap）。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">闲置时隐藏底栏</div><div class="desc">沉浸页 5 秒无操作后淡出，移动鼠标唤回。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+            </section>
+
+            <!-- 切歌卡片 -->
+            <section class="set-panel" data-panel="songcard">
+              <div class="set-head"><h1>切歌卡片</h1><p>切歌时显示当前曲目，可在歌曲结束前预告下一首。</p></div>
+              <div class="set-card" style="padding:16px 18px; display:flex; flex-direction:column; gap:10px">
+                <div class="mini-pb" style="height:68px">
+                  <div class="cover art1" style="width:44px; height:44px; font-size:36px; border-radius:10px" data-glyph="夜"></div>
+                  <div class="info"><div style="font-size:13.5px; font-weight:650">夜航</div><div style="font-size:11.5px; color:var(--text-3); margin-top:2px">林深 · 专辑《夜航》</div></div>
+                  <span class="badge accent">正在播放</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px; padding:0 4px; font-size:12px; color:var(--text-3)">
+                  <svg class="ic sm"><use href="#i-next"></use></svg><span>下一首预告：玻璃海 — 江屿（距结束 20 秒时出现）</span>
+                </div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">行为与外观</div>
+                <div class="set-row"><div class="info"><div class="name">启用切歌卡片</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">歌曲结束前预告下一首</div><div class="desc">单曲循环时不显示预告。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">鼠标悬停在上一首 / 下一首时预览</div><div class="desc">移开后隐藏，仅显示目标曲目信息。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">显示位置</div></div><div class="ctrl"><div class="segmented"><button class="active">右下角</button><button>右上角</button><button>底部居中</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">卡片背景</div></div><div class="ctrl"><div class="swatch-row"><button class="swatch active" style="background:#1B1E25; width:22px; height:22px"></button><button class="swatch" style="background:#2B2238; width:22px; height:22px"></button><button class="swatch" style="background:#D6F26B; width:22px; height:22px"></button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">触发来源</div></div><div class="ctrl"><div class="set-inline"><span class="badge accent">本地播放</span><span class="badge">外部媒体</span><span class="badge">开机首次</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">预览效果</div><div class="desc">立即显示一张切歌卡片，检查位置、尺寸与字号。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="正在发送测试切歌卡片…" data-icon="i-bell">发送测试</button></div></div>
+              </div>
+            </section>
+
+            <!-- 音频输出 -->
+            <section class="set-panel" data-panel="audio">
+              <div class="set-head"><h1>音频输出</h1><p>输出设备、播放衔接与响度处理。更改在下一帧生效，不重建正在播放的队列。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">输出设备</div>
+                <div class="set-row"><div class="info"><div class="name">输出设备</div><div class="desc">拔出或切换设备时自动重建输出流并恢复播放位置。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="选择输出设备：系统默认 / Realtek / 耳机 / 蓝牙" data-icon="i-headphones"><span class="dot"></span>系统默认 · 扬声器 (Realtek) · 48 kHz</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">独占模式（WASAPI Exclusive）<span class="badge violet" style="margin-left:6px">进阶</span></div><div class="desc">绕过系统混音器；需要原生 WASAPI 实现与格式协商，默认关闭。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">播放衔接</div>
+                <div class="set-row"><div class="info"><div class="name">淡入淡出</div><div class="desc">播放、暂停与切歌时的短增益过渡。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">交叉淡化时长</div><div class="desc">上一首结束前与新曲交叠淡入（双源混音）。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="0" max="12" step="0.5" value="4" data-out="#xfVal" data-fmt="{v} s" style="--pct:33%"><span class="val" id="xfVal">4 s</span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">歌曲间隔</div><div class="desc">自动切歌之间插入的静音时长；设为 0 即无缝播放。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="0" max="8" step="0.5" value="0" data-out="#gapTrackVal" data-fmt="{v} s" style="--pct:0%"><span class="val" id="gapTrackVal">0 s</span></div></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">响度与声道</div>
+                <div class="set-row"><div class="info"><div class="name">音量归一化</div><div class="desc">读取 ReplayGain 标签；无标签时保持原音量（可选离线分析）。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="归一化模式：关闭 / 音轨 / 专辑 / 目标响度" data-icon="i-sliders">ReplayGain · 音轨</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">峰值保护</div><div class="desc">增益后做软限幅，避免削波。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">声道平衡</div><div class="desc">左右平衡可在 -1.0 ～ +1.0 间调整；另提供单声道下混。</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="-100" max="100" value="0" data-out="#panVal" data-fmt="{v}" style="--pct:50%"><span class="val" id="panVal">0</span></div></div></div>
+              </div>
+            </section>
+
+            <!-- 均衡器 -->
+            <section class="set-panel" data-panel="eq">
+              <div class="set-head"><h1>均衡器</h1><p>10 段图示均衡器，±12 dB；在 rodio 解码链上以 Biquad 实时处理，不重建播放。</p></div>
+              <div class="set-card">
+                <div class="eq-wrap">
+                  <div class="eq-head">
+                    <div style="display:flex; align-items:center; gap:12px"><span class="switch on" title="启用均衡器"></span><span style="font-size:13.5px; font-weight:650">10 段均衡器</span><span class="badge accent">实时生效</span></div>
+                    <div class="eq-presets">
+                      <button class="chip" data-eq-preset="flat">均衡</button>
+                      <button class="chip active" data-eq-preset="pop">流行</button>
+                      <button class="chip" data-eq-preset="rock">摇滚</button>
+                      <button class="chip" data-eq-preset="vocal">人声</button>
+                      <button class="chip" data-eq-preset="bass">低音</button>
+                      <button class="chip" data-eq-preset="night">夜间</button>
+                    </div>
+                  </div>
+                  <div class="eq-bands">
+                    <div class="eq-band"><div class="eq-val">-1</div><div class="eq-track" data-value="-1"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">31</div></div>
+                    <div class="eq-band"><div class="eq-val">+1</div><div class="eq-track" data-value="1"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">62</div></div>
+                    <div class="eq-band"><div class="eq-val">+3</div><div class="eq-track" data-value="3"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">125</div></div>
+                    <div class="eq-band"><div class="eq-val">+4</div><div class="eq-track" data-value="4"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">250</div></div>
+                    <div class="eq-band"><div class="eq-val">+2</div><div class="eq-track" data-value="2"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">500</div></div>
+                    <div class="eq-band"><div class="eq-val">0</div><div class="eq-track" data-value="0"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">1k</div></div>
+                    <div class="eq-band"><div class="eq-val">-1</div><div class="eq-track" data-value="-1"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">2k</div></div>
+                    <div class="eq-band"><div class="eq-val">-1</div><div class="eq-track" data-value="-1"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">4k</div></div>
+                    <div class="eq-band"><div class="eq-val">+1</div><div class="eq-track" data-value="1"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">8k</div></div>
+                    <div class="eq-band"><div class="eq-val">+2</div><div class="eq-track" data-value="2"><div class="eq-fill"></div><div class="eq-thumb"></div></div><div class="eq-hz">16k</div></div>
+                  </div>
+                  <div class="eq-foot">
+                    <div class="eq-legend"><span><span class="eq-dot"></span>拖动滑块调整</span><span>双击归零</span><span>0 dB 为中位线</span></div>
+                    <button class="btn btn-secondary btn-sm" data-toast="已保存为自定义预设" data-icon="i-plus">保存为预设…</button>
+                  </div>
+                </div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">可视化</div>
+                <div class="set-row"><div class="info"><div class="name">音频频谱</div><div class="desc">从输出链 tap 采样 → 手写 FFT → 30 fps 柱状图，显示在底栏或沉浸页。</div></div><div class="ctrl"><div class="segmented"><button class="active">底栏</button><button>沉浸页</button><button>关闭</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">均衡器面板快捷入口</div><div class="desc">在播放底栏显示均衡器按钮，点击弹出精简面板。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+              </div>
+            </section>
+
+            <!-- 快捷键 -->
+            <section class="set-panel" data-panel="shortcuts">
+              <div class="set-head"><h1>快捷键</h1><p>应用内与全局双轨快捷键；保存前自动预检冲突。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">开关</div>
+                <div class="set-row"><div class="info"><div class="name">启用窗口内快捷键</div><div class="desc">关闭后不再响应当前窗口内的所有快捷键。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">启用全局快捷键</div><div class="desc">开启后在后台也可响应下方设置的全局组合键。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">使用系统媒体键</div><div class="desc">播放/暂停、上一首、下一首等系统媒体键入口。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+              </div>
+              <div class="set-card" style="padding-top:2px">
+                <div class="set-card-title">窗口内快捷键</div>
+                <div class="krow"><div class="kname">播放 / 暂停</div><div class="kkeys"><span class="kbd">Space</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">上一首</div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">←</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">下一首</div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">→</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">快退 / 快进 5 秒</div><div class="kkeys"><span class="kbd">←</span><span class="kbd">→</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">音量加 / 减</div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">↑</span><span class="kbd">↓</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">全局搜索</div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">K</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div class="kname">进入 / 退出沉浸页</div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">F</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+              </div>
+              <div class="set-card" style="padding-top:2px">
+                <div class="set-card-title" style="justify-content:space-between"><span>全局快捷键</span><button class="link-btn" style="color:var(--danger)" data-toast="已清空全部全局快捷键" data-icon="i-trash">清空全部</button></div>
+                <div class="krow"><div><div class="kname">播放 / 暂停</div><div class="kdesc">默认热键</div></div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">Space</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div><div class="kname">上一首</div><div class="kdesc">默认热键</div></div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">←</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div><div class="kname">下一首</div><div class="kdesc">默认热键</div></div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">→</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+                <div class="krow"><div><div class="kname">显示 / 隐藏主窗口</div><div class="kdesc">用户自定义</div></div><div class="kkeys"><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">S</span></div><button class="icon-btn sm" title="修改" data-toast="按下新组合键…" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg></button></div>
+              </div>
+              <div class="hint-box"><svg class="ic"><use href="#i-info"></use></svg><span>全局热键至少由三个按键组成；注册失败会在快捷键页就地提示，不会占用系统组合键。</span></div>
+            </section>
+
+            <!-- 本地音乐库 -->
+            <section class="set-panel" data-panel="library">
+              <div class="set-head"><h1>本地音乐库</h1><p>支持添加多个音乐目录；不可访问的目录保留已有曲目记录。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">音乐目录</div>
+                <div class="set-row">
+                  <div class="folder-icon"><svg class="ic"><use href="#i-folder"></use></svg></div>
+                  <div class="info"><div class="name">D:\Music\华语流行</div><div class="desc">842 首 · 9.6 GB · 上次扫描 2 小时前</div></div>
+                  <div class="ctrl"><span class="badge accent">主目录</span><button class="btn btn-ghost btn-sm" data-toast="移除目录不会删除音乐文件" data-icon="i-x">移除</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="folder-icon blue"><svg class="ic"><use href="#i-folder"></use></svg></div>
+                  <div class="info"><div class="name">D:\Music\欧美精选</div><div class="desc">516 首 · 6.2 GB · 上次扫描 2 小时前</div></div>
+                  <div class="ctrl"><button class="btn btn-ghost btn-sm" data-toast="移除目录不会删除音乐文件" data-icon="i-x">移除</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="folder-icon coral"><svg class="ic"><use href="#i-folder"></use></svg></div>
+                  <div class="info"><div class="name">E:\Hi-Res\无损收藏</div><div class="desc">654 首 · 8.1 GB · 上次扫描 20 分钟前</div></div>
+                  <div class="ctrl"><span class="badge gold">无损</span><button class="btn btn-ghost btn-sm" data-toast="移除目录不会删除音乐文件" data-icon="i-x">移除</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="folder-icon"><svg class="ic"><use href="#i-folder"></use></svg></div>
+                  <div class="info"><div class="name">C:\Users\Han\Music\Podcast</div><div class="desc">158 首 · 0.6 GB · 设备暂时不可访问，记录已保留</div></div>
+                  <div class="ctrl"><span class="badge coral">不可访问</span><button class="icon-btn sm" title="重试" data-toast="正在重试访问目录" data-icon="i-refresh"><svg class="ic"><use href="#i-refresh"></use></svg></button></div>
+                </div>
+              </div>
+              <div class="set-card" style="padding:16px 18px; display:flex; align-items:center; gap:12px">
+                <button class="btn btn-primary btn-sm" data-toast="选择要添加的音乐文件夹（可一次多选）" data-icon="i-plus"><svg class="ic"><use href="#i-plus"></use></svg>添加音乐文件夹</button>
+                <button class="btn btn-secondary btn-sm" data-toast="已开始扫描全部音乐目录" data-icon="i-refresh"><svg class="ic"><use href="#i-refresh"></use></svg>立即扫描</button>
+                <span class="muted" style="font-size:12px">也可以直接把文件夹拖进窗口</span>
+              </div>
+            </section>
+
+            <!-- 扫描与归类 -->
+            <section class="set-panel" data-panel="scan">
+              <div class="set-head"><h1>扫描与归类</h1><p>扫描范围、短音频过滤、文件夹封面优先级与艺术家归类规则。</p></div>
+              <div class="set-card">
+                <div class="set-card-title">扫描</div>
+                <div class="set-row"><div class="info"><div class="name">包含子文件夹</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">排除短音频</div><div class="desc">低于指定秒数的音频不加入曲库；0 表示关闭。</div></div><div class="ctrl"><div class="set-inline"><span class="switch on"></span><div class="slider-cell" style="width:180px"><input class="range always" type="range" min="0" max="120" step="5" value="30" data-out="#shortVal" data-fmt="{v} 秒" style="--pct:25%"><span class="val" id="shortVal">30 秒</span></div></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">优先使用文件夹封面</div><div class="desc">同目录下的 cover / folder / front 图片优先于内嵌封面。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">排除目录</div><div class="desc">扫描时跳过这些文件夹名称。</div></div><div class="ctrl"><div class="chip-row"><span class="chip solid">$RECYCLE.BIN</span><span class="chip solid">.git</span><span class="chip solid">@eaDir</span><button class="chip" data-toast="添加排除目录" data-icon="i-plus"><svg class="ic"><use href="#i-plus"></use></svg>添加</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">收录格式</div></div><div class="ctrl"><div class="chip-row"><span class="badge gold">FLAC</span><span class="badge">MP3</span><span class="badge">M4A</span><span class="badge">OGG</span><span class="badge">WAV</span><span class="badge">OPUS</span><span class="badge">AAC</span><span class="badge">WMA</span><span class="badge">APE</span></div></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">艺术家归类规则</div>
+                <div class="set-row"><div class="info"><div class="name">拆分多歌手</div><div class="desc">按分隔符把「艺人 A / 艺人 B」拆成两位歌手参与聚合。</div></div><div class="ctrl"><span class="switch on"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">分隔符</div></div><div class="ctrl"><div class="chip-row"><span class="chip active">、</span><span class="chip active"> / </span><span class="chip active"> &amp; </span><span class="chip"> feat. </span><span class="chip"> × </span></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">合辑归类</div><div class="desc">专辑歌手为 Various Artists / 群星时，多歌手项目归入「群星」。</div></div><div class="ctrl"><span class="badge">群星</span></div></div>
+                <div class="set-row"><div class="info"><div class="name">规则预览</div><div class="desc mono" style="font-size:11.5px">江屿 / 林深 → 江屿、林深　·　NORA feat. 陈默 → NORA、陈默</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="已按新规则重新归类曲库（后台进行）" data-icon="i-refresh">重新归类</button></div></div>
+              </div>
+            </section>
+
+            <!-- 工具箱 -->
+            <section class="set-panel" data-panel="tools">
+              <div class="set-head"><h1>工具箱</h1><p>批量重命名歌曲文件、外部标签工具，以及重复歌曲清理。</p></div>
+              <div class="tool-tabs segmented">
+                <button class="active" data-tool="rename"><svg class="ic"><use href="#i-edit"></use></svg>歌曲文件整理</button>
+                <button data-tool="duplicates"><svg class="ic"><use href="#i-copy"></use></svg>重复歌曲</button>
+              </div>
+
+              <div class="tool-panel active" data-tool-panel="rename">
+                <div class="set-card">
+                  <div class="set-card-title">批量重命名</div>
+                  <div class="set-row"><div class="info"><div class="name">命名模板</div><div class="desc">变量：{artist} {title} {album} {track} {year} {bitrate}</div></div><div class="ctrl"><div class="input sm" style="width:280px"><input type="text" value="{artist} - {title}" aria-label="命名模板"></div></div></div>
+                  <div class="set-row"><div class="info"><div class="name">整理范围</div><div class="desc">当前筛选结果：28 首歌曲 · 包含子文件夹 · 保持原目录结构。</div></div><div class="ctrl"><div class="set-inline"><span class="switch on" title="包含子文件夹"></span><button class="btn btn-secondary btn-sm" data-toast="选择目标目录" data-icon="i-folder">同目录</button></div></div></div>
+                  <div class="set-row" style="display:block">
+                    <div class="rename-preview" style="margin-top:4px">
+                      <div class="rename-row"><span class="old">01 - 夜航.flac</span><span class="arrow"><svg class="ic sm"><use href="#i-arrow-right"></use></svg></span><span class="new">林深 - 夜航.flac</span></div>
+                      <div class="rename-row"><span class="old">02 - 玻璃海.flac</span><span class="arrow"><svg class="ic sm"><use href="#i-arrow-right"></use></svg></span><span class="new">江屿 - 玻璃海.flac</span></div>
+                      <div class="rename-row"><span class="old">03 - 霓虹雨.mp3</span><span class="arrow"><svg class="ic sm"><use href="#i-arrow-right"></use></svg></span><span class="new">未眠乐队 - 霓虹雨.mp3</span></div>
+                      <div class="rename-row"><span class="old">04 - 星际邮差.flac</span><span class="arrow"><svg class="ic sm"><use href="#i-arrow-right"></use></svg></span><span class="new">NORA - 星际邮差.flac</span></div>
+                    </div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; gap:10px">
+                      <span class="muted" style="font-size:11.5px">已预览 28 项 · 0 个冲突 · 重命名后可撤销</span>
+                      <div style="display:flex; gap:8px"><button class="btn btn-ghost btn-sm" data-toast="已撤销上次重命名" data-icon="i-refresh">撤销上次</button><button class="btn btn-primary btn-sm" data-toast="已重命名 28 个文件并更新曲库路径" data-icon="i-check">应用重命名</button></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="set-card">
+                  <div class="set-card-title">外部工具</div>
+                  <div class="set-row"><div class="info"><div class="name">MusicTag</div><div class="desc">配置后可打开当前文件夹或勾选歌曲，批量抓取标签信息。</div></div><div class="ctrl"><span class="badge">未配置</span><button class="btn btn-secondary btn-sm" data-toast="选择 MusicTag 可执行文件" data-icon="i-folder">选择程序…</button></div></div>
+                  <div class="set-row"><div class="info"><div class="name">LDDC</div><div class="desc">用 LDDC 获取歌词，完成后自动重新加载同名歌词文件。</div></div><div class="ctrl"><span class="badge">未配置</span><button class="btn btn-secondary btn-sm" data-toast="选择 LDDC 可执行文件" data-icon="i-folder">选择程序…</button></div></div>
+                </div>
+              </div>
+
+              <div class="tool-panel" data-tool-panel="duplicates">
+                <div class="set-card">
+                  <div class="set-card-title">重复歌曲扫描</div>
+                  <div class="set-row"><div class="info"><div class="name">匹配规则</div><div class="desc">歌名 + 歌手相同，或文件名相同；时长差 ≤ 3 秒；最终用文件内容哈希确认。</div></div><div class="ctrl"><div class="set-inline"><span class="switch on" title="歌名+歌手"></span><span class="switch" title="文件名"></span><span class="switch on" title="哈希"></span></div></div></div>
+                  <div class="set-row"><div class="info"><div class="name">时长容差</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="0" max="10" value="3" data-out="#dupTolVal" data-fmt="{v} 秒" style="--pct:30%"><span class="val" id="dupTolVal">3 秒</span></div></div></div>
+                  <div class="set-row"><div class="info"><div class="name">扫描范围</div></div><div class="ctrl"><div class="segmented"><button class="active">整个曲库</button><button>当前文件夹</button><button>选定歌单</button></div></div></div>
+                  <div class="set-row"><div class="info"><div class="name">操作</div></div><div class="ctrl"><button class="btn btn-primary btn-sm" data-toast="扫描完成：发现 6 组重复歌曲，共 11 个文件，可释放约 142 MB" data-icon="i-search">开始扫描</button></div></div>
+                </div>
+                <div class="set-card">
+                  <div class="set-card-title">扫描结果示例 · 发现 6 组</div>
+                  <div class="rename-preview">
+                    <div class="rename-row" style="align-items:flex-start; flex-direction:column; gap:8px; padding:12px 14px">
+                      <div style="display:flex; align-items:center; gap:8px; width:100%"><span class="checkbox on"><svg class="ic"><use href="#i-check"></use></svg></span><b style="font-size:13px; flex:1">夜航 — 林深</b><span class="badge danger">2 个文件</span></div>
+                      <div style="width:100%; padding-left:26px; display:flex; flex-direction:column; gap:6px">
+                        <div style="display:flex; align-items:center; gap:8px; font-size:12px"><span class="mono new" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">D:\Music\华语流行\林深\夜航.flac</span><span class="badge gold">FLAC</span><span class="muted">34.2 MB</span><button class="link-btn" data-toast="正在试听" data-icon="i-play" style="padding:2px 6px">试听</button></div>
+                        <div style="display:flex; align-items:center; gap:8px; font-size:12px"><span class="checkbox"><svg class="ic"><use href="#i-check"></use></svg></span><span class="mono old" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">D:\Downloads\夜航 (1).flac</span><span class="badge gold">FLAC</span><span class="muted">34.2 MB · 哈希一致</span><button class="link-btn" data-toast="正在试听" data-icon="i-play" style="padding:2px 6px">试听</button></div>
+                      </div>
+                    </div>
+                    <div class="rename-row" style="align-items:center; gap:10px; padding:12px 14px">
+                      <span class="checkbox"><svg class="ic"><use href="#i-check"></use></svg></span><b style="font-size:13px; flex:1">玻璃海 — 江屿</b><span class="badge danger">2 个文件</span><span class="muted" style="font-size:11.5px">FLAC 与 MP3 · 将保留无损</span>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; gap:10px">
+                    <span class="muted" style="font-size:11.5px">删除操作会进入回收站，可恢复；勾选项会二次确认。</span>
+                    <button class="btn btn-danger btn-sm" data-toast="已将所选 5 个文件移到回收站" data-icon="i-trash">删除所选（回收站）</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 远程与网络 -->
+            <section class="set-panel" data-panel="remote">
+              <div class="set-head"><h1>远程与网络</h1><p>WebDAV 远程音乐库、在线歌词与更新检查。需要网络栈，建议后续以独立阶段实现。</p></div>
+              <div class="hint-box"><svg class="ic"><use href="#i-info"></use></svg><span>这些能力需要在现有依赖外引入 HTTP / XML / 凭据保护（<b>ureq 或 reqwest、quick-xml、DPAPI 或 keyring</b>），并遵循精确锁版本；默认保持关闭。</span></div>
+              <div class="set-card">
+                <div class="set-card-title">WebDAV 远程音乐库</div>
+                <div class="set-row"><div class="info"><div class="name">启用远程音乐库</div><div class="desc">扫描远程目录并按需缓存到本地播放，离线时保留已有记录。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+                <div class="set-row"><div class="info"><div class="name">我的 NAS</div><div class="desc mono" style="font-size:11.5px">https://nas.local/music · 已缓存 128 首 · 上次同步 1 小时前</div></div><div class="ctrl"><span class="badge accent">已连接</span><button class="btn btn-secondary btn-sm" data-toast="正在测试连接…" data-icon="i-refresh">测试</button><button class="btn btn-secondary btn-sm" data-toast="已开始同步远程曲库" data-icon="i-download">同步</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">添加远程源</div><div class="desc">凭据保存到 Windows 凭据管理器（DPAPI 保护），不写入配置文件。</div></div><div class="ctrl"><button class="btn btn-secondary btn-sm" data-toast="添加 WebDAV 源：地址 / 用户名 / 密码" data-icon="i-plus">添加 WebDAV 源…</button></div></div>
+                <div class="set-row"><div class="info"><div class="name">本地缓存上限</div></div><div class="ctrl"><div class="slider-cell"><input class="range always" type="range" min="1" max="50" value="8" data-out="#cacheVal" data-fmt="{v} GB" style="--pct:14%"><span class="val" id="cacheVal">8 GB</span></div></div></div>
+              </div>
+              <div class="set-card">
+                <div class="set-card-title">在线歌词与更新</div>
+                <div class="set-row"><div class="info"><div class="name">在线歌词搜索</div><div class="desc">本地没有歌词时从公开来源检索候选，可保存为 .lrc 或写回标签。</div></div><div class="ctrl"><div class="segmented"><button class="active">关闭</button><button>LRCLIB</button><button>手动搜索</button></div></div></div>
+                <div class="set-row"><div class="info"><div class="name">启动时检查更新</div><div class="desc">版本比较、下载安装器与校验；需要发布渠道配合。</div></div><div class="ctrl"><span class="switch"></span></div></div>
+              </div>
+            </section>
+
+            <!-- 关于 -->
+            <section class="set-panel" data-panel="about">
+              <div class="set-head"><h1>关于</h1><p>本地音乐播放器 · 纯 Rust · 无 WebView。</p></div>
+              <div class="set-card">
+                <div class="about-card">
+                  <div class="about-mark"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+                  <div style="flex:1">
+                    <div class="about-name">sonvel</div>
+                    <div class="about-sub">0.1.0-draft · GPUI 原型 · MIT License</div>
+                    <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap">
+                      <button class="btn btn-secondary btn-sm" data-toast="打开 GitHub 仓库" data-icon="i-external">GitHub</button>
+                      <button class="btn btn-secondary btn-sm" data-toast="检查更新（需要网络）" data-icon="i-refresh">检查更新</button>
+                      <button class="btn btn-ghost btn-sm" data-toast="打开官网 / 文档" data-icon="i-globe">官网</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="set-card">
+                <div class="set-row"><div class="info"><div class="name">技术栈</div></div><div class="ctrl"><span class="badge">Rust 2024</span><span class="badge">gpui-kit 0.11</span><span class="badge">rodio 0.21</span><span class="badge">lofty 0.25</span><span class="badge">SQLite</span></div></div>
+                <div class="set-row"><div class="info"><div class="name">界面渲染</div></div><div class="ctrl"><span class="badge accent">GPUI 自绘 · DirectX</span><span class="badge">无 WebView</span></div></div>
+                <div class="set-row"><div class="info"><div class="name">设计系统</div></div><div class="ctrl"><a class="btn btn-secondary btn-sm" href="spec.html" data-icon="i-layout">查看设计规范</a></div></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <footer class="playerbar">
+    <div class="pb-left">
+      <div class="pb-cover-wrap">
+        <div class="cover art1" data-glyph="夜"></div>
+        <a class="pb-cover-btn" href="now-playing.html" title="打开沉浸播放页"><svg class="ic"><use href="#i-expand"></use></svg></a>
+      </div>
+      <div class="pb-meta"><div class="pb-title">夜航</div><div class="pb-artist">林深</div></div>
+      <button class="icon-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button>
+    </div>
+    <div class="pb-center">
+      <div class="pb-controls">
+        <button class="icon-btn" data-action="prev" title="上一首"><svg class="ic"><use href="#i-prev"></use></svg></button>
+        <button class="pb-play" title="播放 / 暂停"><svg class="ic"><use href="#i-pause"></use></svg></button>
+        <button class="icon-btn" data-action="next" title="下一首"><svg class="ic"><use href="#i-next"></use></svg></button>
+        <button class="icon-btn pb-mode" data-action="mode" title="顺序循环"><svg class="ic"><use href="#i-repeat"></use></svg><span class="badge-dot" style="display:none">1</span></button>
+      </div>
+      <div class="pb-progress">
+        <span class="pb-time pb-cur">1:24</span>
+        <input class="range" type="range" min="0" max="100" value="38" aria-label="播放进度" style="--pct:38%">
+        <span class="pb-time right pb-dur">3:42</span>
+      </div>
+    </div>
+    <div class="pb-right">
+      <a class="icon-btn" href="now-playing.html" title="沉浸播放页"><svg class="ic"><use href="#i-monitor-play"></use></svg></a>
+      <button class="icon-btn" data-toast="打开均衡器面板" data-icon="i-sliders" title="均衡器"><svg class="ic"><use href="#i-sliders"></use></svg></button>
+      <button class="icon-btn queue-btn" data-action="toggle-queue" title="播放队列"><svg class="ic"><use href="#i-queue"></use></svg></button>
+      <div class="volume-wrap">
+        <button class="icon-btn sm" data-action="volume-mute" title="静音"><svg class="ic"><use href="#i-volume"></use></svg></button>
+        <input class="range" type="range" min="0" max="100" value="65" data-volume aria-label="音量" style="--pct:65%">
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="queue-drawer" id="queueDrawer" aria-label="播放队列">
+  <div class="q-head">
+    <div class="q-head-top">
+      <div class="q-title">播放队列 <span>接下来 7 首</span></div>
+      <button class="icon-btn sm" data-action="close-queue" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-actions">
+      <button class="btn btn-ghost btn-sm" data-action="clear-queue"><svg class="ic"><use href="#i-trash"></use></svg>清空</button>
+      <button class="btn btn-secondary btn-sm" data-action="save-queue"><svg class="ic"><use href="#i-plus"></use></svg>保存为歌单</button>
+    </div>
+  </div>
+  <div class="q-list">
+    <div class="q-row current" data-title="夜航"><span class="q-idx"><svg class="ic xs"><use href="#i-play"></use></svg></span><div class="q-main"><div class="q-name">夜航</div><div class="q-artist">林深</div></div><span class="q-dur">3:42</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="玻璃海"><span class="q-idx">2</span><div class="q-main"><div class="q-name">玻璃海</div><div class="q-artist">江屿</div></div><span class="q-dur">4:05</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="霓虹雨"><span class="q-idx">3</span><div class="q-main"><div class="q-name">霓虹雨</div><div class="q-artist">未眠乐队</div></div><span class="q-dur">3:18</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+  </div>
+  <div class="q-foot"><span class="muted" style="font-size:11.5px">队列共 3 首 · 11 分钟</span><span class="muted" style="font-size:11.5px; display:flex; align-items:center; gap:5px"><svg class="ic xs"><use href="#i-grip"></use></svg>拖拽可排序</span></div>
+</aside>
+
+<div class="toast-stack" id="toastStack"></div>
+
+<script src="icons.js"></script>
+<script src="proto.js"></script>
+</body>
+</html>

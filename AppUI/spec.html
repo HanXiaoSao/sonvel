@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>sonvel — 设计规范</title>
+  <link rel="stylesheet" href="proto.css">
+</head>
+<body data-page="spec">
+<div class="app">
+  <header class="titlebar">
+    <div class="tb-brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+      <div class="brand-name">sonvel<span>.</span></div>
+      <span class="brand-edition">SPEC</span>
+    </div>
+    <div class="tb-mid">
+      <div class="nav-arrows">
+        <a class="icon-btn" href="index.html" title="返回原型首页"><svg class="ic"><use href="#i-chevron-left"></use></svg></a>
+      </div>
+      <div class="search">
+        <svg class="ic sm"><use href="#i-search"></use></svg>
+        <input type="text" placeholder="搜索设计规范…" aria-label="搜索规范">
+        <span class="kbd">Ctrl K</span>
+      </div>
+    </div>
+    <div class="tb-actions">
+      <a class="icon-btn" href="index.html" title="应用首页"><svg class="ic"><use href="#i-home"></use></svg></a>
+      <button class="icon-btn" data-theme-toggle title="切换到浅色"><svg class="ic"><use href="#i-sun"></use></svg></button>
+      <a class="icon-btn" href="settings.html" title="设置原型"><svg class="ic"><use href="#i-settings"></use></svg></a>
+      <div class="win-controls">
+        <button class="win-btn" data-action="window" title="最小化"><svg class="ic"><use href="#i-win-min"></use></svg></button>
+        <button class="win-btn" data-action="window" title="最大化"><svg class="ic"><use href="#i-win-max"></use></svg></button>
+        <button class="win-btn close" data-action="window" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <main class="main">
+      <div class="page" style="max-width:1320px">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">Design System · v1</div>
+            <h1 class="page-title">sonvel 设计规范</h1>
+            <p class="page-sub">面向 GPUI 技术栈的界面语言：数据与状态决定界面，所有视觉效果都能落到 GPUI 原语或现有 crate。</p>
+          </div>
+          <div class="head-actions">
+            <a class="btn btn-secondary btn-sm" href="now-playing.html"><svg class="ic"><use href="#i-monitor-play"></use></svg>沉浸页</a>
+            <a class="btn btn-primary btn-sm" href="index.html"><svg class="ic"><use href="#i-home"></use></svg>打开原型</a>
+          </div>
+        </div>
+
+        <div class="spec-links">
+          <a class="pill-link" href="index.html"><svg class="ic"><use href="#i-home"></use></svg>首页</a>
+          <a class="pill-link" href="library.html"><svg class="ic"><use href="#i-disc"></use></svg>资料库</a>
+          <a class="pill-link" href="playlist.html"><svg class="ic"><use href="#i-list"></use></svg>歌单详情</a>
+          <a class="pill-link" href="now-playing.html"><svg class="ic"><use href="#i-monitor-play"></use></svg>沉浸播放页</a>
+          <a class="pill-link" href="settings.html"><svg class="ic"><use href="#i-settings"></use></svg>设置（13 分区）</a>
+          <a class="pill-link" href="album.html"><svg class="ic"><use href="#i-disc"></use></svg>专辑详情</a>
+          <a class="pill-link" href="artist.html"><svg class="ic"><use href="#i-user"></use></svg>歌手详情</a>
+          <a class="pill-link" href="genre.html"><svg class="ic"><use href="#i-genre"></use></svg>流派详情</a>
+          <a class="pill-link" href="folder.html"><svg class="ic"><use href="#i-folder"></use></svg>文件夹详情</a>
+        </div>
+
+        <div class="spec-layout">
+          <nav class="spec-toc" aria-label="规范目录">
+            <div class="st-group">基础</div>
+            <a href="#principles" class="active">01 设计原则</a>
+            <a href="#tokens">02 颜色令牌</a>
+            <a href="#type">03 字体与字阶</a>
+            <a href="#space">04 间距 / 圆角 / 阴影</a>
+            <div class="st-group">系统</div>
+            <a href="#layout">05 布局与尺寸</a>
+            <a href="#components">06 组件与状态</a>
+            <a href="#motion">07 动效规范</a>
+            <div class="st-group">落地</div>
+            <a href="#pages">08 页面地图</a>
+            <a href="#gpui">09 GPUI 实现映射</a>
+            <a href="#features">10 功能覆盖</a>
+            <a href="#a11y">11 可访问性与验收</a>
+            <a href="#perf">12 性能预算</a>
+          </nav>
+
+          <div class="spec-content">
+            <!-- 01 -->
+            <section class="spec-section" id="principles">
+              <h2><span class="num">01</span>设计原则与可实现性边界</h2>
+              <p>这套原型不追求“浏览器里最好看”，而是追求<strong style="color:var(--text)">「在 GPUI + 现有依赖上能 1:1 复现」</strong>：可以用 <code>linear_gradient</code>、纯色半透明圆、<code>box_shadow</code>、圆角、<code>rotate/scale/translate</code>、<code>opacity</code> 与 2D 动画实现，不依赖 WebView、不依赖自定义 shader。</p>
+              <ul>
+                <li><b>内容优先：</b>封面、歌曲、歌词是视觉主体；容器用低对比描边与层级而非重阴影堆叠。</li>
+                <li><b>一个强调色：</b>青柠色只用于主操作、进度、当前行与高亮；其余状态用中性色和语义色（珊瑚、蓝、金、紫）。</li>
+                <li><b>层级靠明度：</b>背景 → 侧栏 → 卡片 → 浮层逐级提亮；每层 1px 描边，不依赖背景模糊。</li>
+                <li><b>所有尺寸集中：</b>颜色与几何来自令牌；组件只接收 <code>ThemeTokens</code> 与布局参数，不在组件内写死数值。</li>
+                <li><b>状态可预期：</b>默认 / 悬停 / 按下 / 选中 / 禁用 / 正在播放 / 拖拽 / 聚焦八种状态都有明确视觉，禁用统一 40% 不透明度。</li>
+              </ul>
+              <h3>范围约定（本版已确定）</h3>
+              <ul>
+                <li><b>明确不做：</b>桌面歌词（悬浮歌词窗、锁定穿透、桌面歌词样式）与铃动窗（任务栏停靠播放器）。相关设置入口、快捷键与文档说明已全部移除。</li>
+                <li><b>已移除：</b>首页“晚上好”式问候标题改为中性的「发现音乐」；最近播放相关入口与页面不在此版原型。若后续恢复，按约定纳入「设置 › 界面与导航」的显示 / 隐藏开关，不默认占用导航。</li>
+                <li><b>播放模式：</b>顺序循环 / 单曲循环 / 随机播放收拢为播放栏与沉浸页上的<b>单个循环按钮</b>，点击依次切换，不再单独摆一个随机播放按钮。</li>
+                <li><b>沉浸页：</b>默认「专辑 + 歌词」左右两栏对齐；可选「仅显示封面」与「仅显示歌词」。顶部只保留全屏（原位）；歌词样式、布局切换、封面旋转与队列统一收进右下角的图标与设置列表，不再铺在顶栏。</li>
+              </ul>
+              <h3>原型里刻意没用、也不会用到的 CSS 能力</h3>
+              <p><code>backdrop-filter</code>、CSS Grid（全部用 Flex 布局）、元素级 <code>filter: blur()</code>、<code>clip-path</code>、复杂 <code>mask</code>、<code>text-shadow</code> 描边、3D 透视 <code>rotateX/Y</code>、WebGL/Canvas 着色器、外部图片与外部字体。</p>
+              <div class="light-note"><span class="dot"></span>唯一需要说明的“近似”：歌词列表上下渐隐在原型里用 CSS <code>mask-image</code> 示意，GPUI 实现改为按行计算透明度（距上下边缘越远越实）。</div>
+            </section>
+
+            <!-- 02 -->
+            <section class="spec-section" id="tokens">
+              <h2><span class="num">02</span>颜色令牌</h2>
+              <p>深色为默认主题（Ink），浅色（Paper）为手动切换并持久化。以下数值与 <code>proto.css</code> 中的变量一一对应。</p>
+              <div class="tok-grid">
+                <div class="tok"><div class="tok-color" style="background:#0B0C10"></div><div class="tok-meta"><span class="tok-name">--bg</span><span class="tok-val">#0B0C10</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#0F1116"></div><div class="tok-meta"><span class="tok-name">--bg-2 侧栏/底</span><span class="tok-val">#0F1116</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#14161C"></div><div class="tok-meta"><span class="tok-name">--surface 卡片/底栏</span><span class="tok-val">#14161C</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#1A1D25"></div><div class="tok-meta"><span class="tok-name">--surface-2 浮层/输入</span><span class="tok-val">#1A1D25</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#232733"></div><div class="tok-meta"><span class="tok-name">--surface-3 激活/滑块</span><span class="tok-val">#232733</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#F3F5F8"></div><div class="tok-meta"><span class="tok-name">--text 主文字</span><span class="tok-val">#F3F5F8</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#AAB2C0"></div><div class="tok-meta"><span class="tok-name">--text-2 次文字</span><span class="tok-val">#AAB2C0</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#747D8D"></div><div class="tok-meta"><span class="tok-name">--text-3 弱文字</span><span class="tok-val">#747D8D</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#D6F26B"></div><div class="tok-meta"><span class="tok-name">--accent 青柠</span><span class="tok-val">#D6F26B</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#13180A"></div><div class="tok-meta"><span class="tok-name">--on-accent</span><span class="tok-val">#13180A</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#FF8E6E"></div><div class="tok-meta"><span class="tok-name">--coral 喜欢</span><span class="tok-val">#FF8E6E</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#7DB7FF"></div><div class="tok-meta"><span class="tok-name">--blue Hi-Res</span><span class="tok-val">#7DB7FF</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#F2C879"></div><div class="tok-meta"><span class="tok-name">--gold 无损</span><span class="tok-val">#F2C879</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#B79CFF"></div><div class="tok-meta"><span class="tok-name">--violet 进阶</span><span class="tok-val">#B79CFF</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#FF6B6B"></div><div class="tok-meta"><span class="tok-name">--danger 危险</span><span class="tok-val">#FF6B6B</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#0B0C10; position:relative"><span style="position:absolute; left:8px; top:8px; width:30px; height:24px; border-radius:6px; background:#14161C; border:1px solid rgba(255,255,255,.075)"></span></div><div class="tok-meta"><span class="tok-name">--line / --line-2</span><span class="tok-val">rgba(255,255,255,.075/.13)</span></div></div>
+              </div>
+
+              <h3>浅色主题（Paper）主要差异</h3>
+              <div class="tok-grid">
+                <div class="tok"><div class="tok-color" style="background:#F3F4F7"></div><div class="tok-meta"><span class="tok-name">--bg</span><span class="tok-val">#F3F4F7</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#ECEEF2"></div><div class="tok-meta"><span class="tok-name">--bg-2</span><span class="tok-val">#ECEEF2</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#FFFFFF"></div><div class="tok-meta"><span class="tok-name">--surface</span><span class="tok-val">#FFFFFF</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#14161C"></div><div class="tok-meta"><span class="tok-name">--text</span><span class="tok-val">#14161C</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#4F5766"></div><div class="tok-meta"><span class="tok-name">--text-2</span><span class="tok-val">#4F5766</span></div></div>
+                <div class="tok"><div class="tok-color" style="background:#5F8F0F"></div><div class="tok-meta"><span class="tok-name">--accent</span><span class="tok-val">#5F8F0F</span></div></div>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>语义</th><th>深色</th><th>浅色</th><th>使用场景</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>强调</strong></td><td class="mono">#D6F26B</td><td class="mono">#5F8F0F</td><td>主按钮、当前行、进度条填充、选中导航、高亮字</td></tr>
+                    <tr><td><strong>强调柔底</strong></td><td class="mono">accent @ 11.5%</td><td class="mono">accent @ 12%</td><td>激活导航底、当前播放行、提示条</td></tr>
+                    <tr><td><strong>语义色</strong></td><td class="mono">coral / blue / gold / violet / danger</td><td class="mono">同色降低明度</td><td>喜欢、Hi-Res、无损、进阶标签、删除</td></tr>
+                    <tr><td><strong>默认强调色变体</strong></td><td colspan="2" class="mono">amber #FFB35C / sky #74C8FF / violet #B79CFF / rose #FF8FA3（浅色自动换成深色版）</td><td>设置 › 外观 › 强调色</td></tr>
+                    <tr><td><strong>对比度约定</strong></td><td colspan="2">正文 ≥ 4.5:1；弱文字在卡片底 ≥ 4.1:1；accent 文字在 accent-soft 底 ≥ 4.4:1；主按钮文字对 accent ≥ 7:1。浅色主题的 accent 改为深色以保证白字对比。</td><td>主题令牌单测校验</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- 03 -->
+            <section class="spec-section" id="type">
+              <h2><span class="num">03</span>字体与字阶</h2>
+              <p>默认使用系统字体，不打包字体。中西文回退链：<code>Segoe UI Variable Display/Text</code> → <code>Segoe UI</code> → <code>Microsoft YaHei UI</code>；封面字与强调标题用 <code>Georgia</code> 斜体；时间码与数值用 <code>Cascadia Mono / Consolas</code>。所有字号乘以用户 <code>font_scale</code>（0.9–1.1）。</p>
+              <div class="type-row"><div class="ts">Display · 32 / 800 / -0.03em</div><div class="tcheck"><span style="font-size:31px; font-weight:800; letter-spacing:-0.03em; line-height:1.15">发现音乐</span></div></div>
+              <div class="type-row"><div class="ts">Hero · 31 / 800 / -0.03em</div><div class="tcheck"><span style="font-family:var(--font-display); font-size:29px; font-weight:800; letter-spacing:-0.03em">把夜晚调成中频</span></div></div>
+              <div class="type-row"><div class="ts">Immersive · 32 / 800</div><div class="tcheck"><span style="font-family:var(--font-display); font-size:30px; font-weight:800; letter-spacing:-0.03em">夜航</span></div></div>
+              <div class="type-row"><div class="ts">Section · 18.5 / 700</div><div class="tcheck"><span style="font-size:18.5px; font-weight:700">全部歌曲 <span class="muted" style="font-size:12px; font-weight:500">2,481 首</span></span></div></div>
+              <div class="type-row"><div class="ts">Row title · 13.5 / 600</div><div class="tcheck"><span style="font-size:13.5px; font-weight:600">玻璃海</span> <span style="font-size:12px; color:var(--text-3); margin-left:10px">江屿</span></div></div>
+              <div class="type-row"><div class="ts">Body · 13 / 500</div><div class="tcheck"><span style="font-size:13px; color:var(--text-2)">本地曲库共有 2,481 首歌曲。今天，不妨从一张完整的专辑开始。</span></div></div>
+              <div class="type-row"><div class="ts">Caption · 11 / 600</div><div class="tcheck"><span style="font-size:10.5px; font-weight:700; letter-spacing:.16em; color:var(--accent-text)">DISCOVER · FRIDAY, 01 JAN</span></div></div>
+              <div class="type-row"><div class="ts">Mono · 11–12</div><div class="tcheck"><span class="mono" style="font-size:12px; color:var(--text-2)">1:24 / 3:42 · 96 kHz / 24 bit · 26.4 GB</span></div></div>
+              <p style="margin-top:14px">歌词在沉浸页有独立字阶：普通行随「字号」设置（默认 20px / 650），当前行放大 1.32 倍（800），翻译 13.5px，罗马音 12px；行高 1.45。</p>
+            </section>
+
+            <!-- 04 -->
+            <section class="spec-section" id="space">
+              <h2><span class="num">04</span>间距、圆角与阴影</h2>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>令牌</th><th>取值</th><th>用途</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>间距阶梯</strong></td><td class="mono">2 · 4 · 6 · 8 · 10 · 12 · 14 · 16 · 18 · 20 · 24 · 28 · 32 · 44</td><td>组件内边距、列表间隙、页面模块间距；GPUI 统一用 4 的倍数对齐</td></tr>
+                    <tr><td><strong>页面内边距</strong></td><td class="mono">顶部 26 · 左右 32 · 底部 44；内容最大宽 1340</td><td>主内容区滚动容器；窗口变宽时内容居中</td></tr>
+                    <tr><td><strong>圆角</strong></td><td class="mono">8 / 10 / 14 / 18 / 24 / 圆形</td><td>小控件 9–10、卡片 14–18、Hero/封面 22–30、按钮与输入 10–12、胶囊 999</td></tr>
+                    <tr><td><strong>描边</strong></td><td class="mono">1px line / line-2</td><td>卡片与输入用 line；浮层、按下态用 line-2；不使用 2px 以上边框</td></tr>
+                    <tr><td><strong>阴影</strong></td><td class="mono">shadow-1: 0 2 8 28%<br>shadow-2: 0 12 32 38%<br>shadow-3: 0 24 64 50%</td><td>仅浮层、弹窗、封面与队列抽屉使用；浅色主题换成更轻的冷灰阴影</td></tr>
+                    <tr><td><strong>强调光晕</strong></td><td class="mono">box-shadow 大模糊 + 半透明圆形</td><td>Hero 与沉浸页背景光晕：GPUI 用圆角圆 + <code>box_shadow</code> 模拟，不用 CSS radial-gradient 或 filter</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- 05 -->
+            <section class="spec-section" id="layout">
+              <h2><span class="num">05</span>布局与尺寸</h2>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>区域</th><th>尺寸（DIP）</th><th>说明</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>标题栏</strong></td><td class="mono">52 高</td><td>品牌 236 宽（与侧栏对齐）· 居中搜索 460×36 · 右侧工具按钮 34×34 · 窗口按钮 44×52</td></tr>
+                    <tr><td><strong>侧栏</strong></td><td class="mono">236 宽（可调 200–280）</td><td>导航行 34 高 / 圆角 10；分组标题 10.5px；底部曲库状态卡</td></tr>
+                    <tr><td><strong>播放底栏</strong></td><td class="mono">88 高</td><td>左 30%（封面 50 + 信息 + 喜欢）· 中 1fr（上一首 / 播放 / 下一首 / 单个模式按钮 + 进度）· 右 30%（沉浸页 / 均衡器 / 队列 / 音量）。模式按钮单键循环：顺序循环 → 单曲循环 → 随机播放</td></tr>
+                    <tr><td><strong>沉浸播放页</strong></td><td class="mono">顶栏 62 · 左右 48 · 间距 44 · 右下角入口 40</td><td>默认两栏：左列封面 min(348, 40vh) + 信息 + 进度 + 控制，右列歌词 432 宽，两侧垂直对齐；仅显示封面时隐藏右列并把封面放大到 min(460, 50vh)；仅显示歌词时隐藏左列，歌词居中占 min(780, 100%)。顶部只保留全屏；右下角两个圆形图标（队列、页面设置列表），设置列表宽 306，集成布局、封面旋转与歌词样式</td></tr>
+                    <tr><td><strong>播放队列抽屉</strong></td><td class="mono">348 宽</td><td>从右侧滑入 240ms；行高 52；遮罩 rgba(0,0,0,.46)；沉浸页里改为全高并换用面板色</td></tr>
+                    <tr><td><strong>歌曲行</strong></td><td class="mono">高 58 · 封面 34 · 圆角 12</td><td>列：序号 26 / 歌曲 1.55fr / 专辑 1fr / 流派 86 / 时长 50 / 音质 54 / 操作 64；表头 34 高</td></tr>
+                    <tr><td><strong>专辑卡片</strong></td><td class="mono">5 列 · 封面 1:1 · 圆角 14</td><td>网格用 <code>flex_wrap</code>，卡片宽度 = calc(20% − 12.8px)；悬停显示 40px 圆形播放按钮</td></tr>
+                    <tr><td><strong>歌手 / 流派 / 文件夹</strong></td><td class="mono">6 列圆形 / 3 列 / 行高 68</td><td>歌手头像圆形；流派卡片高 ≥ 112 带渐变与大字；文件夹行带状态徽章</td></tr>
+                    <tr><td><strong>歌单详情</strong></td><td class="mono">封面 196 · 标题 38/800</td><td>Hero 底部对齐；列表行复用 58 行高，列：拖拽 14 / 序号 22 / 歌曲 1.8fr / 专辑 1fr / 加入时间 84 / 时长 48 / 操作</td></tr>
+                    <tr><td><strong>设置页</strong></td><td class="mono">导航 196 · 内容 1fr</td><td>两级导航：分组标签 + 32 高条目；内容卡片圆角 16；行高 14 上下内边距</td></tr>
+                    <tr><td><strong>浮层</strong></td><td class="mono">菜单 228 / 弹窗 590 / 播放页设置列表 306 / Toast 底部居中</td><td>弹窗圆角 20；菜单与设置列表圆角 14–16；点击遮罩或 Esc 关闭；打开时夹取在窗口内；沉浸页设置列表从右下角向上展开</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p style="margin-top:12px">最小窗口：建议 1120×720（原型在 1280×800 与 1440×900 下验收）；最大内容宽 1340 居中，避免 4K 下内容散开。所有尺寸集中在 <code>layout.rs</code> 与 <code>theme.rs</code>，绘制与命中共用同一几何函数。</p>
+            </section>
+
+            <!-- 06 -->
+            <section class="spec-section" id="components">
+              <h2><span class="num">06</span>组件与状态</h2>
+              <h3>按钮</h3>
+              <div class="showcase">
+                <button class="btn btn-primary"><svg class="ic"><use href="#i-play"></use></svg>主按钮</button>
+                <button class="btn btn-secondary"><svg class="ic"><use href="#i-shuffle"></use></svg>次按钮</button>
+                <button class="btn btn-ghost">幽灵按钮</button>
+                <button class="btn btn-outline">描边按钮</button>
+                <button class="btn btn-danger"><svg class="ic"><use href="#i-trash"></use></svg>危险</button>
+                <button class="btn btn-primary" disabled style="opacity:.4; cursor:default">禁用</button>
+                <button class="btn btn-primary btn-sm">小号 30</button>
+                <button class="btn btn-primary btn-round">胶囊</button>
+                <button class="btn btn-icon" title="图标按钮"><svg class="ic"><use href="#i-heart"></use></svg></button>
+              </div>
+              <p style="margin-top:10px">高度 36（大号 40 / 小号 30）；圆角 11（小号 9）；图标 16、间距 8。悬停：主按钮提亮 6%，次按钮 surface-3，幽灵/图标按钮叠加 hover 底；按下 <code>scale(0.98)</code>；禁用 40%。</p>
+
+              <h3>筛选、徽章与输入</h3>
+              <div class="showcase">
+                <button class="chip active">全部</button>
+                <button class="chip">最近添加</button>
+                <button class="chip">无损</button>
+                <div class="segmented"><button class="active">专辑</button><button>歌手</button><button>流派</button></div>
+                <span class="badge accent">NEW</span>
+                <span class="badge gold">FLAC</span>
+                <span class="badge blue">HI-RES</span>
+                <span class="badge coral">不可访问</span>
+                <span class="badge violet">进阶</span>
+                <div class="input sm" style="width:190px"><svg class="ic"><use href="#i-search"></use></svg><input type="text" placeholder="筛选当前视图…"></div>
+                <span class="kbd">Ctrl</span><span class="kbd">K</span>
+              </div>
+
+              <h3>开关、复选与滑块</h3>
+              <div class="showcase">
+                <span class="switch on"></span>
+                <span class="switch"></span>
+                <span class="checkbox on"><svg class="ic"><use href="#i-check"></use></svg></span>
+                <span class="checkbox"><svg class="ic"><use href="#i-check"></use></svg></span>
+                <div class="slider-cell" style="width:220px"><input class="range always" type="range" min="0" max="100" value="65" style="--pct:65%"><span class="val">65%</span></div>
+              </div>
+              <p style="margin-top:10px">开关 38×22，行程 16px；复选 16×16 圆角 5；滑轨 4px，悬停/拖动时旋钮从 0 淡入到 11px（主进度条）或常显（设置项）。轨道强调色进度由左侧线性渐变铺到 <code>--pct</code>，GPUI 用一个圆角条 + 内层宽度实现。</p>
+
+              <h3>封面与列表行</h3>
+              <div class="showcase" style="align-items:flex-end; gap:16px">
+                <div class="cover sm art1" data-glyph="夜"></div>
+                <div class="cover md art2" data-glyph="海"></div>
+                <div class="cover lg art3" data-glyph="霓"><span class="ring"></span></div>
+                <div style="flex:1; min-width:260px; border:1px solid var(--line); border-radius:14px; overflow:hidden; background:var(--surface)">
+                  <div class="trow playing" style="height:58px; border-radius:0"><div class="col-idx" style="width:32px"><span class="eq-bars"><i></i><i></i><i></i></span></div><div class="col-main"><div class="cover xs art1" data-glyph="夜"></div><div><div class="t-title">夜航</div><div class="t-artist">林深</div></div></div><div class="col-quality"><span class="badge gold">FLAC</span></div></div>
+                  <div class="trow" style="height:58px; border-radius:0; border-top:1px solid var(--line-soft); border-bottom:none"><div class="col-idx" style="width:32px">2</div><div class="col-main"><div class="cover xs art2" data-glyph="海"></div><div><div class="t-title">玻璃海</div><div class="t-artist">江屿</div></div></div><div class="col-quality"><span class="badge blue">HI-RES</span></div></div>
+                </div>
+              </div>
+              <p style="margin-top:10px">封面为 140° 三色线性渐变 + 74% 半透明白色圆形 + 衬线大字 + 1% 内描边，完全由 GPUI 圆角容器、渐变背景与文字叠加而成，不依赖外部图片。行状态优先级：正在播放（accent-soft）＞ 悬停（hover）＞ 分隔线；悬停时序号变为播放按钮，正在播放时显示三根跳动竖条。</p>
+            </section>
+
+            <!-- 07 -->
+            <section class="spec-section" id="motion">
+              <h2><span class="num">07</span>动效规范</h2>
+              <p>原型中的过渡全部用 CSS transition/animation 演示；GPUI 对应 <code>with_animation</code> / <code>AnimationExt</code>，缓动统一 <code>cubic-bezier(0.2, 0.8, 0.2, 1)</code>（GPUI 用 cubic bezier 动画曲线）。</p>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>场景</th><th>时长 / 缓动</th><th>属性</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>悬停变色</strong></td><td class="mono">120–160 ms</td><td>背景色、文字色、描边色</td></tr>
+                    <tr><td><strong>按钮按下</strong></td><td class="mono">100 ms</td><td>scale 1 → 0.98 → 1</td></tr>
+                    <tr><td><strong>列表/卡片入场</strong></td><td class="mono">220–280 ms · ease-out</td><td>opacity 0 → 1，translateY 5 → 0</td></tr>
+                    <tr><td><strong>浮层弹出</strong></td><td class="mono">150 ms</td><td>opacity + scale 0.98 → 1 + translateY -4 → 0</td></tr>
+                    <tr><td><strong>队列抽屉</strong></td><td class="mono">260 ms</td><td>translateX 104% → 0；遮罩 opacity 0 → 1（220 ms）</td></tr>
+                    <tr><td><strong>Toast</strong></td><td class="mono">180 ms 进 / 180 ms 出</td><td>opacity + translateY 6 → 0，停留 1.7 s</td></tr>
+                    <tr><td><strong>页面切换</strong></td><td class="mono">220 ms</td><td>内容区淡入 + 上移 5px（侧栏保持静止，避免抖动）</td></tr>
+                    <tr><td><strong>歌词当前行</strong></td><td class="mono">200 ms</td><td>颜色、字号（×1.32）；滚动用每帧目标位置缓动，手动滚动暂停 2.4 s</td></tr>
+                    <tr><td><strong>封面旋转</strong></td><td class="mono">26 s 线性循环</td><td>rotate 0 → 360°；暂停时保持角度；默认关闭，可切换</td></tr>
+                    <tr><td><strong>频谱 / 正在播放指示</strong></td><td class="mono">30 fps</td><td>仅在可见时重绘；暂停时停止动画</td></tr>
+                    <tr><td><strong>封面倾斜</strong></td><td class="mono">跟随鼠标 · 弹簧/线性插值</td><td>rotate ±3.2°、translate ±10px、scale 1.015（2D，不做 3D 透视）</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p style="margin-top:10px">遵循系统「减少动画」时，所有时长降到 0（原型 <code>prefers-reduced-motion</code> 已演示）；GPUI 可通过平台设置读取并切换为瞬时过渡。</p>
+            </section>
+
+            <!-- 08 -->
+            <section class="spec-section" id="pages">
+              <h2><span class="num">08</span>页面地图与原型文件</h2>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>原型文件</th><th>页面</th><th>展示的能力</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">index.html</td><td><strong>首页 / 发现音乐</strong></td><td>关键词导航侧栏（含歌单分组与曲库状态卡）、编辑精选 Hero（3 层封面堆叠）、最近添加卡片、全部歌曲表格（音质徽章 / 正在播放竖条 / 悬停播放 / 喜欢 / 更多）、右键菜单、单按钮播放模式、播放底栏、队列抽屉、搜索框、主题切换；页面标题为「发现音乐」，不再使用问候语</td></tr>
+                    <tr><td class="mono">library.html</td><td><strong>资料库</strong></td><td>专辑 5 列网格（NEW 徽章 / 悬停播放）、歌手 6 列圆形网格、流派渐变卡片、文件夹列表（主目录 / 无损 / 不可访问状态）、筛选、布局切换、导入与增量扫描；专辑 / 歌手 / 流派卡片与文件夹行可点击进入对应详情页（携带查询参数）</td></tr>
+                    <tr><td class="mono">album.html</td><td><strong>专辑详情</strong></td><td>面包屑；204 封面 + 标题 / 歌手胶囊（可点进歌手详情）/ 年份 / 流派 / 音质徽章 / 描述；播放全部 / 随机 / 收藏 / 加入队列 / 更多；曲目表（筛选、排序、批量管理、喜欢、更多）；「更多来自该歌手」4 张专辑卡。支持 ?title=&amp;artist=&amp;glyph=&amp;art=&amp;year= 替换基础信息</td></tr>
+                    <tr><td class="mono">artist.html</td><td><strong>歌手详情</strong></td><td>面包屑；176 圆形头像；统计行（歌曲 / 专辑 / 收藏 / 最近添加）；简介；播放全部 / 随机 / 关注 / 更多；4 张专辑卡；热门歌曲表（筛选、胶囊、喜欢、更多）。支持 ?name=&amp;glyph=&amp;art=&amp;count=</td></tr>
+                    <tr><td class="mono">genre.html</td><td><strong>流派详情</strong></td><td>面包屑；渐变横幅 + 大字 + 元信息（歌曲 / 艺人 / 专辑 / 时长）；播放全部 / 随机 / 收藏；热门歌曲表（当前行竖条）、代表艺人 6 张圆形卡（链接歌手详情）、热门专辑 5 张卡（链接专辑详情）。支持 ?name=&amp;glyph=&amp;art=&amp;count=&amp;artists=</td></tr>
+                    <tr><td class="mono">folder.html</td><td><strong>文件夹详情</strong></td><td>面包屑；文件夹图标块、名称、等宽路径、歌曲数 / 大小 / 上次扫描 / 格式徽章；播放全部 / 随机 / 重新扫描 / 在资源管理器打开 / 更多；歌曲表（筛选、胶囊、当前行竖条）；「移除目录不删除文件」提示。支持 ?name=&amp;path=&amp;count=&amp;size=&amp;scan=</td></tr>
+                    <tr><td class="mono">playlist.html</td><td><strong>歌单详情</strong></td><td>大封面 Hero、来源同步徽章、播放/随机/导入按钮、页内筛选（可输入）、拖拽排序手柄、加入时间列、外部歌单导入弹窗（格式、匹配进度、未匹配项、自动同步开关）</td></tr>
+                    <tr><td class="mono">now-playing.html</td><td><strong>沉浸播放页</strong></td><td>封面取色渐变 + 光晕背景；默认专辑 + 歌词两侧对齐；右下角设置列表（布局：专辑 + 歌词 / 仅显示封面 / 仅显示歌词；封面旋转；歌词字号 / 行距 / 对齐 / 翻译 / 罗马音 / 高亮色）；右下角队列图标；顶部仅保留全屏；逐字歌词、翻译、罗马音与点击跳转</td></tr>
+                    <tr><td class="mono">settings.html</td><td><strong>设置（13 分区）</strong></td><td>深/浅主题卡片、强调色、背景模式与窗口材质、界面与导航、播放底栏布局、切歌卡片、音频输出（交叉淡化/归一化）、10 段均衡器（可拖动）、快捷键、多目录与扫描归类、批量重命名与重复歌曲清理、WebDAV/在线歌词占位、关于；已移除桌面歌词与铃动窗分区</td></tr>
+                    <tr><td class="mono">spec.html</td><td><strong>设计规范</strong></td><td>本页：令牌、字阶、布局、组件、动效、GPUI 映射、功能覆盖与性能预算</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="hint-box" style="margin-top:14px"><svg class="ic"><use href="#i-info"></use></svg><span>原型文件全部在 <b>AppUI/</b>，共享 <b>proto.css</b>、<b>proto.js</b>；图标通过 <b>icons.js</b> 内联为雪碧图（<b>icons.svg</b> 仅作源文件保留），因此直接双击 HTML 即可离线查看，不依赖网络与第三方库。</span></div>
+            </section>
+
+            <!-- 09 -->
+            <section class="spec-section" id="gpui">
+              <h2><span class="num">09</span>GPUI 实现映射</h2>
+              <p>下面把原型里的每种视觉/交互逐一映射到 sonvel 现有技术栈可用的能力，标注实现位置，确保不是“只能看的图”。</p>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>原型效果</th><th>GPUI / 现有 crate 实现</th><th>落点</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>线性渐变（封面、Hero、沉浸背景）</strong></td><td>GPUI <code>linear_gradient(angle, stops)</code> 作为 <code>Background</code>；多层背景用绝对定位子元素叠加（每层一个 linear_gradient + opacity），不用 CSS 多重背景</td><td>封面组件、Hero、<code>immersive_view</code></td></tr>
+                    <tr><td><strong>光晕（Hero 圆形光斑、封面辉光）</strong></td><td>圆角 50% 的容器 + 半透明纯色背景 + <code>box_shadow</code> 大模糊半径；不使用 <code>filter: blur</code> 或 radial-gradient</td><td>Hero、沉浸页</td></tr>
+                    <tr><td><strong>圆角 / 描边 / 阴影</strong></td><td><code>rounded</code>、<code>border_1</code> + <code>border_color</code>、<code>box_shadow</code>；内描边用子元素 1px 边框或渐变叠加</td><td>全部组件</td></tr>
+                    <tr><td><strong>悬停 / 按下 / 选中</strong></td><td><code>.hover()</code> style + <code>on_mouse_down</code>，颜色过渡用 <code>with_animation</code>（120–160ms）或即时切换；按下用 <code>scale(0.98)</code></td><td><code>ui/components/*</code></td></tr>
+                    <tr><td><strong>图标</strong></td><td>内联 Lucide SVG 路径 → <code>gpui_kit::component::Icon</code> / 现有 <code>ui/icons.rs</code>；<code>icons.svg</code> 仅作原型资源，不直接打包</td><td><code>ui/icons.rs</code></td></tr>
+                    <tr><td><strong>字体与字阶</strong></td><td>GPUI 文本走 DirectWrite（虚拟布局/系统字体探测已有）；自定义歌词字体用 <code>TextSystem::add_fonts</code> 启动加载；字号乘 <code>font_scale</code></td><td><code>theme.rs</code>、<code>text_system</code></td></tr>
+                    <tr><td><strong>搜索 / 输入框</strong></td><td>gpui-component <code>Input</code>（或现有 <code>search_box</code>）+ <code>prompt_for_paths</code>/<code>prompt_for_new_path</code> 做文件对话框</td><td>标题栏、歌单筛选、设置</td></tr>
+                    <tr><td><strong>列表 / 虚拟滚动</strong></td><td><code>uniform_list</code>（已用于曲库）或 gpui-component <code>virtual_list</code>；表头与行共用列宽常量，命中与绘制同源</td><td><code>track_list.rs</code></td></tr>
+                    <tr><td><strong>拖拽排序 / 拖入文件</strong></td><td>GPUI <code>on_drag</code> / <code>on_drop</code> / <code>drag_over</code>；Windows 平台层已内置 <code>IDropTarget</code>，外部文件拖入按平台层事件接入；EQ 滑块用 <code>on_mouse_move</code> + pointer capture 逻辑</td><td>队列、歌单、批量选择</td></tr>
+                    <tr><td><strong>自绘图表 / 频谱 / 指针</strong></td><td>GPUI <code>canvas()</code> 元素（quartz/directx 绘制路径）+ 自写 FFT；均衡器柱与频谱柱也可用 div 条 + 动画驱动</td><td>统计、频谱、均衡器</td></tr>
+                    <tr><td><strong>统计图表</strong></td><td>gpui-component <code>chart::{BarChart, PieChart, LineChart}</code> 已随 gpui-kit 提供，直接传数据与颜色</td><td>统计页（后续）</td></tr>
+                    <tr><td><strong>主题与强调色</strong></td><td><code>AppTheme</code>/<code>Palette::for_mode</code> 已有；强调色作为令牌字段下发，组件不写死颜色；主题切换即时重绘并持久化到 <code>Config</code></td><td><code>context.rs</code>、<code>theme.rs</code></td></tr>
+                    <tr><td><strong>背景材质 / 动态背景</strong></td><td>窗口级材质用 <code>WindowBackgroundAppearance::{Opaque, Transparent, Blurred, MicaBackdrop, MicaAltBackdrop}</code>；静态模糊背景用 <code>image</code> crate 预模糊并缓存 <code>RenderImage</code> 再 <code>img</code> 铺底；动态流光用 <code>canvas()</code>/动画圆层 30fps</td><td><code>window_style.rs</code>、沉浸页</td></tr>
+                    <tr><td><strong>封面取色</strong></td><td><code>image</code> 解码封面降采样后取主色/辅色，结果随当前曲目存入 <code>NowPlayingState</code>；切歌时用动画过渡</td><td>沉浸页、Hero</td></tr>
+                    <tr><td><strong>切歌卡片（应用内浮层或可选独立透明浮窗）</strong></td><td>默认走主窗口内绝对定位浮层（GPUI 常规 overlay）；如做独立窗，使用 <code>open_window</code> + <code>WindowOptions { window_background: Transparent, focus:false, decorations:none }</code>，在 <code>window_style.rs</code> 扩 <code>WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE</code>；透明交换链已用 <code>DXGI_ALPHA_MODE_PREMULTIPLIED</code></td><td>新增独立窗口（可选）</td></tr>
+                    <tr><td><strong>不做项</strong></td><td>桌面歌词与铃动窗明确不做：不实现透明歌词窗、鼠标穿透、任务栏停靠定位、置顶守卫与相关设置/快捷键；因此无需 <code>WS_EX_TRANSPARENT | WS_EX_LAYERED</code> 与 <code>Shell_TrayWnd</code> 定位逻辑</td><td>无</td></tr>
+                    <tr><td><strong>封面旋转 / 倾斜</strong></td><td><code>rotate</code> + <code>scale</code> + <code>translate</code> 2D transform；旋转用循环动画 + 当前角度记录；倾斜跟随 <code>on_mouse_move</code>，暂停时保留角度</td><td>沉浸页、底栏</td></tr>
+                    <tr><td><strong>歌词逐字高亮</strong></td><td><code>Lyrics</code> 模型按字拆成子元素，已唱 / 当前字 / 未唱三色渲染，当前行放大；不做逐像素渐变（GPUI 文本为单色）；上下渐隐按行计算透明度</td><td><code>lyrics_view.rs</code></td></tr>
+                    <tr><td><strong>音频处理</strong></td><td>rodio 0.21 自定义 <code>Source</code> 包装解码器：Biquad 均衡器、增益斜坡（淡入淡出 / ReplayGain / downmix）、tap 采集 PCM；<code>PlayerCommand</code> 发送参数变动到 Actor</td><td><code>infrastructure/player</code></td></tr>
+                    <tr><td><strong>标签读写 / 歌单导入 / 重命名</strong></td><td><code>lofty</code> 读写标签与封面；<code>encoding_rs</code> 处理 GBK/UTF-16 的 LRC/M3U/CUE；<code>std::fs</code> 重命名 + 事务更新 SQLite；<code>winreg</code> 文件关联与开机自启</td><td><code>infrastructure/</code>、<code>application/</code></td></tr>
+                    <tr><td><strong>SQLite 扩展</strong></td><td>迁移只追加（<code>MIGRATIONS</code> + <code>user_version</code>）；新增高亮、历史、播放统计、歌单源、重复忽略项等表/列；FTS5 表已存在，可切换查询</td><td><code>infrastructure/db</code></td></tr>
+                    <tr><td><strong>系统通知 / 托盘 / 全局热键</strong></td><td><code>tray-icon</code>、<code>global-hotkey</code>、<code>winreg</code> 已在依赖中；系统媒体会话（SMTC）与任务栏缩略图按钮属于后续可选项，需扩展 windows-sys 或引入 windows crate</td><td><code>infrastructure/system</code></td></tr>
+                    <tr><td><strong>动效</strong></td><td><code>AnimationExt::with_animation</code> + <code>Animation</code> 曲线；抽屉/弹层用绝对定位 + 位移/透明度插值；减少动画时把时长设为 0</td><td><code>ui/</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="light-note"><span class="dot"></span>原型里唯一的视觉示意 <code>mask-image</code>（歌词上下渐隐）已给出 GPUI 替代方案（按行计算透明度）；其余全部为 GPUI 可直接表达的能力。未使用任何新依赖即可完成首页、资料库、歌单、沉浸页与设置页的主体外观。</div>
+            </section>
+
+            <!-- 10 -->
+            <section class="spec-section" id="features">
+              <h2><span class="num">10</span>功能覆盖矩阵</h2>
+              <p>对照 LyciaMusic 能力清单，标出本原型已经呈现与建议后续页面承接的部分。</p>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>模块</th><th>原型已呈现</th><th>后续承接 / 说明</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>播放与音频</strong></td><td>播放底栏、队列抽屉、单按钮播放模式（顺序循环 / 单曲循环 / 随机播放）、音量、进度、淡入淡出 / 交叉淡化 / 歌曲间隔 / 响度归一化 / 声道平衡 / 输出设备 / 独占开关 / 10 段均衡器 / 频谱开关的设置项</td><td>均衡器面板可在底栏弹出复用同一滑块组件；频谱在底栏/沉浸页以小柱条展示</td></tr>
+                    <tr><td><strong>歌词</strong></td><td>逐字 + 翻译 + 罗马音、点击跳转、沉浸页右下角设置列表内的歌词样式（字号/行距/对齐/翻译/罗马音/颜色）与布局切换（专辑 + 歌词 / 仅封面 / 仅歌词）</td><td>歌词源码编辑器可做成大号弹窗；在线歌词搜索在「远程与网络」中占位</td></tr>
+                    <tr><td><strong>沉浸页与视觉</strong></td><td>封面取色背景、光晕、封面倾斜、仅在右下角列表中开启的封面旋转、仅封面/仅歌词模式、全屏保留顶部；外观页的背景模式、窗口材质、模糊度/亮度、自定义背景图</td><td>动态流光由 canvas 圆层实现，默认关闭；静态模糊需要 image 预模糊缓存</td></tr>
+                    <tr><td><strong>切歌卡片</strong></td><td>切歌卡片预览、行为开关（启用、结束前预告下一首、悬停上一首/下一首预览）、位置与背景颜色、触发来源与发送测试</td><td>默认实现为主窗口内浮层；独立透明浮窗作为可选项</td></tr>
+                    <tr><td><strong>曲库与文件</strong></td><td>首页最近添加与歌曲表、资料库四视图与四类详情页（专辑 / 歌手 / 流派 / 文件夹）、多文件夹与不可访问状态、扫描选项、艺术家归类、批量重命名预览、重复歌曲分组清理</td><td>标签编辑与歌曲信息弹窗、CUE 分轨、文件监听在后续批次实现</td></tr>
+                    <tr><td><strong>收藏 / 流派 / 文件夹</strong></td><td>侧栏入口与状态、流派卡片、文件夹列表、心形收藏按钮</td><td>收藏页、统计详情页（行为统计、时段、格式/音质分布）建议复用本规范卡片与 gpui-component chart；最近播放与首页问候语已按最新要求移除</td></tr>
+                    <tr><td><strong>歌单</strong></td><td>歌单详情 Hero、来源同步、筛选、拖拽排序、导入外部歌单弹窗（M3U/M3U8/TXT/CSV/JSON、匹配进度、未匹配项、自动同步）</td><td>歌单库列表/网格视图与分页、导出 M3U8 可复用侧栏歌单菜单与卡片组件</td></tr>
+                    <tr><td><strong>设置与系统</strong></td><td>13 个设置分区完整导航、快捷键双轨与冲突提示、主题与强调色、数据目录与缓存、开机自启/托盘/更新占位、关于</td><td>远程 WebDAV/在线歌词/更新下载标注为后续独立阶段（需要新增 HTTP/XML/凭据依赖）；桌面歌词与铃动窗明确不做</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- 11 -->
+            <section class="spec-section" id="a11y">
+              <h2><span class="num">11</span>可访问性与实现验收</h2>
+              <ul>
+                <li><b>对比度：</b>正文 4.5:1、弱文字 ≥ 4.1:1、accent 文字在柔底 ≥ 4.4:1；颜色不是唯一信息载体（正在播放同时有竖条与底色，音质同时有文字徽章）。</li>
+                <li><b>键盘：</b>所有按钮可聚焦（<code>:focus-visible</code> 2px accent 描边）；Esc 关闭浮层；Ctrl K 聚焦搜索；空格播放/暂停（输入框聚焦时除外）。</li>
+                <li><b>无障碍：</b>图标按钮带 <code>title/aria-label</code>；GPUI 侧补齐 accessibility node；列表使用语义化操作名称。</li>
+                <li><b>窗口：</b>最小 1120×720；1280×800 与 1440×900 不重叠不裁切；缩小窗口时右栏歌词隐藏前先保证封面与播放控制完整。</li>
+                <li><b>颜色与几何集中：</b><code>theme.rs</code> 只放颜色/字阶，<code>layout.rs</code> 只放几何；绘制与命中共用几何函数；组件只读 <code>State</code>。</li>
+                <li><b>验证分工：</b>按 <code>docs/DEVELOPMENT_GUIDE.md</code> §1.1，实现阶段由助手运行 <code>cargo fmt --check</code> / <code>clippy -D warnings</code> / <code>check</code>，真实窗口与截图由项目负责人执行。</li>
+              </ul>
+              <h3>明确不做 / 不放进首版</h3>
+              <p><b>明确不做：</b>桌面歌词（悬浮歌词窗、锁定穿透、桌面歌词样式与快捷键）与铃动窗（任务栏停靠播放器、自由悬浮歌词窗）。</p>
+              <p><b>不放进首版：</b>远程 WebDAV 音乐库、在线歌词/封面下载、检查更新与下载安装器（需要新 HTTP/XML/凭据依赖）；SMTC 与任务栏缩略图按钮（需额外 WinRT/COM 绑定）；WASAPI 独占输出（高风险，默认关闭）。以上保留设置入口与说明，作为后续独立阶段。</p>
+            </section>
+
+            <!-- 12 -->
+            <section class="spec-section" id="perf">
+              <h2><span class="num">12</span>性能预算（已采纳）</h2>
+              <p>以下为 Release 构建、8 核 16 线程桌面 CPU、1080p–1440p、常规 DPI 下的目标区间；基于 12-04 历史基线（323 首曲库：启动约 19.3 MB、播放约 28.3 MB、滚动峰值约 35.4 MB）与 GPUI/rodio 运行方式估算，新外壳落地后以实测为准。所有持续动画默认限制 30 fps，窗口最小化、失焦、被遮挡或切歌卡片隐藏时停止重绘。</p>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>场景</th><th>进程私有内存目标</th><th>CPU 目标（8C/16T 总占用）</th><th>约束</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>冷启动、前台首页、未播放</strong></td><td class="mono">≤ 60 MB</td><td class="mono">≤ 1%（启动瞬间可短时 30–60%）</td><td>首帧前铺设主题底色，不出现白屏；不读未用大图</td></tr>
+                    <tr><td><strong>前台默认播放</strong>（静态封面取色，无动态流光/频谱/旋转）</td><td class="mono">≤ 100 MB</td><td class="mono">≤ 3%</td><td>FLAC/MP3 解码 + 200 ms 进度 + 按需重绘</td></tr>
+                    <tr><td><strong>前台动效全开</strong>（旋转封面 + 逐字歌词 + 动态流光 + 频谱）</td><td class="mono">≤ 130 MB</td><td class="mono">≤ 8%（约 0.7–1.3 核）</td><td>动画 30 fps；动态流光与频谱默认关闭；144 Hz 下不得无上限重绘</td></tr>
+                    <tr><td><strong>最小化到托盘继续播放</strong></td><td class="mono">≤ 90 MB</td><td class="mono">≤ 1.5%</td><td>主窗口不重绘；缩略图缓存保留但封顶（LRU 500 × 64px 约 8 MB）</td></tr>
+                    <tr><td><strong>首次/全量扫描 1 万首（瞬时）</strong></td><td class="mono">峰值 ≤ 200 MB</td><td class="mono">30–60%，20–60 秒</td><td>最多 8 线程并预留一半核心给 UI；增量扫描未变文件基本零解析</td></tr>
+                    <tr><td><strong>长时间使用（封面、歌词、字形）</strong></td><td class="mono">稳态不增长；字形图集与封面缓存有上限</td><td class="mono">空闲 ≤ 1%</td><td>禁止全尺寸封面缓存；歌词按需解析；连续播放 2 小时内存不持续增长</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p style="margin-top:10px">GPU 显存另计：主窗口 1080p 约 60–150 MB、1440p 约 100–200 MB；核显的共享显存会额外占用系统内存。验证时使用 Release 构建，固定窗口尺寸与 DPI，记录任务管理器“内存 / GPU”列或每 200 ms 采样 <code>WorkingSet64</code> 与 <code>PrivateMemorySize64</code>，比较冷启动、稳态与峰值。</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast-stack" id="toastStack"></div>
+<script src="icons.js"></script>
+<script src="proto.js"></script>
+</body>
+</html>

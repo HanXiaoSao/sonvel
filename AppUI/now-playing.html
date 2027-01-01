@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>sonvel — 正在播放</title>
+  <link rel="stylesheet" href="proto.css">
+</head>
+<body data-page="np">
+<div class="np">
+  <div class="np-bg" aria-hidden="true">
+    <div class="np-grad-a"></div>
+    <div class="np-grad-b"></div>
+    <div class="np-orb a"></div>
+    <div class="np-orb b"></div>
+    <div class="np-grad-c"></div>
+  </div>
+
+  <header class="np-top">
+    <div class="np-top-left">
+      <a class="np-back" href="index.html" title="返回首页"><svg class="ic"><use href="#i-arrow-left"></use></svg></a>
+      <div class="np-top-title">
+        <span class="k">Now Playing · 正在播放</span>
+        <span class="v">深夜巡游 · 28 首 · 第 7 首</span>
+      </div>
+    </div>
+    <div class="np-toolbar">
+      <button class="np-tool" data-action="fullscreen"><svg class="ic"><use href="#i-expand"></use></svg>全屏</button>
+      <button class="icon-btn" data-theme-toggle title="切换到浅色"><svg class="ic"><use href="#i-sun"></use></svg></button>
+      <div class="win-controls">
+        <button class="win-btn" data-action="window" title="最小化"><svg class="ic"><use href="#i-win-min"></use></svg></button>
+        <button class="win-btn" data-action="window" title="最大化"><svg class="ic"><use href="#i-win-max"></use></svg></button>
+        <button class="win-btn close" data-action="window" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="np-body">
+    <section class="np-left">
+      <div class="np-art-wrap">
+        <div class="np-art-glow"></div>
+        <div class="cover np-cover art1" data-glyph="夜"><span class="ring"></span></div>
+      </div>
+
+      <div class="np-track">
+        <h1 class="np-title">夜航</h1>
+        <div class="np-artist">林深 · 专辑《夜航》</div>
+        <div class="np-chips">
+          <span class="badge hl">FLAC 无损</span>
+          <span class="badge">96 kHz / 24 bit</span>
+          <span class="badge">流行</span>
+          <span class="badge">2025</span>
+        </div>
+      </div>
+
+      <div class="np-progress">
+        <input class="range" type="range" min="0" max="100" value="38" aria-label="播放进度" style="--pct:38%">
+        <div class="np-times"><span class="np-cur">1:24</span><span class="np-dur">3:42</span></div>
+      </div>
+
+      <div class="np-controls">
+        <button class="icon-btn" data-action="prev" title="上一首"><svg class="ic"><use href="#i-prev"></use></svg></button>
+        <button class="np-play" title="播放 / 暂停"><svg class="ic"><use href="#i-pause"></use></svg></button>
+        <button class="icon-btn" data-action="next" title="下一首"><svg class="ic"><use href="#i-next"></use></svg></button>
+        <button class="icon-btn pb-mode" data-action="mode" title="顺序循环"><svg class="ic"><use href="#i-repeat"></use></svg><span class="badge-dot" style="display:none">1</span></button>
+      </div>
+
+      <div class="np-secondary">
+        <button class="btn" data-action="heart"><svg class="ic"><use href="#i-heart"></use></svg>喜欢</button>
+        <button class="btn" data-toast="选择要加入的歌单…" data-icon="i-plus"><svg class="ic"><use href="#i-plus"></use></svg>加入歌单</button>
+        <button class="btn" data-toast="歌曲信息：标签、路径、格式与封面" data-icon="i-info"><svg class="ic"><use href="#i-info"></use></svg>歌曲信息</button>
+      </div>
+    </section>
+
+    <section class="np-right" aria-label="歌词">
+      <div class="np-lyrics" style="--lyric-size:20px">
+        <div class="lyric-line" data-start="0" data-end="12">
+          <span class="lyric-words"><span class="w">城</span><span class="w">市</span><span class="w">把</span><span class="w">音</span><span class="w">量</span><span class="w">调</span><span class="w">低</span></span>
+          <span class="romaji">cheng shi ba yin liang tiao di</span>
+          <span class="trans">The city turns its volume down</span>
+        </div>
+        <div class="lyric-line" data-start="12" data-end="24">
+          <span class="lyric-words"><span class="w">霓</span><span class="w">虹</span><span class="w">在</span><span class="w">玻</span><span class="w">璃</span><span class="w">上</span><span class="w">慢</span><span class="w">慢</span><span class="w">停</span><span class="w">电</span></span>
+          <span class="romaji">ni hong zai bo li shang man man ting dian</span>
+          <span class="trans">Neon slowly loses power on the glass</span>
+        </div>
+        <div class="lyric-line" data-start="24" data-end="36">
+          <span class="lyric-words"><span class="w">我</span><span class="w">们</span><span class="w">沿</span><span class="w">着</span><span class="w">高</span><span class="w">架</span><span class="w">桥</span><span class="w">走</span></span>
+          <span class="romaji">wo men yan zhe gao jia qiao zou</span>
+          <span class="trans">We walk along the overpass</span>
+        </div>
+        <div class="lyric-line" data-start="36" data-end="48">
+          <span class="lyric-words"><span class="w">把</span><span class="w">没</span><span class="w">说</span><span class="w">出</span><span class="w">口</span><span class="w">的</span><span class="w">话</span><span class="w">留</span><span class="w">给</span><span class="w">风</span></span>
+          <span class="romaji">ba mei shuo chu kou de hua liu gei feng</span>
+          <span class="trans">Leave the unsaid words to the wind</span>
+        </div>
+        <div class="lyric-line" data-start="48" data-end="60">
+          <span class="lyric-words"><span class="w">夜</span><span class="w">班</span><span class="w">列</span><span class="w">车</span><span class="w">，</span><span class="w">穿</span><span class="w">过</span><span class="w">安</span><span class="w">静</span><span class="w">的</span><span class="w">站</span><span class="w">台</span></span>
+          <span class="romaji">ye ban lie che chuan guo an jing de zhan tai</span>
+          <span class="trans">The night train passes the quiet platform</span>
+        </div>
+        <div class="lyric-line" data-start="60" data-end="72">
+          <span class="lyric-words"><span class="w">你</span><span class="w">说</span><span class="w">别</span><span class="w">回</span><span class="w">头</span><span class="w">，</span><span class="w">灯</span><span class="w">火</span><span class="w">就</span><span class="w">在</span><span class="w">身</span><span class="w">后</span></span>
+          <span class="romaji">ni shuo bie hui tou deng huo jiu zai shen hou</span>
+          <span class="trans">You say don't look back, the lights are behind us</span>
+        </div>
+        <div class="lyric-line" data-start="72" data-end="84">
+          <span class="lyric-words"><span class="w">把</span><span class="w">夜</span><span class="w">晚</span><span class="w">调</span><span class="w">成</span><span class="w">中</span><span class="w">频</span><span class="w">，</span><span class="w">刚</span><span class="w">刚</span><span class="w">好</span></span>
+          <span class="romaji">ba ye wan tiao cheng zhong pin gang gang hao</span>
+          <span class="trans">Tune the night to mid-frequency, just right</span>
+        </div>
+        <div class="lyric-line active" data-start="84" data-end="96">
+          <span class="lyric-words"><span class="w">听</span><span class="w">见</span><span class="w">你</span><span class="w">，</span><span class="w">在</span><span class="w">人</span><span class="w">群</span><span class="w">外</span><span class="w">轻</span><span class="w">轻</span><span class="w">唱</span></span>
+          <span class="romaji">ting jian ni zai ren qun wai qing qing chang</span>
+          <span class="trans">I hear you singing softly outside the crowd</span>
+        </div>
+        <div class="lyric-line" data-start="96" data-end="108">
+          <span class="lyric-words"><span class="w">所</span><span class="w">有</span><span class="w">远</span><span class="w">方</span><span class="w">，</span><span class="w">都</span><span class="w">变</span><span class="w">成</span><span class="w">回</span><span class="w">家</span><span class="w">的</span><span class="w">方</span><span class="w">向</span></span>
+          <span class="romaji">suo you yuan fang dou bian cheng hui jia de fang xiang</span>
+          <span class="trans">Every faraway place turns into the way home</span>
+        </div>
+        <div class="lyric-line" data-start="108" data-end="120">
+          <span class="lyric-words"><span class="w">如</span><span class="w">果</span><span class="w">天</span><span class="w">亮</span><span class="w">以</span><span class="w">前</span><span class="w">，</span><span class="w">我</span><span class="w">们</span><span class="w">还</span><span class="w">没</span><span class="w">抵</span><span class="w">达</span></span>
+          <span class="romaji">ru guo tian liang yi qian wo men hai mei di da</span>
+          <span class="trans">If we still haven't arrived before dawn</span>
+        </div>
+        <div class="lyric-line" data-start="120" data-end="132">
+          <span class="lyric-words"><span class="w">就</span><span class="w">把</span><span class="w">这</span><span class="w">首</span><span class="w">歌</span><span class="w">，</span><span class="w">留</span><span class="w">在</span><span class="w">循</span><span class="w">环</span><span class="w">里</span></span>
+          <span class="romaji">jiu ba zhe shou ge liu zai xun huan li</span>
+          <span class="trans">Leave this song on repeat</span>
+        </div>
+        <div class="lyric-line" data-start="132" data-end="144">
+          <span class="lyric-words"><span class="w">夜</span><span class="w">航</span><span class="w">，</span><span class="w">夜</span><span class="w">航</span></span>
+          <span class="romaji">ye hang ye hang</span>
+          <span class="trans">Night flight, night flight</span>
+        </div>
+        <div class="lyric-line" data-start="144" data-end="160">
+          <span class="lyric-words"><span class="w">—</span><span class="w">—</span><span class="w">—</span></span>
+          <span class="romaji"></span>
+          <span class="trans">Instrumental</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="np-hint">
+    <span>点击歌词跳转到对应时间 · 拖动歌词可手动浏览</span>
+    <span style="display:flex; align-items:center; gap:5px"><span class="dot"></span>逐字高亮</span>
+  </div>
+
+  <div class="np-dock">
+    <button class="np-dock-btn queue-btn" type="button" data-action="toggle-queue" title="播放队列" aria-label="播放队列"><svg class="ic"><use href="#i-queue"></use></svg></button>
+    <button class="np-dock-btn" id="npSettingsBtn" type="button" title="播放页设置" aria-label="播放页设置"><svg class="ic"><use href="#i-settings"></use></svg></button>
+    <div class="popover np-menu" id="npMenu" role="menu">
+      <div class="pop-title">播放页设置</div>
+      <div class="pop-field">
+        <div class="pop-label"><span>显示布局</span></div>
+        <button class="np-layout-opt active" type="button" data-np-layout="split" data-label="专辑 + 歌词"><svg class="ic"><use href="#i-layout"></use></svg>专辑 + 歌词<svg class="ic check"><use href="#i-check"></use></svg></button>
+        <button class="np-layout-opt" type="button" data-np-layout="cover" data-label="仅显示封面"><svg class="ic"><use href="#i-image"></use></svg>仅显示封面<svg class="ic check"><use href="#i-check"></use></svg></button>
+        <button class="np-layout-opt" type="button" data-np-layout="lyrics" data-label="仅显示歌词"><svg class="ic"><use href="#i-type"></use></svg>仅显示歌词<svg class="ic check"><use href="#i-check"></use></svg></button>
+      </div>
+      <div class="np-menu-sep"></div>
+      <div class="pop-row"><span>封面旋转</span><span class="switch" data-np-spin></span></div>
+      <div class="np-menu-sep"></div>
+      <div class="pop-title">歌词样式 <button class="link-btn" style="padding:3px 6px" data-toast="已恢复默认歌词样式" data-icon="i-refresh">重置</button></div>
+      <div class="pop-field">
+        <div class="pop-label"><span>字号</span><b id="lyricSizeVal">20 px</b></div>
+        <input class="range always" id="lyricSize" type="range" min="15" max="30" value="20" style="--pct:33%">
+      </div>
+      <div class="pop-field">
+        <div class="pop-label"><span>行距</span><b id="lyricSpacingVal">1.4 ×</b></div>
+        <input class="range always" id="lyricSpacing" type="range" min="1" max="2.2" step="0.1" value="1.4" style="--pct:33%">
+      </div>
+      <div class="pop-field">
+        <div class="pop-label"><span>对齐</span></div>
+        <div class="pop-seg">
+          <button class="active" data-lyric-align="left">左对齐</button>
+          <button data-lyric-align="center">居中</button>
+        </div>
+      </div>
+      <div class="pop-row"><span>显示翻译</span><span class="switch on" data-lyric-toggle="trans"></span></div>
+      <div class="pop-row"><span>显示罗马音</span><span class="switch" data-lyric-toggle="romaji"></span></div>
+      <div class="pop-row">
+        <span>高亮颜色</span>
+        <span class="pop-swatch">
+          <button class="active" data-lyric-color="#D6F26B" style="background:#D6F26B" title="青柠"></button>
+          <button data-lyric-color="#FF9A62" style="background:#FF9A62" title="珊瑚"></button>
+          <button data-lyric-color="#7DB7FF" style="background:#7DB7FF" title="天蓝"></button>
+          <button data-lyric-color="#F2C879" style="background:#F2C879" title="暖金"></button>
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="queue-drawer" id="queueDrawer" aria-label="播放队列">
+  <div class="q-head">
+    <div class="q-head-top">
+      <div class="q-title">播放队列 <span>深夜巡游 · 28 首</span></div>
+      <button class="icon-btn sm" data-action="close-queue" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-actions">
+      <button class="btn btn-ghost btn-sm" data-action="clear-queue"><svg class="ic"><use href="#i-trash"></use></svg>清空</button>
+      <button class="btn btn-secondary btn-sm" data-action="save-queue"><svg class="ic"><use href="#i-plus"></use></svg>保存为歌单</button>
+    </div>
+  </div>
+  <div class="q-list">
+    <div class="q-row current" data-title="夜航"><span class="q-idx"><svg class="ic xs"><use href="#i-play"></use></svg></span><div class="q-main"><div class="q-name">夜航</div><div class="q-artist">林深</div></div><span class="q-dur">3:42</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="玻璃海"><span class="q-idx">2</span><div class="q-main"><div class="q-name">玻璃海</div><div class="q-artist">江屿</div></div><span class="q-dur">4:05</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="霓虹雨"><span class="q-idx">3</span><div class="q-main"><div class="q-name">霓虹雨</div><div class="q-artist">未眠乐队</div></div><span class="q-dur">3:18</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="星际邮差"><span class="q-idx">4</span><div class="q-main"><div class="q-name">星际邮差</div><div class="q-artist">NORA</div></div><span class="q-dur">3:56</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="慢速列车"><span class="q-idx">5</span><div class="q-main"><div class="q-name">慢速列车</div><div class="q-artist">陈默</div></div><span class="q-dur">4:22</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+    <div class="q-row" data-title="日落大道"><span class="q-idx">6</span><div class="q-main"><div class="q-name">日落大道</div><div class="q-artist">白昼航线</div></div><span class="q-dur">3:31</span><button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button></div>
+  </div>
+  <div class="q-foot"><span class="muted" style="font-size:11.5px">队列共 6 首 · 22 分钟</span><span class="muted" style="font-size:11.5px; display:flex; align-items:center; gap:5px"><svg class="ic xs"><use href="#i-grip"></use></svg>拖拽可排序</span></div>
+</aside>
+
+<div class="toast-stack" id="toastStack"></div>
+
+<script src="icons.js"></script>
+<script src="proto.js"></script>
+</body>
+</html>

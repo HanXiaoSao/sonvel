@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>sonvel — 首页</title>
+  <link rel="stylesheet" href="proto.css">
+</head>
+<body data-page="home">
+<div class="app">
+  <!-- Titlebar -->
+  <header class="titlebar">
+    <div class="tb-brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+      <div class="brand-name">sonvel<span>.</span></div>
+      <span class="brand-edition">LOCAL</span>
+    </div>
+    <div class="tb-mid">
+      <div class="nav-arrows">
+        <button class="icon-btn" title="后退"><svg class="ic"><use href="#i-chevron-left"></use></svg></button>
+        <button class="icon-btn" title="前进" disabled><svg class="ic"><use href="#i-chevron-right"></use></svg></button>
+      </div>
+      <div class="search">
+        <svg class="ic sm"><use href="#i-search"></use></svg>
+        <input type="text" placeholder="搜索歌曲、专辑、歌手或文件夹…" aria-label="搜索">
+        <span class="kbd">Ctrl K</span>
+      </div>
+    </div>
+    <div class="tb-actions">
+      <a class="icon-btn" href="now-playing.html" title="沉浸播放页"><svg class="ic"><use href="#i-monitor-play"></use></svg></a>
+      <button class="icon-btn" data-theme-toggle title="切换到浅色"><svg class="ic"><use href="#i-sun"></use></svg></button>
+      <a class="icon-btn" href="settings.html" title="设置"><svg class="ic"><use href="#i-settings"></use></svg></a>
+      <div class="win-controls">
+        <button class="win-btn" data-action="window" title="最小化"><svg class="ic"><use href="#i-win-min"></use></svg></button>
+        <button class="win-btn" data-action="window" title="最大化"><svg class="ic"><use href="#i-win-max"></use></svg></button>
+        <button class="win-btn close" data-action="window" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="side-scroll">
+        <div class="side-label">发现</div>
+        <a class="nav-item active" href="index.html"><svg class="ic"><use href="#i-home"></use></svg><span>首页</span></a>
+        <button class="nav-item" data-toast="我的收藏：心形收藏与收藏页" data-icon="i-heart"><svg class="ic"><use href="#i-heart"></use></svg><span>我的收藏</span><span class="count">32</span></button>
+
+        <div class="side-label">资料库</div>
+        <a class="nav-item" href="library.html#albums"><svg class="ic"><use href="#i-disc"></use></svg><span>专辑</span><span class="count">186</span></a>
+        <a class="nav-item" href="library.html#artists"><svg class="ic"><use href="#i-user"></use></svg><span>歌手</span><span class="count">312</span></a>
+        <a class="nav-item" href="library.html#genres"><svg class="ic"><use href="#i-genre"></use></svg><span>流派</span></a>
+        <a class="nav-item" href="library.html#folders"><svg class="ic"><use href="#i-folder"></use></svg><span>文件夹</span><span class="count">5</span></a>
+
+        <div class="side-label">歌单 <button class="mini" data-toast="新建歌单" data-icon="i-plus" title="新建歌单"><svg class="ic"><use href="#i-plus"></use></svg></button></div>
+        <a class="pl-item active" href="playlist.html"><span class="pl-dot art3">夜</span><span>深夜巡游</span><span class="num">28</span></a>
+        <a class="pl-item" href="playlist.html"><span class="pl-dot art2">通</span><span>通勤电台</span><span class="num">42</span></a>
+        <a class="pl-item" href="playlist.html"><span class="pl-dot art7">雨</span><span>雨天独处</span><span class="num">19</span></a>
+        <a class="pl-item" href="playlist.html"><span class="pl-dot art5">慢</span><span>慢速清晨</span><span class="num">24</span></a>
+      </div>
+
+      <div class="side-card">
+        <div class="side-card-top">本地曲库 <span>2,481 首</span></div>
+        <div class="side-meter"><i style="width:68%"></i></div>
+        <div class="side-card-foot">
+          <span>26.4 GB · 2 小时前</span>
+          <button class="link-btn" style="padding:2px 4px" data-toast="已开始增量扫描" data-icon="i-refresh">扫描</button>
+        </div>
+        <div class="side-card-foot" style="border-top:1px solid var(--line-soft); padding-top:8px; margin-top:-1px">
+          <a class="link-btn" style="padding:2px 4px" href="now-playing.html">沉浸页</a>
+          <a class="link-btn" style="padding:2px 4px" href="spec.html">设计规范</a>
+          <button class="link-btn" style="padding:2px 4px" data-toast="统计页原型见设计规范说明" data-icon="i-chart">统计</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">Discover · Friday, 01 Jan</div>
+            <h1 class="page-title">发现音乐</h1>
+            <p class="page-sub">本地曲库共有 2,481 首歌曲。今天，不妨从一张完整的专辑开始。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-secondary" data-action="shuffle-all"><svg class="ic"><use href="#i-shuffle"></use></svg>随机播放</button>
+            <button class="btn btn-primary" data-action="play-all"><svg class="ic"><use href="#i-play"></use></svg>播放全部</button>
+          </div>
+        </div>
+
+        <!-- Hero -->
+        <section class="hero">
+          <div class="hero-bg"></div>
+          <div class="hero-orb a"></div>
+          <div class="hero-orb b"></div>
+          <div class="hero-orb c"></div>
+          <div class="hero-content">
+            <span class="hero-kicker"><svg class="ic xs"><use href="#i-sparkles"></use></svg>Editor's Pick · 本周精选</span>
+            <h2 class="hero-title">把夜晚调成中频</h2>
+            <p class="hero-desc">从 32 首适合深夜的声音里，挑出《玻璃海》《霓虹雨》与《慢速列车》。不急着抵达，让耳朵先慢下来。</p>
+            <div class="hero-meta"><span>32 首歌曲</span><i></i><span>2 小时 08 分</span><i></i><span>更新于 2 天前</span></div>
+            <div class="hero-actions">
+              <button class="btn btn-primary" data-action="play-all"><svg class="ic"><use href="#i-play"></use></svg>播放</button>
+              <button class="btn btn-secondary" data-toast="已从这张精选开始随机播放" data-icon="i-shuffle"><svg class="ic"><use href="#i-shuffle"></use></svg>随机播放</button>
+              <button class="btn btn-icon" data-action="heart" title="收藏精选"><svg class="ic"><use href="#i-heart"></use></svg></button>
+            </div>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="cover art2" data-glyph="海"><span class="ring"></span></div>
+            <div class="cover art3" data-glyph="霓"><span class="ring"></span></div>
+            <div class="cover art1" data-glyph="夜"><span class="ring"></span></div>
+          </div>
+        </section>
+
+        <!-- Recently added -->
+        <section>
+          <div class="section-head">
+            <h2 class="section-title">最近添加 <span class="section-sub">18 张新专辑</span></h2>
+            <div class="section-actions">
+              <button class="link-btn" onclick="location.href='library.html#albums'">查看全部<svg class="ic"><use href="#i-chevron-right"></use></svg></button>
+            </div>
+          </div>
+          <div class="album-row">
+            <div class="card-album" data-href="album.html?title=%E7%8E%BB%E7%92%83%E6%B5%B7&amp;artist=%E6%B1%9F%E5%B1%BF&amp;glyph=%E6%B5%B7&amp;art=art2&amp;year=2026" data-card-toast="《玻璃海》— 江屿">
+              <div class="album-art-wrap">
+                <div class="cover art2" data-glyph="海"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《玻璃海》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              
+              <div class="album-art-wrap">
+                <div class="cover art2" data-glyph="海"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《玻璃海》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              <div class="album-name">玻璃海</div>
+              <div class="album-meta">江屿 · 2026</div>
+            </div>
+            <div class="card-album" data-href="album.html?title=%E9%9C%93%E8%99%B9%E9%9B%A8&amp;artist=%E6%9C%AA%E7%9C%A0%E4%B9%90%E9%98%9F&amp;glyph=%E9%9C%93&amp;art=art3&amp;year=2025" data-card-toast="《霓虹雨》— 未眠乐队">
+              <div class="album-art-wrap">
+                <div class="cover art3" data-glyph="霓"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《霓虹雨》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              
+              <div class="album-art-wrap">
+                <div class="cover art3" data-glyph="霓"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《霓虹雨》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              <div class="album-name">霓虹雨</div>
+              <div class="album-meta">未眠乐队 · 2025</div>
+            </div>
+            <div class="card-album" data-href="album.html?title=%E6%98%9F%E9%99%85%E9%82%AE%E5%B7%AE&amp;artist=NORA&amp;glyph=%E6%98%9F&amp;art=art4&amp;year=2026" data-card-toast="《星际邮差》— NORA">
+              <div class="album-art-wrap">
+                <div class="cover art4" data-glyph="星"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《星际邮差》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              
+              <div class="album-art-wrap">
+                <div class="cover art4" data-glyph="星"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《星际邮差》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              <div class="album-name">星际邮差</div>
+              <div class="album-meta">NORA · 2026</div>
+            </div>
+            <div class="card-album" data-href="album.html?title=%E6%85%A2%E9%80%9F%E5%88%97%E8%BD%A6&amp;artist=%E9%99%88%E9%BB%98&amp;glyph=%E6%85%A2&amp;art=art5&amp;year=2024" data-card-toast="《慢速列车》— 陈默">
+              <div class="album-art-wrap">
+                <div class="cover art5" data-glyph="慢"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《慢速列车》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              
+              <div class="album-art-wrap">
+                <div class="cover art5" data-glyph="慢"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《慢速列车》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              <div class="album-name">慢速列车</div>
+              <div class="album-meta">陈默 · 2024</div>
+            </div>
+            <div class="card-album" data-href="album.html?title=%E6%97%A5%E8%90%BD%E5%A4%A7%E9%81%93&amp;artist=%E7%99%BD%E6%98%BC%E8%88%AA%E7%BA%BF&amp;glyph=%E8%90%BD&amp;art=art6&amp;year=2025" data-card-toast="《日落大道》— 白昼航线">
+              <div class="album-art-wrap">
+                <div class="cover art6" data-glyph="落"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《日落大道》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              
+              <div class="album-art-wrap">
+                <div class="cover art6" data-glyph="落"><span class="ring"></span></div>
+                <button class="play-fab" title="播放《日落大道》"><svg class="ic"><use href="#i-play"></use></svg></button>
+              </div>
+              <div class="album-name">日落大道</div>
+              <div class="album-meta">白昼航线 · 2025</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Songs -->
+        <section id="songs">
+          <div class="section-head">
+            <h2 class="section-title">全部歌曲 <span class="section-sub">2,481 首 · 双击播放 · 右键打开菜单</span></h2>
+            <div class="section-actions">
+              <div class="chip-row">
+                <button class="chip active">全部</button>
+                <button class="chip" data-toast="筛选：已收藏歌曲" data-icon="i-heart">喜欢</button>
+                <button class="chip" data-toast="筛选：最近 30 天添加" data-icon="i-sparkles">最近添加</button>
+              </div>
+              <button class="icon-btn" title="排序" data-toast="排序：标题 / 歌手 / 专辑 / 时长 / 添加时间" data-icon="i-sort"><svg class="ic"><use href="#i-sort"></use></svg></button>
+            </div>
+          </div>
+          <div class="track-table">
+            <div class="thead">
+              <div class="col-idx">#</div>
+              <div class="col-main">歌曲</div>
+              <div class="col-album">专辑</div>
+              <div class="col-genre">流派</div>
+              <div class="col-time">时长</div>
+              <div class="col-quality">音质</div>
+              <div class="col-act"></div>
+            </div>
+
+            <!-- 1 playing -->
+            <div class="trow playing" data-title="夜航" data-artist="林深">
+              <div class="col-idx">
+                <span class="idx-num">1</span>
+                <span class="eq-bars"><i></i><i></i><i></i></span>
+                <span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span>
+              </div>
+              <div class="col-main">
+                <div class="cover sm art1" data-glyph="夜"></div>
+                <div style="min-width:0">
+                  <div class="t-title">夜航</div>
+                  <div class="t-artist">林深</div>
+                </div>
+              </div>
+              <div class="col-album">夜航</div>
+              <div class="col-genre">流行</div>
+              <div class="col-time">3:42</div>
+              <div class="col-quality"><span class="badge gold">FLAC</span></div>
+              <div class="col-act">
+                <button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button>
+                <button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button>
+              </div>
+            </div>
+
+            <div class="trow" data-title="玻璃海" data-artist="江屿">
+              <div class="col-idx"><span class="idx-num">2</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art2" data-glyph="海"></div><div style="min-width:0"><div class="t-title">玻璃海</div><div class="t-artist">江屿</div></div></div>
+              <div class="col-album">玻璃海</div>
+              <div class="col-genre">氛围</div>
+              <div class="col-time">4:05</div>
+              <div class="col-quality"><span class="badge blue">HI-RES</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="霓虹雨" data-artist="未眠乐队">
+              <div class="col-idx"><span class="idx-num">3</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art3" data-glyph="霓"></div><div style="min-width:0"><div class="t-title">霓虹雨</div><div class="t-artist">未眠乐队</div></div></div>
+              <div class="col-album">霓虹雨</div>
+              <div class="col-genre">电子</div>
+              <div class="col-time">3:18</div>
+              <div class="col-quality"><span class="badge gold">FLAC</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn liked" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="星际邮差" data-artist="NORA">
+              <div class="col-idx"><span class="idx-num">4</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art4" data-glyph="星"></div><div style="min-width:0"><div class="t-title">星际邮差</div><div class="t-artist">NORA</div></div></div>
+              <div class="col-album">星际邮差</div>
+              <div class="col-genre">独立</div>
+              <div class="col-time">3:56</div>
+              <div class="col-quality"><span class="badge">MP3 320</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="慢速列车" data-artist="陈默">
+              <div class="col-idx"><span class="idx-num">5</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art5" data-glyph="慢"></div><div style="min-width:0"><div class="t-title">慢速列车</div><div class="t-artist">陈默</div></div></div>
+              <div class="col-album">慢速列车</div>
+              <div class="col-genre">民谣</div>
+              <div class="col-time">4:22</div>
+              <div class="col-quality"><span class="badge gold">FLAC</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="日落大道" data-artist="白昼航线">
+              <div class="col-idx"><span class="idx-num">6</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art6" data-glyph="落"></div><div style="min-width:0"><div class="t-title">日落大道</div><div class="t-artist">白昼航线</div></div></div>
+              <div class="col-album">日落大道</div>
+              <div class="col-genre">摇滚</div>
+              <div class="col-time">3:31</div>
+              <div class="col-quality"><span class="badge blue">HI-RES</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="白色噪音" data-artist="鹿岛">
+              <div class="col-idx"><span class="idx-num">7</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art7" data-glyph="白"></div><div style="min-width:0"><div class="t-title">白色噪音</div><div class="t-artist">鹿岛</div></div></div>
+              <div class="col-album">白色噪音</div>
+              <div class="col-genre">后摇</div>
+              <div class="col-time">5:08</div>
+              <div class="col-quality"><span class="badge gold">FLAC</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+
+            <div class="trow" data-title="蓝调午夜" data-artist="周末计划">
+              <div class="col-idx"><span class="idx-num">8</span><span class="idx-play" title="播放"><svg class="ic sm"><use href="#i-play"></use></svg></span></div>
+              <div class="col-main"><div class="cover sm art8" data-glyph="蓝"></div><div style="min-width:0"><div class="t-title">蓝调午夜</div><div class="t-artist">周末计划</div></div></div>
+              <div class="col-album">蓝调午夜</div>
+              <div class="col-genre">爵士</div>
+              <div class="col-time">4:47</div>
+              <div class="col-quality"><span class="badge">MP3 320</span></div>
+              <div class="col-act"><button class="icon-btn sm heart-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button><button class="icon-btn sm" data-action="track-more" title="更多操作"><svg class="ic"><use href="#i-more"></use></svg></button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Player bar -->
+  <footer class="playerbar">
+    <div class="pb-left">
+      <div class="pb-cover-wrap">
+        <div class="cover art1" data-glyph="夜"></div>
+        <a class="pb-cover-btn" href="now-playing.html" title="打开沉浸播放页"><svg class="ic"><use href="#i-expand"></use></svg></a>
+      </div>
+      <div class="pb-meta">
+        <div class="pb-title">夜航</div>
+        <div class="pb-artist">林深</div>
+      </div>
+      <button class="icon-btn" data-action="heart" title="收藏"><svg class="ic"><use href="#i-heart"></use></svg></button>
+    </div>
+    <div class="pb-center">
+      <div class="pb-controls">
+        <button class="icon-btn" data-action="prev" title="上一首"><svg class="ic"><use href="#i-prev"></use></svg></button>
+        <button class="pb-play" title="播放 / 暂停"><svg class="ic"><use href="#i-pause"></use></svg></button>
+        <button class="icon-btn" data-action="next" title="下一首"><svg class="ic"><use href="#i-next"></use></svg></button>
+        <button class="icon-btn pb-mode" data-action="mode" title="顺序循环"><svg class="ic"><use href="#i-repeat"></use></svg><span class="badge-dot" style="display:none">1</span></button>
+      </div>
+      <div class="pb-progress">
+        <span class="pb-time pb-cur">1:24</span>
+        <input class="range" type="range" min="0" max="100" value="38" aria-label="播放进度" style="--pct:38%">
+        <span class="pb-time right pb-dur">3:42</span>
+      </div>
+    </div>
+    <div class="pb-right">
+      <a class="icon-btn" href="now-playing.html" title="沉浸播放页"><svg class="ic"><use href="#i-monitor-play"></use></svg></a>
+      <button class="icon-btn" data-toast="已喜欢当前歌曲" data-icon="i-sliders" title="均衡器"><svg class="ic"><use href="#i-sliders"></use></svg></button>
+      <button class="icon-btn queue-btn" data-action="toggle-queue" title="播放队列"><svg class="ic"><use href="#i-queue"></use></svg></button>
+      <div class="volume-wrap">
+        <button class="icon-btn sm" data-action="volume-mute" title="静音"><svg class="ic"><use href="#i-volume"></use></svg></button>
+        <input class="range" type="range" min="0" max="100" value="65" data-volume aria-label="音量" style="--pct:65%">
+      </div>
+    </div>
+  </footer>
+</div>
+
+<!-- Queue drawer -->
+<div class="scrim" id="scrim"></div>
+<aside class="queue-drawer" id="queueDrawer" aria-label="播放队列">
+  <div class="q-head">
+    <div class="q-head-top">
+      <div class="q-title">播放队列 <span>接下来 7 首</span></div>
+      <button class="icon-btn sm" data-action="close-queue" title="关闭"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-actions">
+      <button class="btn btn-ghost btn-sm" data-action="clear-queue"><svg class="ic"><use href="#i-trash"></use></svg>清空</button>
+      <button class="btn btn-secondary btn-sm" data-action="save-queue"><svg class="ic"><use href="#i-plus"></use></svg>保存为歌单</button>
+    </div>
+  </div>
+  <div class="q-list">
+    <div class="q-row current" data-title="夜航">
+      <span class="q-idx"><svg class="ic xs"><use href="#i-play"></use></svg></span>
+      <div class="q-main"><div class="q-name">夜航</div><div class="q-artist">林深</div></div>
+      <span class="q-dur">3:42</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="玻璃海">
+      <span class="q-idx">2</span>
+      <div class="q-main"><div class="q-name">玻璃海</div><div class="q-artist">江屿</div></div>
+      <span class="q-dur">4:05</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="霓虹雨">
+      <span class="q-idx">3</span>
+      <div class="q-main"><div class="q-name">霓虹雨</div><div class="q-artist">未眠乐队</div></div>
+      <span class="q-dur">3:18</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="星际邮差">
+      <span class="q-idx">4</span>
+      <div class="q-main"><div class="q-name">星际邮差</div><div class="q-artist">NORA</div></div>
+      <span class="q-dur">3:56</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="慢速列车">
+      <span class="q-idx">5</span>
+      <div class="q-main"><div class="q-name">慢速列车</div><div class="q-artist">陈默</div></div>
+      <span class="q-dur">4:22</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="日落大道">
+      <span class="q-idx">6</span>
+      <div class="q-main"><div class="q-name">日落大道</div><div class="q-artist">白昼航线</div></div>
+      <span class="q-dur">3:31</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="q-row" data-title="白色噪音">
+      <span class="q-idx">7</span>
+      <div class="q-main"><div class="q-name">白色噪音</div><div class="q-artist">鹿岛</div></div>
+      <span class="q-dur">5:08</span>
+      <button class="icon-btn sm q-rm" title="移除"><svg class="ic"><use href="#i-x"></use></svg></button>
+    </div>
+  </div>
+  <div class="q-foot">
+    <span class="muted" style="font-size:11.5px">队列共 7 首 · 24 分钟</span>
+    <span class="muted" style="font-size:11.5px; display:flex; align-items:center; gap:5px"><svg class="ic xs"><use href="#i-grip"></use></svg>拖拽可排序</span>
+  </div>
+</aside>
+
+<!-- Context menu -->
+<div class="ctx-menu" id="ctxMenu" role="menu">
+  <button class="ctx-item" data-toast="开始播放" data-icon="i-play"><svg class="ic"><use href="#i-play"></use></svg>播放</button>
+  <button class="ctx-item" data-toast="已添加到下一首播放" data-icon="i-queue"><svg class="ic"><use href="#i-queue"></use></svg>下一首播放<span class="shortcut">Ctrl Enter</span></button>
+  <button class="ctx-item" data-toast="选择要加入的歌单…" data-icon="i-plus"><svg class="ic"><use href="#i-plus"></use></svg>添加到歌单…</button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item" data-toast="已添加到我的收藏" data-icon="i-heart"><svg class="ic"><use href="#i-heart"></use></svg>收藏</button>
+  <button class="ctx-item" data-toast="在资源管理器中显示" data-icon="i-folder"><svg class="ic"><use href="#i-folder"></use></svg>在文件夹中显示</button>
+  <button class="ctx-item" data-toast="打开标签编辑" data-icon="i-edit"><svg class="ic"><use href="#i-edit"></use></svg>编辑标签…</button>
+  <button class="ctx-item" data-toast="打开歌曲信息" data-icon="i-info"><svg class="ic"><use href="#i-info"></use></svg>歌曲信息</button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item danger" data-toast="已从当前列表移除" data-icon="i-trash"><svg class="ic"><use href="#i-trash"></use></svg>从当前列表移除</button>
+</div>
+
+<div class="toast-stack" id="toastStack"></div>
+
+<script src="icons.js"></script>
+<script src="proto.js"></script>
+</body>
+</html>
