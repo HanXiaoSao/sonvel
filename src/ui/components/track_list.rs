@@ -394,39 +394,38 @@ fn floating_button(
         .child(Icon::default().data(icon).with_size(px(16.0)))
 }
 
-/// 顶层页头：中文主标题 + 英文衬线斜体副标题（原型 `.home-title`）。
+/// 顶层页头（AppUI v1）：小号 accent 眉题 + 32/800 标题。
 ///
-/// 字号走 `font_page_title()`（34）与 `font_page_serif()`（45），字体走
-/// `tokens.font_serif`（探测不到时退回默认字体，仍保留斜体与主色层级）。
+/// 主标题走 `font_page_title()`（32），眉题走 `font_micro()`（11）并用强调色；
+/// 不再使用旧暖色原型的衬线斜体副标题。
 fn page_heading(
     tokens: ThemeTokens,
     title: &'static str,
-    subtitle: &'static str,
+    eyebrow: &'static str,
 ) -> impl IntoElement {
     div()
         .w_full()
         .flex_none()
         .flex()
-        .items_end()
-        .gap(px(5.0))
+        .flex_col()
+        .items_start()
+        .gap(px(6.0))
         .px(px(PAGE_PAD_X))
-        .pt(px(24.0))
+        .pt(px(26.0))
         .pb(px(20.0))
+        .child(
+            div()
+                .text_size(tokens.font_micro())
+                .font_weight(FontWeight::BOLD)
+                .text_color(tokens.palette.accent)
+                .child(eyebrow.to_uppercase()),
+        )
         .child(
             div()
                 .text_size(tokens.font_page_title())
                 .font_weight(FontWeight::BOLD)
                 .text_color(tokens.palette.text)
                 .child(title),
-        )
-        .child(
-            div()
-                .text_size(tokens.font_page_serif())
-                .font_weight(FontWeight::NORMAL)
-                .italic()
-                .when_some(tokens.font_serif, |this, family| this.font_family(family))
-                .text_color(tokens.palette.accent)
-                .child(subtitle),
         )
 }
 
